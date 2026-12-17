@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#f2f2f7">
+<title>梦幻金币</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="aura">
+  <span class="orb o1"></span>
+  <span class="orb o2"></span>
+  <span class="orb o3"></span>
+  <span class="orb o4"></span>
+</div>
+
+<div id="app">
+  <header id="topbar">
+    <div class="tb-left">
+      <h1 id="pageTitle">金币</h1>
+      <p id="pageSub"></p>
+    </div>
+    <div class="tb-right">
+      <button id="btnCols" class="icon-btn" aria-label="显示字段">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7h10"/><path d="M18 7h2"/><path d="M4 12h4"/><path d="M12 12h8"/><path d="M4 17h12"/><path d="M20 17h0"/>
+        </svg>
+      </button>
+      <button id="btnRefresh" class="icon-btn" aria-label="刷新">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 11a8 8 0 1 0-2.6 5.9"/><path d="M20 4v7h-7"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="view"></main>
+
+  <nav id="tabbar">
+    <button class="tab active" data-tab="gold">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5.2"/><path d="M13.2 13.2 20 20"/><path d="M7 9h4"/></svg>
+      <span>金币</span>
+    </button>
+    <button class="tab" data-tab="stat">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V10"/><path d="M10 19V5"/><path d="M16 19v-6"/><path d="M22 19H2"/></svg>
+      <span>统计</span>
+    </button>
+    <button class="tab" data-tab="dev">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4.4" width="17.6" height="12.4" rx="2.6"/><path d="M8.5 20h7"/><path d="M12 16.8V20"/><circle cx="12" cy="10.6" r="1.5" fill="currentColor" stroke="none"/></svg>
+      <span>设备</span>
+    </button>
+    <button class="tab" data-tab="me">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.7"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4S18.3 16.4 19.5 20"/></svg>
+      <span>设置</span>
+    </button>
+  </nav>
+</div>
+
+<div id="sheetMask"></div>
+<div id="sheet"></div>
+<div id="toast"></div>
+<div id="loading"><div class="spin"></div><span id="loadingText">加载中</span></div>
+
+<script>
+if (location.search.indexOf('mock') >= 0) document.write('<script src="mock.js"><\/script>');
+</script>
+<script src="ios-prep.js"></script>
+<script src="app.js"></script>
+<script src="ios-patch.js"></script>
+</body>
+</html>
