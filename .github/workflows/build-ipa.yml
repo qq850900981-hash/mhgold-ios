@@ -1,0 +1,44 @@
+name: build-ipa
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 生成工程
+        run: |
+          brew install xcodegen || true
+          if command -v xcodegen >/dev/null 2>&1; then
+            echo "use xcodegen"
+            xcodegen generate
+          else
+            echo "fallback to committed pbxproj"
+          fi
+          ls -d *.xcodeproj
+
+      - name: 编译（不签名）
+        run: |
+          xcodebuild -project MHGold.xcodeproj \
+            -scheme MHGold \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: 打 ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/MHGold.app out/Payload/
+          cd out && zip -qry MHGold-unsigned.ipa Payload
+          ls -lh MHGold-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MHGold-unsigned-ipa
+          path: out/MHGold-unsigned.ipa
