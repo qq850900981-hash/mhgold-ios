@@ -1,0 +1,1713 @@
+/* 梦幻金币 · 手机版 */
+'use strict';
+
+var LS = {
+  host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
+  theme: 'mg_theme', cache: 'mg_cache', adh: 'mg_adh', adt: 'mg_adt',
+  filter: 'mg_filter', cols: 'mg_cols', eyes: 'mg_eyes', pick: 'mg_pick'
+};
+
+var S = {
+  host: localStorage.getItem(LS.host) || 'http://192.25.102.45:9090',
+  user: localStorage.getItem(LS.user) || '850900981',
+  pass: localStorage.getItem(LS.pass) || '',
+  safe: localStorage.getItem(LS.safe) || '850900981',
+  theme: localStorage.getItem(LS.theme) || 'auto',
+  token: '',
+  rows: [],
+  stamp: 0,
+  tab: 'gold',
+  q: '',
+  devQ: '',
+  statQ: '',
+  filter: localStorage.getItem(LS.filter) || '全部',
+  limit: 60,
+  statSort: 'gold',
+  adHead: localStorage.getItem(LS.adh) || '',
+  adTail: localStorage.getItem(LS.adt) || '',
+  eyes: (function () {
+    var d = { cfgHost: 0, cfgUser: 0, cfgPass: 1, cfgSafe: 1 };
+    try {
+      var o = JSON.parse(localStorage.getItem('mg_eyes') || 'null');
+      if (o && typeof o === 'object') { for (var k in o) d[k] = o[k] ? 1 : 0; }
+    } catch (e) {}
+    return d;
+  })(),
+  /* 分区统计：null = 全部区；数组 = 只统计这些区 */
+  pickSrv: (function () {
+    try {
+      var o = JSON.parse(localStorage.getItem('mg_pick') || 'null');
+      if (o && o.length) return o;
+    } catch (e) {}
+    return null;
+  })(),
+  /* 设备台账（群控 WS 推 DeviceLists） */
+  devs: null,
+  devSel: {},
+  devGrp: '全部',
+  devOn: 'all',
+  goldSort: localStorage.getItem('mg_gsort') || 'dev',
+  goldDesc: localStorage.getItem('mg_gdesc') === '1',
+  devLogs: {}
+};
+
+var FILTERS = ['全部', '运行中', '已完成', '异常'];
+var TAB_META = {
+  gold: ['金币', ''], stat: ['统计', ''], dev: ['设备', ''], me: ['设置', '']
+};
+
+/* 详情字段（顺序即显示顺序，与后台表头一致） */
+var FIELD_LIST = [
+  { k: '设备', g: 'dev' }, { k: '账号', g: 'acct' }, { k: '跨服', g: 'cross' },
+  { k: '服务器', g: 'srv' }, { k: 'id', g: 'id' }, { k: '昵称', g: 'nick' },
+  { k: '形象', g: 'look' }, { k: '门派', g: 'school' }, { k: '等级', g: 'lv' },
+  { k: '评分', g: 'score' }, { k: '金币', g: 'gold', kind: 'w' },
+  { k: '被锁金币', g: 'locked', kind: 'w' }, { k: '银币', g: 'silver', kind: 'w' },
+  { k: '活跃', g: 'active' }, { k: '收益', g: 'profit', kind: 'w' },
+  { k: '仓库', g: 'bag', kind: 'bag' }, { k: '宠物', g: 'pet' },
+  { k: '安全锁', g: 'safe' }, { k: '状态', g: 'status' },
+  { k: '隔离时间', g: 'iso' }, { k: '备注', g: 'note' },
+  { k: '配置', g: 'cfg' }, { k: 'ip', g: 'ip' }, { k: '更新时间', g: 'upd' }
+];
+var DEFAULT_OFF = ['id', '银币'];
+
+/* 明暗码眼睛图标 */
+var EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2.6 12S6.4 5.8 12 5.8 21.4 12 21.4 12 17.6 18.2 12 18.2 2.6 12 2.6 12Z"/><circle cx="12" cy="12" r="2.9"/></svg>';
+var EYE_OFF_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2.6 12S6.4 5.8 12 5.8c1.4 0 2.6.4 3.7 1"/><path d="M20.1 9.4c.9 1.2 1.3 2.6 1.3 2.6s-3.8 6.2-9.4 6.2c-1.3 0-2.5-.4-3.6-.9"/><path d="M9.9 9.9a2.9 2.9 0 0 0 4.1 4.1"/><path d="M3.5 3.5l17 17"/></svg>';
+
+/* ---------------- 预览用 mock（APK 内不会触发） ---------------- */
+if (!window.Native && location.search.indexOf('mock') >= 0) {
+  window.Native = {
+    post: function (base, path, body, token, ctype) {
+      if (path.indexOf('/login') >= 0) return '{"code":200,"token":"mock","msg":"ok"}';
+      if (path.indexOf('/getProjectData') >= 0) return JSON.stringify(window.MOCK || { code: 200, count: 0, list: [] });
+      return '{"code":200}';
+    },
+    setLight: function () { },
+    copy: function () { return true; },
+    exitApp: function () { },
+    ver: function () { return '1.0.0-mock'; },
+    statusBarHeight: function () { return 84; }
+  };
+  if (!localStorage.getItem('mg_pass')) localStorage.setItem('mg_pass', 'mock');
+  if (!S.pass) S.pass = 'mock';
+  var dm = location.search.match(/th=(light|dark)/);
+  if (dm) S.theme = dm[1];
+}
+
+/* ---------------- 基础工具 ---------------- */
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+function w(v) {
+  var n = Number(v);
+  if (!isFinite(n)) return '—';
+  return (n / 10000).toFixed(2);
+}
+function toast(msg) {
+  var t = $('toast');
+  t.textContent = msg;
+  t.classList.add('on');
+  clearTimeout(t._t);
+  t._t = setTimeout(function () { t.classList.remove('on'); }, 1900);
+}
+function loading(on, txt) {
+  $('loadingText').textContent = txt || '加载中';
+  $('loading').classList.toggle('on', !!on);
+}
+function nat(method, a, b, c, d, e) {
+  try { return Native[method](a, b, c, d, e); } catch (err) { throw new Error('原生接口不可用'); }
+}
+/* 复制：先走原生（主线程），失败再用 WebView 兜底 */
+function fallbackCopy(txt) {
+  try {
+    var ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.setAttribute('readonly', '');
+    /* 放在视口内但不可见，避免 focus 时把页面滚走 */
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:2px;height:2px;padding:0;border:0;margin:0;opacity:0;z-index:-1;';
+    document.body.appendChild(ta);
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ta.setSelectionRange(0, txt.length);
+    var ok = document.execCommand('copy');
+    ta.blur();
+    document.body.removeChild(ta);
+    return !!ok;
+  } catch (e) { return false; }
+}
+function copyText(txt) {
+  var s = String(txt == null ? '' : txt);
+  if (!s) return false;
+  var ok = false;
+  try { ok = nat('copy', s) === true; } catch (e) { ok = false; }
+  if (!ok) ok = fallbackCopy(s);
+  return ok;
+}
+
+/* ---------------- 网络（走原生 HTTP，避开 CORS） ---------------- */
+function postRaw(path, body, ctype) {
+  /* 网页/WKWebView：走同源代理的同步 XHR（浏览器里没有原生同步 HTTP） */
+  if (window.proxyPost) return window.proxyPost(path, body, ctype);
+  var raw = nat('post', S.host, path, body, S.token || '', ctype || 'application/json');
+  if (raw == null) throw new Error('空响应');
+  if (raw.indexOf('##ERR##') === 0) throw new Error(raw.slice(7) || '网络错误');
+  return raw;
+}
+function postJSON(path, obj) {
+  var txt = postRaw(path, JSON.stringify(obj || {}), 'application/json');
+  try { return JSON.parse(txt); } catch (e) { throw new Error('返回不是 JSON'); }
+}
+function login() {
+  if (!S.user || !S.pass) throw new Error('请先在设置里填账号密码');
+  var body = 'UserName=' + encodeURIComponent(S.user) +
+    '&PassWord=' + encodeURIComponent(S.pass) +
+    '&Security=' + encodeURIComponent(S.safe || S.user);
+  var txt = postRaw('/user/admin/login', body, 'application/x-www-form-urlencoded');
+  var r = JSON.parse(txt);
+  if (r.code !== 200 || !r.token) throw new Error(r.msg || '登录失败');
+  S.token = r.token;
+  return true;
+}
+
+function fetchAll() {
+  var out = [], page = 1, count = 0;
+  while (page <= 20) {
+    var r = postJSON('/user/admin/operate/data/v2/getProjectData', {
+      ProjectName: '梦幻西游手游', cdkeyIndex: -1, pageNo: page, pageSize: 1000,
+      sortType: 1, sortField: 'Data.设备.value', queryOptionList: { '梦幻西游手游': [] },
+      queryOptionList2: {}, queryOptions: [], statsList: []
+    });
+    if (r.code !== 200) throw new Error(r.msg || ('读取失败 code=' + r.code));
+    var lst = r.list || [];
+    count = r.count || 0;
+    out = out.concat(lst.map(norm));
+    if (lst.length < 1000 || out.length >= count) break;
+    page++;
+  }
+  return { rows: out, total: count || out.length };
+}
+
+function norm(row) {
+  var d = row.Data || {};
+  function v(k) {
+    var o = d[k];
+    if (!o) return '';
+    var x = o.value;
+    if (x == null) return '';
+    return x;
+  }
+  var bag = [];
+  try {
+    var b = d['仓库'] && d['仓库'].value;
+    if (b && b.length) {
+      for (var i = 0; i < b.length; i++) {
+        var it = b[i] || {};
+        bag.push({
+          n: (it['名称'] || {}).value || '',
+          img: (it['图片'] || {}).value || '',
+          q: (it['数量'] || {}).value || 0,
+          info: (it['详细信息'] || {}).value || ''
+        });
+      }
+    }
+  } catch (e) { }
+  var dev = v('设备');
+  if (dev === '' || dev == null) dev = v('设备名称');
+  var upd = v('更新时间');
+  return {
+    id: row._id || v('id'),
+    dev: dev, acct: v('账号'), srv: v('服务器'), cross: v('跨服'),
+    nick: v('昵称'), look: v('形象'), school: v('门派'),
+    lv: v('等级'), score: v('评分'), gold: num(v('金币')), locked: num(v('被锁金币')),
+    silver: num(v('银币')), active: v('活跃'), profit: num(v('收益')),
+    status: v('状态'), safe: v('安全锁'), cfg: v('配置'), ip: v('ip'),
+    iso: v('隔离时间'), note: v('备注'), pet: v('宠物'), bag: bag, upd: upd
+  };
+}
+function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
+function isBad(r) {
+  var s = String(r.status || '') + String(r.iso || '');
+  return /人脸|隔离|失效|被顶/.test(s);
+}
+
+/* ---------------- 缓存 ---------------- */
+function saveCache() {
+  try {
+    var slim = S.rows.map(function (r) {
+      return { id: r.id, dev: r.dev, acct: r.acct, srv: r.srv, cross: r.cross, nick: r.nick,
+        look: r.look, school: r.school, lv: r.lv, score: r.score, gold: r.gold,
+        locked: r.locked, silver: r.silver, active: r.active, profit: r.profit,
+        status: r.status, safe: r.safe, cfg: r.cfg, ip: r.ip, iso: r.iso, note: r.note,
+        upd: r.upd, nb: (r.bag && r.bag.length) ? 1 : 0 };
+    });
+    localStorage.setItem(LS.cache, JSON.stringify({ t: Date.now(), rows: slim }));
+  } catch (e) { }
+}
+function loadCache() {
+  try {
+    var raw = localStorage.getItem(LS.cache);
+    if (!raw) return false;
+    var o = JSON.parse(raw);
+    if (!o || !o.rows || !o.rows.length) return false;
+    S.rows = o.rows;
+    S.stamp = o.t || 0;
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ---------------- 主题 ---------------- */
+function applyTheme() {
+  var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var dark = S.theme === 'dark' || (S.theme === 'auto' && sysDark);
+  document.documentElement.classList.toggle('dark', dark);
+  var mt = document.querySelector('meta[name=theme-color]');
+  if (mt) mt.setAttribute('content', dark ? '#08090C' : '#EFF1F5');
+  try { nat('setLight', !dark); } catch (e) { }
+}
+
+/* ---------------- 页面：金币 ---------------- */
+function devNum(r) {
+  var m = String(r.dev == null ? '' : r.dev).match(/\d+/);
+  return m ? parseInt(m[0], 10) : Number.MAX_SAFE_INTEGER;
+}
+
+function filtered() {
+  var q = S.q.trim().toLowerCase();
+  var arr = S.rows.filter(function (r) {
+    if (S.filter === '运行中' && String(r.status).indexOf('运行') < 0) return false;
+    if (S.filter === '已完成' && String(r.status).indexOf('完成') < 0) return false;
+    if (S.filter === '异常' && !isBad(r)) return false;
+    if (!q) return true;
+    /* 设备号：精准匹配（填几号就是几号，不会带出 85→850/185 这种） */
+    if (String(r.dev == null ? '' : r.dev).trim().toLowerCase() === q) return true;
+    if (/^\d+$/.test(q) && devNum(r) === parseInt(q, 10)) return true;
+    var hay = [r.acct, r.srv, r.nick, r.look, r.school, r.ip, r.cross, r.status].join(' ').toLowerCase();
+    return hay.indexOf(q) >= 0;
+  });
+  var dir = S.goldDesc ? -1 : 1;
+  arr.sort(function (a, b) {
+    if (S.goldSort === 'gold') {
+      var g = ((a.gold || 0) - (b.gold || 0)) * dir;
+      if (g) return g;
+    } else if (S.goldSort === 'srv') {
+      var s0 = String(a.srv || a.cross || '').localeCompare(String(b.srv || b.cross || ''), 'zh') * dir;
+      if (s0) return s0;
+      var d0 = devNum(a) - devNum(b);
+      if (d0) return d0;
+    } else {
+      var d1 = (devNum(a) - devNum(b)) * dir;
+      if (d1) return d1;
+      var s1 = String(a.srv || '').localeCompare(String(b.srv || ''), 'zh');
+      if (s1) return s1;
+    }
+    return String(a.acct || '').localeCompare(String(b.acct || ''));
+  });
+  return arr;
+}
+
+function viewGold() {
+  var rows = S.rows;
+  var totalGold = 0, run = 0, profit = 0, bad = 0, badGold = 0;
+  for (var i = 0; i < rows.length; i++) {
+    totalGold += rows[i].gold || 0;
+    profit += rows[i].profit || 0;
+    if (String(rows[i].status).indexOf('运行') >= 0) run++;
+    if (isBad(rows[i])) { bad++; badGold += rows[i].gold || 0; }
+  }
+  var list = filtered();
+  var show = list.slice(0, S.limit);
+
+  var h = '';
+  h += '<section class="hero">';
+  h += '<div class="h-head"><div><div class="h-cap">总金币' + eyeHtml('hp_total') + '</div>';
+  h += '<div class="h-big">' + (masked('hp_total') ? '＊＊＊＊' : w(totalGold) + '<small>w</small>') + '</div></div>';
+  h += '<div class="h-badge' + (profit < 0 ? ' neg' : '') + '">收益 ' + (profit >= 0 ? '+' : '-') + w(Math.abs(profit)) + 'w</div>';
+  h += '</div>';
+  h += '<div class="hero-row">';
+  h += '<div class="hero-cell"><div class="hc-num"><b>' + (masked('hp_acct') ? '＊＊＊' : rows.length) + '</b>' + eyeHtml('hp_acct') + '</div><span>账号</span></div>';
+  h += '<div class="hero-cell"><div class="hc-num"><b>' + (masked('hp_run') ? '＊＊＊' : run) + '</b>' + eyeHtml('hp_run') + '</div><span>运行中</span></div>';
+  h += '<div class="hero-cell tap' + (S.filter === '异常' ? ' on' : '') + '" data-gofilter="异常">' +
+    '<div class="hc-top"><b style="' + (bad ? 'color:var(--red)' : '') + '">' + bad + '</b>' +
+    '<span class="hc-g">' + (masked('hp_bad') ? '＊＊＊' : w(badGold) + 'w') + eyeHtml('hp_bad') + '</span></div><span>异常 · 金币</span></div>';
+  h += '</div></section>';
+
+  h += '<div class="searchwrap">' +
+    '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 20 20"/></svg>' +
+    '<input id="search" enterkeyhint="search" autocomplete="off" placeholder="搜服务器 / 账号 / 昵称，设备填完整号" value="' + esc(S.q) + '"></div>';
+
+  h += '<div class="chips">';
+  for (var f = 0; f < FILTERS.length; f++) {
+    h += '<button class="chip' + (S.filter === FILTERS[f] ? ' active' : '') + '" data-filter="' + FILTERS[f] + '">' + FILTERS[f] + '</button>';
+  }
+  h += '</div>';
+
+  h += '<div class="lsort">';
+  var LS = [['dev', '设备名'], ['srv', '同区'], ['gold', '金币']];
+  for (var gs = 0; gs < LS.length; gs++) {
+    var on = S.goldSort === LS[gs][0];
+    h += '<button class="lsb' + (on ? ' on' : '') + '" data-gsort="' + LS[gs][0] + '">' + LS[gs][1] +
+      '<i>' + (on ? (S.goldDesc ? '▼' : '▲') : '⇅') + '</i></button>';
+  }
+  h += '</div>';
+
+  if (!rows.length) {
+    h += '<div class="empty"><b>🈳</b>还没有数据<br>下拉刷新或点右上角刷新</div>';
+  } else if (!list.length) {
+    h += '<div class="empty"><b>🔍</b>没有匹配的账号</div>';
+  } else {
+    h += '<div id="list">' + show.map(itemHTML).join('') + '</div>';
+    if (list.length > show.length) {
+      h += '<div id="more" data-n="' + (list.length - show.length) + '">加载更多（还有 ' + (list.length - show.length) + ' 个）</div>';
+    }
+  }
+  return h;
+}
+
+function itemHTML(r) {
+  var dev = String(r.dev || '?');
+  var init = dev.slice(0, 2);
+  var srv = r.srv || r.cross || '未知区';
+  var sub = [];
+  if (r.look) sub.push('<span class="tag">' + esc(r.look) + '</span>');
+  if (r.school) sub.push(esc(r.school));
+  if (r.lv) sub.push('Lv' + esc(r.lv));
+  var stc = 'st';
+  var stxt = r.status || '—';
+  if (/运行/.test(stxt)) stc += ' run';
+  else if (/完成/.test(stxt)) stc += ' done';
+  if (isBad(r)) stc += ' bad';
+  return '<div class="item' + (isBad(r) ? ' bad' : '') + '" data-id="' + esc(r.id) + '">' +
+    '<div class="avatar"><b>' + esc(init) + '</b></div>' +
+    '<div class="item-main">' +
+    '<div class="item-t"><span class="srv">' + esc(srv) + '</span>' +
+    (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
+    '<div class="item-s">' + sub.join(' · ') + '</div>' +
+    (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
+    '</div>' +
+    '<div class="item-r"><div class="gold-num">' + w(r.gold) + '<i>w</i></div>' +
+    '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
+    '</div>';
+}
+
+/* ---------------- 页面：统计 ---------------- */
+function groupStat() {
+  var m = {};
+  for (var i = 0; i < S.rows.length; i++) {
+    var r = S.rows[i];
+    var k = r.srv || '未知区';
+    if (!m[k]) m[k] = { name: k, n: 0, gold: 0, profit: 0, run: 0, bad: 0, max: 0 };
+    var g = m[k];
+    g.n++;
+    g.gold += r.gold || 0;
+    g.profit += r.profit || 0;
+    if (g.gold > g.max) g.max = r.gold || 0;
+    if (String(r.status).indexOf('运行') >= 0) g.run++;
+    if (isBad(r)) g.bad++;
+  }
+  var arr = [];
+  for (var k2 in m) arr.push(m[k2]);
+  arr.sort(function (a, b) {
+    if (S.statSort === 'num') return b.n - a.n;
+    if (S.statSort === 'avg') return (b.gold / b.n) - (a.gold / a.n);
+    return b.gold - a.gold;
+  });
+  return arr;
+}
+
+function viewStat() {
+  var all = groupStat();
+  var total = 0, n = S.rows.length;
+  for (var i = 0; i < all.length; i++) total += all[i].gold;
+
+  var sq = (S.statQ || '').trim().toLowerCase();
+  var gs = sq ? all.filter(function (g) { return String(g.name).toLowerCase().indexOf(sq) >= 0; }) : all;
+  var max = gs.length ? gs[0].gold : 1;
+
+  var h = '';
+  h += '<section class="hero"><div class="h-cap">全区总金币</div>';
+  h += '<div class="h-big">' + w(total) + '<small>w</small></div>';
+  h += '<div class="hero-row">';
+  h += '<div class="hero-cell"><b>' + all.length + '</b><span>区服</span></div>';
+  h += '<div class="hero-cell"><b>' + n + '</b><span>账号</span></div>';
+  h += '<div class="hero-cell"><b>' + (n ? w(total / n) + 'w' : '—') + '</b><span>单号均值</span></div>';
+  h += '</div></section>';
+
+  h += '<div class="searchwrap">' +
+    '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 20 20"/></svg>' +
+    '<input id="statSearch" enterkeyhint="search" autocomplete="off" placeholder="搜区服名" value="' + esc(S.statQ || '') + '"></div>';
+
+  h += '<div class="chips">';
+  var sorts = [['gold', '按总金币'], ['num', '按账号数'], ['avg', '按单号均值']];
+  for (var s = 0; s < sorts.length; s++) {
+    h += '<button class="chip' + (S.statSort === sorts[s][0] ? ' active' : '') + '" data-sort="' + sorts[s][0] + '">' + sorts[s][1] + '</button>';
+  }
+  h += '</div>';
+
+  if (!gs.length) {
+    h += '<div class="empty"><b>' + (S.rows.length ? '🔍' : '📊') + '</b>' +
+      (S.rows.length ? '没有匹配的区服' : '还没有数据') + '</div>';
+    return h;
+  }
+  h += gs.map(function (g) {
+    var pct = max ? Math.max(2, Math.round(g.gold / max * 100)) : 0;
+    return '<div class="stat-line" data-srv="' + esc(g.name) + '">' +
+      '<div class="sl-top"><span class="sl-name">' + esc(g.name) + '</span>' +
+      '<span class="sl-val">' + w(g.gold) + '<i>w</i></span></div>' +
+      '<div class="sl-bar"><i style="width:' + pct + '%"></i></div>' +
+      '<div class="sl-sub"><span>账号 <b>' + g.n + '</b></span>' +
+      '<span>单号 <b>' + w(g.gold / g.n) + 'w</b></span>' +
+      '<span>收益 <b>' + (g.profit >= 0 ? '' : '-') + w(Math.abs(g.profit)) + 'w</b></span>' +
+      (g.bad ? '<span style="color:var(--red)">异常 <b style="color:var(--red)">' + g.bad + '</b></span>' : '') +
+      '</div></div>';
+  }).join('');
+  return h;
+}
+
+/* ---------------- 广告（分区统计） ---------------- */
+function adGroups() {
+  var gs = groupStat();
+  if (S.pickSrv) {
+    var set = {};
+    for (var i = 0; i < S.pickSrv.length; i++) set[String(S.pickSrv[i]).trim()] = 1;
+    gs = gs.filter(function (g) { return set[String(g.name).trim()]; });
+  }
+  return gs.slice().sort(function (a, b) { return b.gold - a.gold; });
+}
+function adBody() {
+  var gs = adGroups();
+  var lines = [];
+  for (var i = 0; i < gs.length; i++) {
+    var g = gs[i];
+    lines.push(g.name + '　单💰' + w(g.gold / g.n) + 'w　总:💰' + w(g.gold) + 'w');
+  }
+  return lines.join('\n');
+}
+function adText(withDate) {
+  var parts = [];
+  if (withDate) {
+    var d = new Date();
+    parts.push(d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate());
+  }
+  if (S.adHead.trim()) parts.push(S.adHead.trim());
+  var body = adBody();
+  if (body) { parts.push(''); parts.push(body); }
+  if (S.adTail.trim()) { parts.push(''); parts.push(S.adTail.trim()); }
+  return parts.join('\n');
+}
+function adBlock() {
+  var all = groupStat().length;
+  var pickN = S.pickSrv ? S.pickSrv.length : all;
+  var body = adBody();
+  var h = '';
+  h += '<div class="sec-title">广告模板</div>';
+
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">统计范围</span><span class="v pickinfo" id="pickInfo">' +
+    (S.pickSrv === null ? '全部 ' + all + ' 区' : '已选 ' + pickN + ' / ' + all + ' 区') +
+    '</span>' +
+    '<button class="mini-btn" id="btnPick">选择区服</button>' +
+    '<button class="mini-btn red" id="btnAllGen">全服生成</button></div>';
+  h += '</div>';
+
+  h += '<div class="panel"><h3>开头（自动记忆）</h3>' +
+    '<textarea id="adHead" placeholder="例：2026年长期收金币，量大量小都收，秒结算">' + esc(S.adHead) + '</textarea></div>';
+
+  h += '<div class="panel"><h3>收尾（自动记忆）</h3>' +
+    '<textarea id="adTail" placeholder="例：好梦成双　联系微信：xxxx">' + esc(S.adTail) + '</textarea></div>';
+
+  h += '<div class="panel"><h3>预览（' + (body ? body.split('\n').length : 0) + ' 个区）</h3>' +
+    '<pre class="pre" id="adPreview">' + esc(adText(false) || '（先刷新数据，或选择区服）') + '</pre></div>';
+
+  h += '<button class="btn gold" id="adGen">生成并复制</button>';
+  h += '<button class="btn ghost" id="adCopy">只复制预览</button>';
+  return h;
+}
+function savePick() {
+  try {
+    if (S.pickSrv === null) localStorage.removeItem(LS.pick);
+    else localStorage.setItem(LS.pick, JSON.stringify(S.pickSrv));
+  } catch (e) {}
+}
+function openSrvPick(q) {
+  var gs = groupStat();
+  var allOn = S.pickSrv === null;
+  var chosen = allOn ? gs.length : S.pickSrv.length;
+
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">选择区服 <span>' + chosen + '/' + gs.length + '</span></div>' +
+    '<button class="lnk" id="srvDone">完成</button></div>';
+  h += '<div class="searchwrap"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 20 20"/></svg>' +
+    '<input id="srvQ" placeholder="搜区服名" value="' + esc(q || '') + '"></div>';
+  h += '<div class="pickbar">' +
+    '<button class="chip sm" data-pick="all">全选</button>' +
+    '<button class="chip sm" data-pick="none">全不选</button>' +
+    '<button class="chip sm" data-pick="inv">反选</button></div>';
+  h += '<div class="srvlist">' + srvListHtml(q) + '</div></div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+function srvListHtml(q) {
+  var gs = groupStat();
+  var allOn = S.pickSrv === null;
+  var on = {};
+  if (!allOn) for (var i = 0; i < S.pickSrv.length; i++) on[S.pickSrv[i]] = 1;
+  var qq = (q || '').trim().toLowerCase();
+  var list = gs.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
+  if (qq) list = list.filter(function (g) { return String(g.name).toLowerCase().indexOf(qq) >= 0; });
+  if (!list.length) return '<div class="empty" style="padding:30px 0">没有匹配的区服</div>';
+  var h = '';
+  for (var j = 0; j < list.length; j++) {
+    var g = list[j];
+    h += '<button class="srvitem' + (allOn || on[g.name] ? ' on' : '') + '" data-srvpick="' + esc(g.name) + '">' +
+      '<i></i><span>' + esc(g.name) + '</span><em>' + g.n + ' 号 · ' + w(g.gold) + 'w</em></button>';
+  }
+  return h;
+}
+
+function repaintSrvList() {
+  var box = $('sheet').querySelector('.srvlist');
+  var i2 = $('srvQ');
+  if (box) box.innerHTML = srvListHtml(i2 ? i2.value : '');
+  var gs = groupStat();
+  var st = $('sheet').querySelector('.sh-title span');
+  if (st) st.textContent = (S.pickSrv === null ? gs.length : S.pickSrv.length) + '/' + gs.length;
+}
+
+/* ---------------- 页面：设备 ---------------- */
+function devGroups() {
+  var map = {}, order = [];
+  for (var i = 0; i < S.rows.length; i++) {
+    var r = S.rows[i];
+    var key = String(r.dev == null ? '' : r.dev).trim() || '—';
+    if (!map[key]) {
+      map[key] = { dev: key, n: 0, gold: 0, profit: 0, run: 0, bad: 0, srvs: {}, srvN: 0, upd: '', rows: [] };
+      order.push(key);
+    }
+    var g = map[key];
+    g.n++;
+    g.gold += r.gold || 0;
+    g.profit += r.profit || 0;
+    if (String(r.status).indexOf('运行') >= 0) g.run++;
+    if (isBad(r)) g.bad++;
+    if (r.srv && !g.srvs[r.srv]) { g.srvs[r.srv] = 1; g.srvN++; }
+    if (r.upd && String(r.upd) > String(g.upd)) g.upd = r.upd;
+    g.rows.push(r);
+  }
+  var arr = order.map(function (k) { return map[k]; });
+  arr.sort(function (a, b) { return devNum(a) - devNum(b); });
+  return arr;
+}
+/* ---------------- 设备台账（群控 WS /UserAdminControl） ---------------- */
+var WSC = { sock: null, ok: false, timer: 0, tick: 0 };
+
+function devWsUrl() {
+  var m = String(S.host || '').match(/^https?:\/\/([^\/:]+)/);
+  if (!m) return '';
+  return 'ws://' + m[1] + ':9000/UserAdminControl';
+}
+function nowStr() {
+  var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+    p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function dec(s) { try { return decodeURIComponent(String(s == null ? '' : s)); } catch (e) { return String(s == null ? '' : s); } }
+
+function mockDevSetup() {
+  var out = {};
+  var logs = ['人物属性重置', '界面清理', '识别到已完成特征,不进行活跃识别', '自动登录=>重启',
+    '返回长安城完成', '隔离检测重置', '领取福利_福利重置', '召唤灵_召唤灵放生重置'];
+  var names = ['58', '50', '46', '44', '40', '36', '28', '26', '22', '18', '14', '10', '8', '4'];
+  for (var i = 0; i < names.length; i++) {
+    var k = 'mock-' + i;
+    out[k] = {
+      key: k, id: k, dev: names[i], online: i < 11,
+      grp: (i % 3) ? '苹果' : '未分组',
+      log: logs[i % logs.length], logTime: nowStr(), run: i % 4 !== 0
+    };
+    S.devLogs[k] = [{ t: logs[i % logs.length], ts: nowStr() }, { t: logs[(i + 3) % logs.length], ts: nowStr() }];
+  }
+  S.devs = out;
+}
+
+function devWsConnect() {
+  if (window.MOCK) {
+    if (!S.devs) { mockDevSetup(); setTimeout(function () { if (S.tab === 'dev') render(); }, 10); }
+    WSC.ok = true;
+    return;
+  }
+  if (WSC.sock || !S.token) return;
+  if (!window.WebSocket) { toast('这台安卓不支持 WebSocket'); return; }
+  var url = devWsUrl();
+  if (!url) return;
+  var sk;
+  try { sk = new WebSocket(url); } catch (e) { return; }
+  WSC.sock = sk;
+  sk.onopen = function () {
+    WSC.ok = true;
+    try { sk.send(JSON.stringify({ op: 200001, Token: S.token })); } catch (e) {}
+  };
+  sk.onmessage = function (ev) {
+    var o = null;
+    try { o = JSON.parse(ev.data); } catch (e) { return; }
+    try { devWsMsg(o); } catch (e) {}
+  };
+  sk.onclose = function () {
+    WSC.ok = false; WSC.sock = null;
+    clearTimeout(WSC.timer);
+    WSC.timer = setTimeout(function () { if (S.token) devWsConnect(); }, 6000);
+  };
+  sk.onerror = function () { WSC.ok = false; };
+}
+function devWsSend(obj) {
+  if (!WSC.sock || WSC.sock.readyState !== 1) { toast('设备通道未连接'); return false; }
+  try { WSC.sock.send(JSON.stringify(obj)); return true; }
+  catch (e) { toast('发送失败'); return false; }
+}
+function pushDevLog(key, txt) {
+  var a = S.devLogs[key] || (S.devLogs[key] = []);
+  if (a.length && a[a.length - 1].t === txt) { a[a.length - 1].ts = nowStr(); return; }
+  a.push({ t: txt, ts: nowStr() });
+  if (a.length > 80) a.shift();
+}
+/* 日志流只改这一行文本，不整页重绘（避免闪） */
+function devPatchRow(key) {
+  if (S.tab !== 'dev') return;
+  var d = S.devs && S.devs[key];
+  if (!d) return;
+  var node = document.querySelector('[data-dvkey="' + key + '"]');
+  if (!node) return;
+  var lg = node.querySelector('.dv-log');
+  var tm = node.querySelector('.dv-time');
+  if (lg) { lg.textContent = d.log || '—'; lg.classList.toggle('hot', false); }
+  if (tm) tm.textContent = d.logTime || '—';
+}
+
+function devWsMsg(m) {
+  var cmd = m.Cmd;
+  if (cmd === 'DeviceLists') {
+    var list = m.List || [], out = {};
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      var key = String(d.DeviceInfo || d.Id || '');
+      if (!key) continue;
+      out[key] = {
+        key: key, id: d.Id,
+        dev: String(d.DeviceName || d.Id || key),
+        online: (String(d.Online) === '1' || String(d.Online) === 'true'),
+        grp: d.UserAdminGroupName || '未分组',
+        log: dec(d.RunInfo),
+        logTime: String(d.RunInfoUpdateTime || ''),
+        run: String(d.RunState) === '1'
+      };
+    }
+    /* 保住在途的本地勾选 */
+    S.devs = out;
+    WSC.ok = true;
+    if (S.tab === 'dev') { var y = $('view').scrollTop; render(); $('view').scrollTop = y; }
+    return;
+  }
+  if (cmd === 'Settings') { WSC.ok = true; return; }
+  if (cmd === 'GroupLists') return;
+
+  var op = Number(m.op || 0);
+  var k = String(m.DeviceInfo || m.DeviceName || m.Id || '');
+  if (!k) return;
+  if (!S.devs) return;
+  var cur = S.devs[k];
+  if (op === 100 || op === 100000) {
+    if (!cur) { cur = { key: k, id: k, dev: String(m.DeviceName || k), online: true, grp: '未分组', log: '', logTime: '', run: false }; S.devs[k] = cur; }
+    cur.online = true;
+    if (m.DeviceName) cur.dev = String(m.DeviceName);
+    if (m.RunState != null) cur.run = String(m.RunState) === '1';
+    if (m.RunInfo) { cur.log = dec(m.RunInfo); cur.logTime = nowStr(); pushDevLog(k, cur.log); devPatchRow(k); }
+  } else if (op === 101) {
+    if (cur) { cur.online = false; devPatchRow(k); }
+  } else if (op === 10006) {
+    if (cur && m.State != null) cur.run = String(m.State) === '1';
+  } else if (op === 10016) {
+    if (!cur) { cur = { key: k, id: k, dev: k, online: true, grp: '未分组', log: '', logTime: '', run: false }; S.devs[k] = cur; }
+    var txt = dec(m.data);
+    cur.log = txt;
+    cur.logTime = nowStr();
+    pushDevLog(k, txt);
+    devPatchRow(k);
+  }
+}
+
+/* 设备号 -> 金币数据汇总 */
+function devGoldMap() {
+  var m = {};
+  for (var i = 0; i < S.rows.length; i++) {
+    var r = S.rows[i];
+    var k = String(r.dev == null ? '' : r.dev).trim();
+    if (!k) continue;
+    if (!m[k]) m[k] = { n: 0, gold: 0, run: 0, bad: 0 };
+    m[k].n++;
+    m[k].gold += r.gold || 0;
+    if (String(r.status).indexOf('运行') >= 0) m[k].run++;
+    if (isBad(r)) m[k].bad++;
+  }
+  return m;
+}
+function devList() {
+  var arr = [], k;
+  for (k in (S.devs || {})) arr.push(S.devs[k]);
+  arr.sort(function (a, b) {
+    var x = parseFloat(String(a.dev).replace(/[^\d.]/g, '')), y = parseFloat(String(b.dev).replace(/[^\d.]/g, ''));
+    if (isFinite(x) && isFinite(y) && x !== y) return x - y;
+    return String(a.dev).localeCompare(String(b.dev));
+  });
+  return arr;
+}
+function devStat() {
+  var n = 0, on = 0, run = 0;
+  for (var k in (S.devs || {})) { n++; if (S.devs[k].online) on++; if (S.devs[k].run) run++; }
+  return { n: n, on: on, run: run };
+}
+
+function viewDev() {
+  var h = '';
+  var st = devStat();
+  var gm = devGoldMap();
+
+  /* WS 没连上：尝试连 */
+  if (!S.devs && S.token) setTimeout(devWsConnect, 30);
+
+  h += '<section class="hero"><div class="h-head"><div><div class="h-cap">设备台账' +
+    (WSC.ok ? '' : ' · <span style="color:var(--red)">未连接</span>') + '</div>';
+  h += '<div class="h-big">' + st.n + '<small>台</small></div></div>';
+  h += '<div class="h-badge">在线 ' + st.on + ' / ' + st.n + '</div></div>';
+  h += '<div class="hero-row">';
+  h += '<div class="hero-cell tap dc' + (S.devOn === 'run' ? ' on' : '') + '" data-dvon="run"><b>' + st.run + '</b><span>运行中</span></div>';
+  h += '<div class="hero-cell tap dc' + (S.devOn === 'online' ? ' on' : '') + '" data-dvon="online"><b>' + st.on + '</b><span>在线</span></div>';
+  h += '<div class="hero-cell tap dc' + (S.devOn === 'offline' ? ' on' : '') + '" data-dvon="offline"><b>' + (st.n - st.on) + '</b><span>离线</span></div>';
+  h += '</div></section>';
+
+  if (!S.devs) {
+    h += '<div class="empty"><b>📡</b>正在取设备清单…<br><span style="font-size:13px;color:var(--ink-3)">几秒后自动出现，取不到就点右上角刷新</span></div>';
+    return h;
+  }
+
+  /* 分组筛选 */
+  var gc = {}, gl = [];
+  for (var i = 0; i < devList().length; i++) {
+    var g = devList()[i].grp || '未分组';
+    if (!gc[g]) { gc[g] = 0; gl.push(g); }
+    gc[g]++;
+  }
+  h += '<div class="chips">';
+  h += '<button class="chip' + (S.devGrp === '全部' ? ' active' : '') + '" data-devgrp="全部">全部 ' + st.n + '</button>';
+  for (var j = 0; j < gl.length; j++) {
+    h += '<button class="chip' + (S.devGrp === gl[j] ? ' active' : '') + '" data-devgrp="' + esc(gl[j]) + '">' + esc(gl[j]) + ' ' + gc[gl[j]] + '</button>';
+  }
+  h += '</div>';
+
+  /* 搜索 */
+  h += '<div class="searchwrap"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 20 20"/></svg>' +
+    '<input id="devSearch" enterkeyhint="search" autocomplete="off" placeholder="搜设备号（完整号精准）" value="' + esc(S.devQ || '') + '"></div>';
+
+  /* 批量工具栏 */
+  var selN = Object.keys(S.devSel).length;
+  h += '<div class="dv-bar">';
+  h += '<button class="dv-b" id="dvAll">' + (selN ? '取消全选' : '全选') + '</button>';
+  h += '<button class="dv-b del" id="dvDel">删除</button>';
+  h += '<button class="dv-b" id="dvReload">刷新</button>';
+  h += '<button class="dv-b go" id="dvStart">▶ 启动</button>';
+  h += '<button class="dv-b stop" id="dvStop">■ 停止</button>';
+  h += '<button class="dv-b" id="dvRestart">↻ 重启</button>';
+  h += '<button class="dv-b" id="dvGrp">分组</button>';
+  h += '</div>';
+
+  var q = (S.devQ || '').trim();
+  var list = devList().filter(function (d) {
+    if (S.devGrp !== '全部' && (d.grp || '未分组') !== S.devGrp) return false;
+    if (S.devOn === 'online' && !d.online) return false;
+    if (S.devOn === 'offline' && d.online) return false;
+    if (S.devOn === 'run' && !d.run) return false;
+    if (q && String(d.dev) !== q) return false;
+    return true;
+  });
+  if (!list.length) return h + '<div class="empty"><b>🔍</b>没有匹配的设备</div>';
+
+  h += '<div class="dv-list">';
+  for (var p = 0; p < list.length; p++) {
+    var d = list[p];
+    var gd = gm[String(d.dev)] || null;
+    var on = d.online;
+    h += '<div class="dv-row' + (S.devSel[d.key] ? ' sel' : '') + '" data-dvkey="' + esc(d.key) + '">';
+    h += '<div class="dv-top">';
+    h += '<span class="dv-chk' + (S.devSel[d.key] ? ' on' : '') + '" data-dvsel="' + esc(d.key) + '"></span>';
+    h += '<span class="dv-name">' + esc(d.dev) + '</span>';
+    h += '<span class="dv-dot' + (on ? ' on' : '') + '"></span>';
+    h += '<span class="dv-st">' + (on ? '在线' : '离线') + '</span>';
+    h += '<span class="tag">' + esc(d.grp || '未分组') + '</span>';
+    if (gd) h += '<span class="tag">' + gd.n + ' 号 · ' + w(gd.gold) + 'w</span>';
+    h += '</div>';
+    h += '<div class="dv-log">' + esc(d.log || '—') + '</div>';
+    h += '<div class="dv-bot"><span class="dv-time">' + esc(d.logTime || '—') + '</span>';
+    h += '<span class="dv-ops">';
+    h += '<button class="dv-op go" data-dvop="2000010" data-key="' + esc(d.key) + '">▶</button>';
+    h += '<button class="dv-op stop" data-dvop="200009" data-key="' + esc(d.key) + '">■</button>';
+    h += '<button class="dv-op" data-dvop="10013" data-key="' + esc(d.key) + '">↻</button>';
+    h += '<button class="dv-op more" data-dvopen="' + esc(d.key) + '">⋯</button>';
+    h += '</span></div>';
+    h += '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* 设备明细 sheet */
+function openDevDetail(key) {
+  var d = S.devs && S.devs[key];
+  if (!d) return;
+  var gm = devGoldMap();
+  var gd = gm[String(d.dev)] || { n: 0, gold: 0 };
+  var logs = (S.devLogs[key] || []).slice(-40).reverse();
+  var rows = S.rows.filter(function (r) { return String(r.dev).trim() === String(d.dev); });
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">设备 ' + esc(d.dev) + ' <span>' + (d.online ? '在线' : '离线') + '</span></div>' +
+    '<div class="dev-sum">' + w(gd.gold) + 'w</div></div>';
+  h += '<div class="dev-meta">' + esc(d.grp || '未分组') + ' · ' + (d.run ? '运行中' : '未运行') +
+    ' · ' + gd.n + ' 号 · 最近 ' + esc(d.logTime || '—') + '</div>';
+  h += '<div class="btn-row" style="padding:0 4px 8px">' +
+    '<button class="btn go" data-dvop="2000010" data-key="' + esc(key) + '">启动</button>' +
+    '<button class="btn" data-dvop="200009" data-key="' + esc(key) + '">停止</button>' +
+    '<button class="btn" data-dvop="10013" data-key="' + esc(key) + '">重启</button></div>';
+  h += '<div class="sh-sub">运行日志</div>';
+  if (!logs.length) h += '<div class="kv"><span class="kk">暂无推送日志</span></div>';
+  for (var i = 0; i < logs.length; i++) {
+    h += '<div class="kv"><span class="kk">' + esc(logs[i].t) + '</span><span class="vv" style="font-size:12px;color:var(--ink-3)">' + esc(logs[i].ts) + '</span></div>';
+  }
+  if (rows.length) {
+    h += '<div class="sh-sub">该设备账号 ' + rows.length + '</div>';
+    for (var j = 0; j < rows.length; j++) {
+      var r = rows[j];
+      h += '<div class="kv drakv" data-id="' + esc(r.id) + '">' +
+        '<span class="kk">' + esc(r.srv || r.cross || '未知区') + ' · ' + esc(r.acct || '') + '</span>' +
+        '<span class="vv">' + w(r.gold) + 'w <em style="font-style:normal;color:var(--ink-3);font-weight:500">' + esc(r.status || '') + '</em></span></div>';
+    }
+  }
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+
+/* 单台指令 */
+var DV_OPNAME = { '2000010': '启动脚本', '200009': '停止脚本', '10013': '重启脚本' };
+function devSendOp(op, key) {
+  var d = S.devs && S.devs[key];
+  if (!d) return;
+  if (!d.online) { toast('设备离线'); return; }
+  if (devWsSend({ op: Number(op), DeviceInfo: key })) toast((DV_OPNAME[op] || '指令') + ' · 设备 ' + d.dev);
+}
+function devSelKeys(onlyOnline) {
+  var out = [];
+  for (var k in S.devSel) {
+    if (!S.devSel[k]) continue;
+    var d = S.devs && S.devs[k];
+    if (onlyOnline && (!d || !d.online)) continue;
+    out.push(k);
+  }
+  return out;
+}
+function devBatch(op, name) {
+  var ids = devSelKeys(true);
+  if (!ids.length) { toast('先勾选在线设备'); return; }
+  var ok = 0;
+  for (var i = 0; i < ids.length; i++) if (devWsSend({ op: Number(op), DeviceInfo: ids[i] })) ok++;
+  toast(name + ' · 下发 ' + ok + ' 台');
+}
+/* 危险操作：要输登录密码才放行 */
+var PW_PENDING = null;
+function askPassword(title, desc, okText, cb) {
+  PW_PENDING = cb;
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-title">' + esc(title) + '</div>';
+  h += '<div class="dev-meta" style="margin:2px 0 14px;line-height:1.5">' + esc(desc) + '</div>';
+  h += '<div class="pw-box">' +
+    '<input id="pwInput" type="password" placeholder="输入登录密码" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+    '<button class="eye" type="button" data-pwwatch="1">' + EYE_OPEN_SVG + '</button>' +
+    '</div>';
+  h += '<div class="pw-tip" id="pwTip"></div>';
+  h += '<div class="btn-row" style="padding-top:4px"><button class="btn ghost" id="pwCancel">取消</button>' +
+    '<button class="btn del" id="pwOk">' + esc(okText || '确认') + '</button></div>';
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+  setTimeout(function () { var i = $('pwInput'); if (i) i.focus(); }, 260);
+}
+function pwSubmit() {
+  var i = $('pwInput');
+  var v = i ? i.value : '';
+  if (!String(v).length) { $('pwTip').textContent = '密码不能为空'; return; }
+  if (!S.pass || String(v) !== String(S.pass)) {
+    $('pwTip').textContent = '密码不对';
+    if (i) { i.value = ''; i.focus(); }
+    return;
+  }
+  var cb = PW_PENDING;
+  PW_PENDING = null;
+  closeSheet();
+  if (cb) setTimeout(cb, 120);
+}
+
+function devWsReload() {  try { if (WSC.sock) WSC.sock.close(); } catch (e) {}
+  WSC.sock = null;
+  S.devs = null;
+  toast('正在重新取设备清单');
+  render();
+  setTimeout(devWsConnect, 300);
+}
+function showTextSheet(title, txt) {
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">' + esc(title) + '</div>' +
+    '<button class="lnk" id="selAll">全选</button></div>';
+  h += '<textarea class="pre selbox" id="selText" readonly>' + esc(txt) + '</textarea>';
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+function openDevSheet(dev) {  var ds = devGroups();
+  var d = null;
+  for (var i = 0; i < ds.length; i++) if (ds[i].dev === dev) { d = ds[i]; break; }
+  if (!d) return;
+  var rows = d.rows.slice().sort(function (a, b) {
+    var s = String(a.srv || '').localeCompare(String(b.srv || ''), 'zh');
+    return s || a.gold - b.gold;
+  });
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">设备 ' + esc(dev) + ' <span>' + d.n + ' 号</span></div>' +
+    '<div class="dev-sum">' + w(d.gold) + 'w</div></div>';
+  h += '<div class="dev-meta">运行中 ' + d.run + ' · 异常 ' + d.bad + ' · 收益 ' + (d.profit >= 0 ? '+' : '-') + w(Math.abs(d.profit)) + 'w</div>';
+  for (var j = 0; j < rows.length; j++) {
+    var r = rows[j];
+    h += '<div class="kv drakv" data-id="' + esc(r.id) + '">' +
+      '<span class="kk">' + esc(r.srv || r.cross || '未知区') + ' · ' + esc(r.acct || '') + '</span>' +
+      '<span class="vv">' + w(r.gold) + 'w <em style="font-style:normal;color:var(--ink-3);font-weight:500">' + esc(r.status || '') + '</em></span></div>';
+  }
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+
+function masked(id) { return !!S.eyes[id]; }
+function eyeHtml(id) {
+  var on = masked(id);
+  return '<button class="eye' + (on ? ' on' : '') + '" type="button" data-eye="' + id + '" aria-label="明暗切换">' +
+    (on ? EYE_OFF_SVG : EYE_OPEN_SVG) + '</button>';
+}
+function cipher(id, val, ph) {
+  return '<input id="' + id + '" type="' + (masked(id) ? 'password' : 'text') + '" value="' + esc(val) + '" placeholder="' + esc(ph || '') + '">' + eyeHtml(id);
+}
+
+/* ---------------- 页面：设置 ---------------- */
+function viewMe() {
+  var h = '';
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">服务器</span>' + cipher('cfgHost', S.host, 'http://ip:端口') + '</div>';
+  h += '<div class="row"><span class="k">账号</span>' + cipher('cfgUser', S.user, '登录账号') + '</div>';
+  h += '<div class="row"><span class="k">密码</span>' + cipher('cfgPass', S.pass, '登录密码') + '</div>';
+  h += '<div class="row"><span class="k">安全码</span>' + cipher('cfgSafe', S.safe, '通常同账号') + '</div>';
+  h += '</div>';
+
+  h += '<div class="group"><div class="row" style="padding-bottom:9px"><span class="k" style="min-width:0">外观</span>' +
+    '<div style="flex:1;display:flex;justify-content:flex-end"><div class="seg" id="segTheme">' +
+    ['auto:跟随系统', 'light:浅色', 'dark:深色'].map(function (x) {
+      var p = x.split(':');
+      return '<button data-th="' + p[0] + '" class="' + (S.theme === p[0] ? 'on' : '') + '">' + p[1] + '</button>';
+    }).join('') + '</div></div></div></div>';
+
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
+  h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.0</span></div>';
+  h += '</div>';
+
+  h += '<button class="btn" id="cfgSave">保存并连接</button>';
+  h += '<button class="btn ghost" id="cfgClear">清除缓存</button>';
+  h += adBlock();
+  return h;
+}
+
+/* ---------------- 渲染 ---------------- */
+function render() {
+  var v = $('view');
+  var top = v.scrollTop;
+  if (S.tab === 'gold') v.innerHTML = viewGold();
+  else if (S.tab === 'stat') v.innerHTML = viewStat();
+  else if (S.tab === 'dev') v.innerHTML = viewDev();
+  else v.innerHTML = viewMe();
+
+  $('pageTitle').textContent = TAB_META[S.tab][0];
+  $('btnCols').style.display = (S.tab === 'gold' || S.tab === 'stat') ? '' : 'none';
+  var subs = {
+    gold: S.rows.length ? (S.rows.length + ' 个账号 · ' + (S.stamp ? new Date(S.stamp).toLocaleTimeString() : '')) : '未连接',
+    stat: '按区服汇总',
+    dev: (function () {
+      var n = 0;
+      for (var k in (S.devs || {})) n++;
+      return n ? ('设备台账 · ' + n + ' 台 · ' + (WSC.ok ? '已连接' : '重连中')) : (WSC.ok ? '取设备清单…' : '设备通道未连接');
+    })(),
+    me: '账号 · 外观 · 广告'
+  };
+  if (S.tab === 'gold' && S.rows.length) {
+    $('pageSub').innerHTML = (masked('hp_acct') ? '＊＊＊' : S.rows.length) + ' 个账号 · ' +
+      (S.stamp ? new Date(S.stamp).toLocaleTimeString() : '') + eyeHtml('hp_acct');
+  } else {
+    $('pageSub').textContent = subs[S.tab] || '';
+  }
+  if (S.tab === 'gold' && top) v.scrollTop = Math.min(top, v.scrollHeight);
+  var _bar = document.querySelector('.dv-bar');
+  if (_bar && S.dvBarX) _bar.scrollLeft = S.dvBarX;
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.classList.toggle('active', t.dataset.tab === S.tab);
+  });
+}
+
+/* ---------------- 刷新数据 ---------------- */
+var busy = false;
+function refresh(silent) {
+  if (busy) return;
+  busy = true;
+  $('btnRefresh').classList.add('spin');
+  if (!silent) loading(true, '连接后台…');
+  setTimeout(function () {
+    try {
+      if (!S.token) login();
+      loading(true, '拉取账号数据…');
+      var res;
+      try { res = fetchAll(); }
+      catch (e1) {
+        if (/token|登录|401|403|失效/i.test(String(e1.message))) {
+          S.token = '';
+          login();
+          res = fetchAll();
+        } else { throw e1; }
+      }
+      S.rows = res.rows;
+      S.stamp = Date.now();
+      saveCache();
+      if (S.token) setTimeout(devWsConnect, 200);
+      render();
+      toast('已更新 ' + S.rows.length + ' 条');
+    } catch (e) {
+      toast('失败：' + e.message);
+    } finally {
+      loading(false);
+      $('btnRefresh').classList.remove('spin');
+      busy = false;
+    }
+  }, 60);
+}
+
+/* ---------------- 列显示设置 ---------------- */
+function colInit() {
+  var m = {};
+  FIELD_LIST.forEach(function (f) { m[f.k] = DEFAULT_OFF.indexOf(f.k) < 0; });
+  try {
+    var raw = localStorage.getItem(LS.cols);
+    if (raw) {
+      var list = JSON.parse(raw);
+      if (list && list.length) {
+        m = {};
+        FIELD_LIST.forEach(function (f) { m[f.k] = list.indexOf(f.k) >= 0; });
+      }
+    }
+  } catch (e) { }
+  S.cols = m;
+}
+function saveCols() {
+  var arr = FIELD_LIST.filter(function (f) { return S.cols[f.k]; }).map(function (f) { return f.k; });
+  try { localStorage.setItem(LS.cols, JSON.stringify(arr)); } catch (e) { }
+}
+function openCols() {
+  var TICK = '<svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7"/></svg>';
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-title">显示字段 <span>' + FIELD_LIST.filter(function (f) { return S.cols[f.k]; }).length + '/' + FIELD_LIST.length + '</span></div>';
+  h += FIELD_LIST.map(function (f) {
+    return '<div class="colrow' + (S.cols[f.k] ? ' on' : '') + '" data-k="' + esc(f.k) + '">' +
+      '<span class="cbox">' + TICK + '</span><span class="cname">' + esc(f.k) + '</span></div>';
+  }).join('');
+  h += '<div class="btn-row"><button class="btn ghost" id="colAll">全选</button>' +
+    '<button class="btn ghost" id="colDef">恢复默认</button></div>';
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+
+/* ---------------- 详情 Sheet ---------------- */
+function openSheet(id) {
+  var r = null;
+  for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(id)) { r = S.rows[i]; break; }
+  if (!r) return;
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">' + esc(r.srv || r.cross || '未知区') + ' <span>#' + esc(r.dev) + '</span></div>' +
+    '<button class="del-btn" data-del="' + esc(r.id) + '" aria-label="删除">' +
+    '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M4 7h16"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12.2h9.2L17.5 7"/><path d="M10.2 10.6v5.8"/><path d="M13.8 10.6v5.8"/></svg>' +
+    '</button></div>';
+  FIELD_LIST.forEach(function (f) {
+    if (!S.cols[f.k]) return;
+    if (f.kind === 'bag') {
+      if (r.bag && r.bag.length) {
+        h += '<div class="kv" style="display:block"><span class="kk">仓库（' + r.bag.length + '）</span>';
+        h += '<div class="bag">';
+        for (var b = 0; b < r.bag.length; b++) {
+          var it = r.bag[b];
+          h += '<div class="bagcell"><div class="imgbox">' +
+            (it.img ? '<img src="' + esc(it.img) + '" onerror="this.style.display=\'none\'">' : '') +
+            '</div><div class="nm">' + esc(it.n || '物品') + '</div>' +
+            '<div class="qt">×' + esc(it.q) + '</div></div>';
+        }
+        h += '</div></div>';
+      } else if (r.nb) {
+        h += '<div class="kv"><span class="kk">仓库</span><span class="vv">有道具（刷新后查看）</span></div>';
+      }
+      return;
+    }
+    var val = r[f.g];
+    if (f.kind === 'w') val = w(val) + ' w';
+    if (val == null || val === '' || val === 'None') return;
+    var hi = (f.g === 'dev' || f.g === 'srv' || f.g === 'nick' || f.g === 'gold');
+    h += '<div class="kv"><span class="kk">' + esc(f.k) + '</span><span class="vv' + (hi ? ' hi' : '') + '">' + esc(val) + '</span></div>';
+  });
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+function closeSheet() {
+  $('sheet').classList.remove('on');
+  $('sheetMask').classList.remove('on');
+}
+
+/* ---------------- 确认框 ---------------- */
+function showConfirm(title, msg, okText, cb) {
+  var old = document.getElementById('cfm');
+  if (old) old.remove();
+  var d = document.createElement('div');
+  d.id = 'cfm';
+  d.className = 'cfm';
+  d.innerHTML = '<div class="cfm-card">' +
+    '<div class="cfm-t">' + esc(title) + '</div>' +
+    '<div class="cfm-m">' + esc(msg) + '</div>' +
+    '<div class="cfm-btns">' +
+    '<button class="cfm-b cancel" id="cfmNo">取消</button>' +
+    '<button class="cfm-b danger" id="cfmYes">' + esc(okText) + '</button>' +
+    '</div></div>';
+  document.body.appendChild(d);
+  requestAnimationFrame(function () { d.classList.add('on'); });
+  d.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t.id === 'cfmYes') { d.remove(); cb(); return; }
+    if (t.id === 'cfmNo' || t === d) { d.remove(); }
+  });
+}
+
+/* ---------------- 删除（同步云控后台） ---------------- */
+function doDelete(id) {
+  loading(true, '正在删除…');
+  setTimeout(function () {
+    try {
+      if (!S.token) login();
+      var path = '/user/admin/operate/data/v2/deleteProjectDataByIds';
+      var body = { ids: [String(id)], ProjectName: '梦幻西游手游' };
+      var r;
+      try {
+        r = postJSON(path, body);
+      } catch (e1) {
+        if (/token|登录|401|403|失效/i.test(String(e1.message))) {
+          S.token = '';
+          login();
+          r = postJSON(path, body);
+        } else { throw e1; }
+      }
+      if (r.code !== 200) throw new Error(r.msg || ('code=' + r.code));
+      S.rows = S.rows.filter(function (x) { return String(x.id) !== String(id); });
+      saveCache();
+      closeSheet();
+      render();
+      toast('已删除，已同步后台');
+    } catch (e) {
+      toast('删除失败：' + e.message);
+    } finally {
+      loading(false);
+    }
+  }, 50);
+}
+
+/* ---------------- 事件 ---------------- */
+function bindEvents() {
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.addEventListener('click', function () {
+      var tab = t.dataset.tab;
+      if (tab === S.tab) { $('view').scrollTop = 0; return; }
+      S.tab = tab;
+      $('view').scrollTop = 0;
+      if (tab === 'dev') { devWsConnect(); if (!S.devs) toast('正在取设备清单…'); }
+      render();
+    });
+  });
+
+  $('btnRefresh').addEventListener('click', function () { refresh(false); });
+  $('btnCols').addEventListener('click', openCols);
+  $('sheetMask').addEventListener('click', closeSheet);
+
+  $('sheet').addEventListener('click', function (ev) {
+    var t = ev.target;
+    var dops = t.closest ? t.closest('[data-dvop]') : null;
+    if (dops) { devSendOp(dops.dataset.dvop, dops.dataset.key); return; }
+    if (t.id === 'pwOk') { pwSubmit(); return; }
+    if (t.id === 'pwCancel') { PW_PENDING = null; closeSheet(); return; }
+    var pww = t.closest ? t.closest('[data-pwwatch]') : null;
+    if (pww) {
+      var pi = $('pwInput');
+      if (pi) {
+        var showNow = pi.type === 'password';
+        pi.type = showNow ? 'text' : 'password';
+        pww.innerHTML = showNow ? EYE_OFF_SVG : EYE_OPEN_SVG;
+      }
+      return;
+    }
+    var del = t.closest ? t.closest('[data-del]') : null;
+    if (del) {
+      var did = del.dataset.del;
+      var row = null;
+      for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(did)) { row = S.rows[i]; break; }
+      if (!row) return;
+      showConfirm('删除这条数据？',
+        (row.srv || row.cross || '未知区') + ' #' + row.dev + '\n' + (row.acct || '') +
+        '\n\n会同时从云控后台删除，删掉就找不回来了', '删除', function () { doDelete(did); });
+      return;
+    }
+    var cr = t.closest ? t.closest('.colrow') : null;
+    if (cr) {
+      var k = cr.dataset.k;
+      S.cols[k] = !S.cols[k];
+      cr.classList.toggle('on', !!S.cols[k]);
+      saveCols();
+      var st = $('sheet').querySelector('.sh-title span');
+      if (st) st.textContent = FIELD_LIST.filter(function (f) { return S.cols[f.k]; }).length + '/' + FIELD_LIST.length;
+      return;
+    }
+    if (t.id === 'colAll') {
+      FIELD_LIST.forEach(function (f) { S.cols[f.k] = true; });
+      saveCols(); openCols(); return;
+    }
+    if (t.id === 'colDef') {
+      FIELD_LIST.forEach(function (f) { S.cols[f.k] = DEFAULT_OFF.indexOf(f.k) < 0; });
+      saveCols(); openCols(); return;
+    }
+    /* ---- 分区统计：区服选择 ---- */
+    var sp = t.closest ? t.closest('[data-srvpick]') : null;
+    if (sp) {
+      var nm = sp.dataset.srvpick;
+      var names = groupStat().map(function (g) { return g.name; });
+      if (S.pickSrv === null) {
+        S.pickSrv = names.filter(function (x) { return x !== nm; });
+      } else {
+        var idx = S.pickSrv.indexOf(nm);
+        if (idx >= 0) S.pickSrv.splice(idx, 1); else S.pickSrv.push(nm);
+      }
+      savePick();
+      repaintSrvList();
+      return;
+    }
+    var pk = t.closest ? t.closest('[data-pick]') : null;
+    if (pk) {
+      var names2 = groupStat().map(function (g) { return g.name; });
+      var mode = pk.dataset.pick;
+      if (mode === 'all') S.pickSrv = null;
+      else if (mode === 'none') S.pickSrv = [];
+      else {
+        var on = {};
+        if (S.pickSrv === null) S.pickSrv = names2.slice();
+        for (var q1 = 0; q1 < S.pickSrv.length; q1++) on[S.pickSrv[q1]] = 1;
+        S.pickSrv = names2.filter(function (x) { return !on[x]; });
+      }
+      savePick();
+      repaintSrvList();
+      return;
+    }
+    if (t.id === 'srvDone') { closeSheet(); render(); return; }
+    var dk = t.closest ? t.closest('.drakv') : null;
+    if (dk) { openSheet(dk.dataset.id); return; }
+  });
+
+  $('sheet').addEventListener('input', function (ev) {
+    if (ev.target.id === 'srvQ') {
+      clearTimeout(window._sqT);
+      window._sqT = setTimeout(function () {
+        var box = $('sheet').querySelector('.srvlist');
+        var i2 = $('srvQ');
+        if (box) box.innerHTML = srvListHtml(i2 ? i2.value : '');
+      }, 150);
+    }
+    if (ev.target.id === 'pwInput') { var tp = $('pwTip'); if (tp) tp.textContent = ''; }
+  });
+
+  $('sheet').addEventListener('keydown', function (ev) {
+    if (ev.target.id === 'pwInput' && (ev.key === 'Enter' || ev.keyCode === 13)) { pwSubmit(); }
+  });
+
+  var view = $('view');
+  var inputTimer = null;
+  var typing = false;
+
+  /* 记住设备工具栏的横向滚动位置（重渲染后不跳回最左） */
+  document.addEventListener('scroll', function (ev) {
+    var el = ev.target;
+    if (el && el.classList && el.classList.contains('dv-bar')) S.dvBarX = el.scrollLeft;
+  }, true);
+
+  view.addEventListener('click', function (ev) {
+    var t = ev.target;
+    var act0 = document.activeElement;
+    if (act0 && act0.tagName === 'INPUT' && act0 !== t) { try { act0.blur(); } catch (e0) {} }
+    var item = t.closest ? t.closest('.item') : null;
+    if (item) { openSheet(item.dataset.id); return; }
+
+    /* ---- 设备台账 ---- */
+    var dvn = t.closest ? t.closest('[data-dvon]') : null;
+    if (dvn) {
+      var want = dvn.dataset.dvon;
+      S.devOn = (S.devOn === want) ? 'all' : want;
+      render();
+      return;
+    }
+    var dgb = t.closest ? t.closest('[data-devgrp]') : null;
+    if (dgb) { S.devGrp = dgb.dataset.devgrp; render(); return; }
+    var dsk = t.closest ? t.closest('[data-dvsel]') : null;
+    if (dsk) {
+      var sk = dsk.dataset.dvsel;
+      if (S.devSel[sk]) delete S.devSel[sk]; else S.devSel[sk] = 1;
+      dsk.classList.toggle('on', !!S.devSel[sk]);
+      var rowEl = dsk.closest('.dv-row');
+      if (rowEl) rowEl.classList.toggle('sel', !!S.devSel[sk]);
+      var cell = document.querySelector('.hero-cell b');
+      render();
+      return;
+    }
+    var dopB = t.closest ? t.closest('[data-dvop]') : null;
+    if (dopB) { ev.stopPropagation(); devSendOp(dopB.dataset.dvop, dopB.dataset.key); return; }
+    var dopO = t.closest ? t.closest('[data-dvopen]') : null;
+    if (dopO) { openDevDetail(dopO.dataset.dvopen); return; }
+    if (t.id === 'dvAll') {
+      var all = devList().filter(function (d) {
+        if (S.devGrp !== '全部' && (d.grp || '未分组') !== S.devGrp) return false;
+        if (S.devQ && String(d.dev) !== S.devQ) return false;
+        return true;
+      });
+      var selN = Object.keys(S.devSel).length;
+      S.devSel = {};
+      if (!selN) for (var ai = 0; ai < all.length; ai++) S.devSel[all[ai].key] = 1;
+      render();
+      return;
+    }
+    if (t.id === 'dvReload') { devWsReload(); return; }
+    if (t.id === 'dvStart') { devBatch(2000010, '启动脚本'); return; }
+    if (t.id === 'dvStop') { devBatch(200009, '停止脚本'); return; }
+    if (t.id === 'dvRestart') { devBatch(10013, '重启脚本'); return; }
+    if (t.id === 'dvGrp') {
+      var gids = devSelKeys(false);
+      if (!gids.length) { toast('先勾选设备'); return; }
+      var gn = '';
+      try { gn = window.prompt('分到哪个分组？（例：苹果 / 未分组）', ''); } catch (e) { gn = ''; }
+      if (gn == null) return;
+      gn = String(gn).trim();
+      if (!gn) { toast('分组名不能为空'); return; }
+      if (devWsSend({ op: 200003, DeviceInfoList: gids, GroupName: gn })) {
+        for (var gi = 0; gi < gids.length; gi++) if (S.devs[gids[gi]]) S.devs[gids[gi]].grp = gn;
+        toast('已改到分组「' + gn + '」· ' + gids.length + ' 台');
+        render();
+      }
+      return;
+    }
+    if (t.id === 'dvDel') {
+      var dids = devSelKeys(false);
+      if (!dids.length) { toast('先勾选设备'); return; }
+      showConfirm('批量删除设备？',
+        '将从云控后台删除勾选的 ' + dids.length + ' 台设备，删掉不可恢复', '继续', function () {
+          askPassword('输入登录密码', '删除 ' + dids.length + ' 台设备属于不可恢复操作，需要验证登录密码。', '确认删除', function () {
+            if (devWsSend({ op: 200007, DeviceInfoList: dids })) {
+              for (var di = 0; di < dids.length; di++) { delete S.devs[dids[di]]; delete S.devSel[dids[di]]; }
+              toast('已下发删除 ' + dids.length + ' 台');
+              render();
+            }
+          });
+        });
+      return;
+    }
+    var drow = t.closest ? t.closest('.dv-row') : null;
+    if (drow) { openDevDetail(drow.dataset.dvkey); return; }
+
+    var chip = t.closest ? t.closest('.chip, .lsb') : null;
+    if (chip) {
+      if (chip.dataset.gsort) {
+        var k = chip.dataset.gsort;
+        if (S.goldSort === k) S.goldDesc = !S.goldDesc;
+        else { S.goldSort = k; S.goldDesc = (k === 'gold'); }
+        localStorage.setItem('mg_gsort', S.goldSort);
+        localStorage.setItem('mg_gdesc', S.goldDesc ? '1' : '0');
+        S.limit = 60;
+        render();
+        return;
+      }
+      if (chip.dataset.filter) {
+        S.filter = chip.dataset.filter;
+        localStorage.setItem(LS.filter, S.filter);
+        S.limit = 60;
+        render();
+      } else if (chip.dataset.sort) {
+        S.statSort = chip.dataset.sort;
+        render();
+      }
+      return;
+    }
+    var eye = t.closest ? t.closest('[data-eye]') : null;
+    if (eye) {
+      var eid = eye.dataset.eye;
+      var einp = $(eid);
+      var nowMask = !masked(eid);
+      S.eyes[eid] = nowMask ? 1 : 0;
+      localStorage.setItem(LS.eyes, JSON.stringify(S.eyes));
+      if (einp) {
+        einp.type = nowMask ? 'password' : 'text';
+        eye.className = 'eye' + (nowMask ? ' on' : '');
+        eye.innerHTML = nowMask ? EYE_OFF_SVG : EYE_OPEN_SVG;
+      } else {
+        render();
+      }
+      return;
+    }
+    var gc = t.closest ? t.closest('.hero-cell[data-gofilter]') : null;
+    if (gc) {
+      var f = gc.dataset.gofilter;
+      S.filter = (S.filter === f) ? '全部' : f;
+      localStorage.setItem(LS.filter, S.filter);
+      S.limit = 60;
+      render();
+      if ($('view').scrollTop > 240) $('view').scrollTop = 240;
+      return;
+    }
+    var more = t.closest ? t.closest('#more') : null;
+    if (more) { S.limit += 60; render(); return; }
+
+    var st = t.closest ? t.closest('.stat-line') : null;
+    if (st) { S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
+
+    if (t.id === 'adGen') {
+      var txt = adText(true);
+      if (!txt || !adBody()) { toast('没有统计数据'); return; }
+      S.adHead = $('adHead').value;
+      S.adTail = $('adTail').value;
+      localStorage.setItem(LS.adh, S.adHead);
+      localStorage.setItem(LS.adt, S.adTail);
+      var nLine = adGroups().length;
+      if (copyText(txt)) toast('已生成并复制 · ' + nLine + ' 个区');
+      else showTextSheet('复制失败 · 手动复制', txt);
+      return;
+    }
+    if (t.id === 'btnAllGen') {
+      var keep = S.pickSrv;
+      S.pickSrv = null;
+      var allTxt = adText(true);
+      var allN = adGroups().length;
+      var allHas = !!adBody();
+      S.pickSrv = keep;
+      if (!allHas) { toast('没有统计数据'); return; }
+      if (copyText(allTxt)) toast('全服已生成并复制 · ' + allN + ' 个区');
+      else showTextSheet('复制失败 · 手动复制', allTxt);
+      return;
+    }
+    if (t.id === 'adCopy') {
+      if (copyText(adText(false))) toast('已复制');
+      else showTextSheet('复制失败 · 手动复制', adText(false));
+      return;
+    }
+    if (t.id === 'selAll') {
+      var ta = $('selText');
+      if (ta) { ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length); toast('已全选，长按点复制'); }
+      return;
+    }
+    if (t.id === 'btnPick') { openSrvPick(''); return; }
+    var dc = t.closest ? t.closest('.dev-card') : null;
+    if (dc) { openDevSheet(dc.dataset.dev); return; }
+    if (t.id === 'cfgSave') {
+      S.host = ($('cfgHost').value || '').trim().replace(/\/+$/, '');
+      if (S.host && !/^https?:\/\//.test(S.host)) S.host = 'http://' + S.host;
+      S.user = $('cfgUser').value.trim();
+      S.pass = $('cfgPass').value;
+      S.safe = $('cfgSafe').value.trim();
+      localStorage.setItem(LS.host, S.host);
+      localStorage.setItem(LS.user, S.user);
+      localStorage.setItem(LS.pass, S.pass);
+      localStorage.setItem(LS.safe, S.safe);
+      S.token = '';
+      toast('已保存，开始连接');
+      refresh(false);
+      return;
+    }
+    if (t.id === 'cfgClear') {
+      localStorage.removeItem(LS.cache);
+      S.rows = []; S.stamp = 0;
+      toast('缓存已清除');
+      render();
+      return;
+    }
+    var seg = t.closest ? t.closest('#segTheme button') : null;
+    if (seg) {
+      S.theme = seg.dataset.th;
+      localStorage.setItem(LS.theme, S.theme);
+      applyTheme();
+      render();
+      return;
+    }
+  });
+
+  view.addEventListener('focusin', function (ev) {
+    if (ev.target && ev.target.tagName === 'INPUT') typing = true;
+  }, true);
+  view.addEventListener('focusout', function (ev) {
+    if (ev.target && ev.target.tagName === 'INPUT') typing = false;
+  }, true);
+
+  view.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (t.id === 'search') {
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(function () {
+        S.q = t.value;
+        S.limit = 60;
+        var y = view.scrollTop;
+        view.innerHTML = viewGold();
+        view.scrollTop = y;
+        var el = $('search');
+        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      }, 220);
+      return;
+    }
+    if (t.id === 'statSearch') {
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(function () {
+        S.statQ = t.value;
+        var y = view.scrollTop;
+        view.innerHTML = viewStat();
+        view.scrollTop = y;
+        var el = $('statSearch');
+        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      }, 200);
+      return;
+    }
+    if (t.id === 'devSearch') {
+      clearTimeout(inputTimer);
+      inputTimer = setTimeout(function () {
+        S.devQ = t.value;
+        var y = view.scrollTop;
+        view.innerHTML = viewDev();
+        view.scrollTop = y;
+        var el = $('devSearch');
+        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      }, 200);
+      return;
+    }
+    if (t.id === 'adHead') { S.adHead = t.value; localStorage.setItem(LS.adh, t.value); }
+    if (t.id === 'adTail') { S.adTail = t.value; localStorage.setItem(LS.adt, t.value); }
+  });
+
+  view.addEventListener('keydown', function (ev) {
+    var t = ev.target;
+    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA')) return;
+    if (ev.key === 'Enter' || ev.keyCode === 13) {
+      ev.preventDefault();
+      t.blur();
+    }
+  });
+
+  view.addEventListener('scroll', function () {
+    var act = document.activeElement;
+    if (act && act.tagName === 'INPUT') act.blur();
+    if (S.tab !== 'gold') return;
+    var more = $('more');
+    if (more && view.scrollTop + view.clientHeight > view.scrollHeight - 300) {
+      S.limit += 60;
+      var y = view.scrollTop;
+      view.innerHTML = viewGold();
+      view.scrollTop = y;
+    }
+  });
+
+  // 广告实时预览
+  view.addEventListener('change', function (ev) {
+    if (ev.target.id === 'adHead' || ev.target.id === 'adTail') {
+      var pv = $('adPreview');
+      if (pv) pv.textContent = adText();
+    }
+  });
+
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var fn = function () { if (S.theme === 'auto') { applyTheme(); render(); } };
+    if (mq.addEventListener) mq.addEventListener('change', fn);
+    else if (mq.addListener) mq.addListener(fn);
+  }
+}
+
+/* 返回键 */
+window.__onBack = function () {
+  if ($('sheet').classList.contains('on')) { closeSheet(); return; }
+  if (S.tab !== 'gold') { S.tab = 'gold'; render(); return; }
+  var now = Date.now();
+  if (window.__lastBack && now - window.__lastBack < 1800) {
+    try { nat('exitApp'); } catch (e) { }
+  } else {
+    window.__lastBack = now;
+    toast('再按一次退出');
+  }
+};
+
+/* ---------------- 启动 ---------------- */
+(function boot() {
+  try {
+    var h = nat('statusBarHeight');
+    if (h > 0) document.documentElement.style.setProperty('--sat', (h / (window.devicePixelRatio || 2)) + 'px');
+  } catch (e) { }
+  applyTheme();
+  colInit();
+  var tm = location.search.match(/tab=(\w+)/);
+  if (tm && TAB_META[tm[1]]) S.tab = tm[1];
+  var hadCache = loadCache();
+  bindEvents();
+  render();
+  if (hadCache) {
+    setTimeout(function () { refresh(true); }, 400);
+  } else if (S.pass) {
+    refresh(false);
+    if (location.search.indexOf('sheet') >= 0) {
+      var tryOpen = setInterval(function () {
+        if (S.rows.length) {
+          clearInterval(tryOpen);
+          openSheet(S.rows[0].id);
+        }
+      }, 300);
+    }
+    if (location.search.indexOf('cols') >= 0) setTimeout(openCols, 1200);
+  } else {
+    S.tab = 'me';
+    render();
+    toast('先填账号密码再连接');
+  }
+})();
+
+
