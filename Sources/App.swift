@@ -1,0 +1,207 @@
+import UIKit
+import WebKit
+import Network
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let w = UIWindow(frame: UIScreen.main.bounds)
+        w.rootViewController = WebVC()
+        w.makeKeyAndVisible()
+        window = w
+        return true
+    }
+}
+
+final class WebVC: UIViewController {
+    private var server: LocalServer?
+    private var web: WKWebView!
+    private let port: UInt16 = 18080
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .white
+
+        let cfg = WKWebViewConfiguration()
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.websiteDataStore = .default()
+
+        let ucc = WKUserContentController()
+        let prep = "window.__IOS_PROXY = 'http://127.0.0.1:\(port)';"
+        ucc.addUserScript(WKUserScript(source: prep,
+                                       injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: true))
+        cfg.userContentController = ucc
+
+        web = WKWebView(frame: view.bounds, configuration: cfg)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.scrollView.bounces = false
+        if #available(iOS 11.0, *) {
+            web.scrollView.contentInsetAdjustmentBehavior = .never
+        }
+        web.isOpaque = false
+        web.backgroundColor = .clear
+        view.addSubview(web)
+
+        server = LocalServer(port: port)
+        server?.start()
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self = self, let u = URL(string: "http://127.0.0.1:\(self.port)/index.html") else { return }
+            self.web.load(URLRequest(url: u))
+        }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
+    override var prefersHomeIndicatorAutoHidden: Bool { false }
+}
+
+// MARK: - 本机 HTTP 服务（静态页面 + 同步代理）
+
+final class LocalServer {
+    private let port: UInt16
+    private var listener: NWListener?
+    private let webRoot: URL
+    private let queue = DispatchQueue(label: "local.server", qos: .userInitiated, attributes: .concurrent)
+
+    init(port: UInt16) {
+        self.port = port
+        self.webRoot = Bundle.main.url(forResource: "web", withExtension: nil) ?? Bundle.main.bundleURL
+    }
+
+    func start() {
+        guard let p = NWEndpoint.Port(rawValue: port) else { return }
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        do {
+            let l = try NWListener(using: params, on: p)
+            l.newConnectionHandler = { [weak self] conn in
+                guard let self = self else { return }
+                conn.start(queue: self.queue)
+                self.read(conn, buf: Data())
+            }
+            l.start(queue: queue)
+            listener = l
+        } catch {
+            NSLog("listen fail: \(error)")
+        }
+    }
+
+    private func read(_ conn: NWConnection, buf: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, err in
+            guard let self = self else { conn.cancel(); return }
+            var b = buf
+            if let d = data { b.append(d) }
+            if let r = b.range(of: Data("\r\n\r\n".utf8)) {
+                let headData = b.subdata(in: 0..<r.lowerBound)
+                let head = String(data: headData, encoding: .utf8) ?? ""
+                let lines = head.components(separatedBy: "\r\n")
+                var clen = 0
+                var headers: [String: String] = [:]
+                for l in lines.dropFirst() {
+                    let kv = l.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                    if kv.count == 2 {
+                        let k = kv[0].trimmingCharacters(in: .whitespaces).lowercased()
+                        let v = kv[1].trimmingCharacters(in: .whitespaces)
+                        headers[k] = v
+                        if k == "content-length" { clen = Int(v) ?? 0 }
+                    }
+                }
+                let start = r.upperBound
+                let need = start + clen
+                if b.count < need {
+                    self.read(conn, buf: b)
+                    return
+                }
+                let body = clen > 0 ? b.subdata(in: start..<need) : Data()
+                self.route(conn, request: lines.first ?? "", headers: headers, body: body)
+                return
+            }
+            if done || err != nil { conn.cancel(); return }
+            self.read(conn, buf: b)
+        }
+    }
+
+    private func route(_ conn: NWConnection, request: String, headers: [String: String], body: Data) {
+        let parts = request.split(separator: " ")
+        guard parts.count >= 2 else { self.reply(conn, code: 400, body: Data(), type: "text/plain"); return }
+        let method = String(parts[0])
+        var path = String(parts[1])
+        if path.hasPrefix("/__ping") {
+            self.reply(conn, code: 200, body: Data("ok".utf8), type: "text/plain")
+            return
+        }
+        if method == "POST" {
+            self.proxy(conn, path: path, headers: headers, body: body)
+            return
+        }
+        if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
+        if path == "/" { path = "/index.html" }
+        let name = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        let file = webRoot.appendingPathComponent(name)
+        guard let data = try? Data(contentsOf: file) else {
+            self.reply(conn, code: 404, body: Data("404".utf8), type: "text/plain; charset=utf-8")
+            return
+        }
+        self.reply(conn, code: 200, body: data, type: LocalServer.mime(name))
+    }
+
+    private func proxy(_ conn: NWConnection, path: String, headers: [String: String], body: Data) {
+        var target = headers["x-target"] ?? ""
+        if target.isEmpty { target = "http://192.25.102.45:9090" }
+        if !target.hasPrefix("http://") && !target.hasPrefix("https://") { target = "http://" + target }
+        guard let base = URL(string: target),
+              let url = URL(string: path, relativeTo: base)?.absoluteURL else {
+            self.reply(conn, code: 502, body: Data("##ERR##目标地址无效".utf8), type: "text/plain; charset=utf-8")
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.httpBody = body
+        req.setValue(headers["content-type"] ?? "application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        if let tk = headers["token"], !tk.isEmpty { req.setValue(tk, forHTTPHeaderField: "token") }
+
+        let sem = DispatchSemaphore(value: 0)
+        var out = Data()
+        var code = 200
+        let task = URLSession.shared.dataTask(with: req) { d, r, _ in
+            if let d = d { out = d }
+            if let h = r as? HTTPURLResponse { code = h.statusCode }
+            sem.signal()
+        }
+        task.resume()
+        let ok = sem.wait(timeout: .now() + 30) == .success
+        if !ok {
+            self.reply(conn, code: 504, body: Data("##ERR##请求超时".utf8), type: "text/plain; charset=utf-8")
+            return
+        }
+        self.reply(conn, code: 200, body: out, type: "application/json; charset=utf-8")
+    }
+
+    private func reply(_ conn: NWConnection, code: Int, body: Data, type: String) {
+        let head = "HTTP/1.1 \(code) OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+        var out = Data(head.utf8)
+        out.append(body)
+        conn.send(content: out, isComplete: true, completion: .contentProcessed { _ in
+            conn.cancel()
+        })
+    }
+
+    private static func mime(_ name: String) -> String {
+        let lower = name.lowercased()
+        if lower.hasSuffix(".html") { return "text/html; charset=utf-8" }
+        if lower.hasSuffix(".js") { return "application/javascript; charset=utf-8" }
+        if lower.hasSuffix(".css") { return "text/css; charset=utf-8" }
+        if lower.hasSuffix(".json") { return "application/json; charset=utf-8" }
+        if lower.hasSuffix(".png") { return "image/png" }
+        if lower.hasSuffix(".jpg") || lower.hasSuffix(".jpeg") { return "image/jpeg" }
+        if lower.hasSuffix(".svg") { return "image/svg+xml" }
+        if lower.hasSuffix(".woff2") { return "font/woff2" }
+        return "application/octet-stream"
+    }
+}
