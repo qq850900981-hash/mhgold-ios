@@ -1077,7 +1077,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.22</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.23</span></div>';
   h += '</div>';
 
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
@@ -1162,6 +1162,14 @@ function nowHM() {
   var d = new Date();
   return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
 }
+function sp(n) {
+  var o = '', f = Math.floor(n / 2), h = n - f * 2, i;
+  for (i = 0; i < f; i++) o += '\u3000';
+  if (h > 0) o += ' ';
+  return o;
+}
+function padR2(s, w) { var d = w - dw(s); return d > 0 ? s + sp(d) : s; }
+function padL2(s, w) { var d = w - dw(s); return d > 0 ? sp(d) + s : s; }
 function rcvTextOut(res) {
   var L = [], head = '可出货 ' + res.hits.length + ' 条';
   if (res.who) head += ' · ' + res.who;
@@ -1169,9 +1177,9 @@ function rcvTextOut(res) {
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
-  var H = res.hits, GAP = ' ';
+  var H = res.hits, GAP = '\u3000';
   function cells(h) {
-    return [h.srv, h.best + 'w', String(h.dev == null ? '?' : h.dev),
+    return [String(h.srv), h.best + 'w', String(h.dev == null ? '?' : h.dev),
       Math.round(h.gold / 10000) + 'w', String(h.acct == null ? '' : h.acct),
       String(h.nick || ''), String(h.look || '')];
   }
@@ -1182,12 +1190,11 @@ function rcvTextOut(res) {
     var c = cells(H[i]);
     for (var x = 0; x < 7; x++) { var d0 = dw(c[x]); if (d0 > w[x]) w[x] = d0; }
   }
+  for (var z = 0; z < 7; z++) if (w[z] % 2) w[z] += 1;
   function row(a) {
-    return padR(a[0], w[0]) + GAP + padL(a[1], w[1]) + GAP + padR(a[2], w[2]) + GAP +
-      padL(a[3], w[3]) + GAP + padR(a[4], w[4]) + GAP + padR(a[5], w[5]) + GAP + padR(a[6], w[6]);
+    return padR2(a[0], w[0]) + GAP + padL2(a[1], w[1]) + GAP + padL2(a[2], w[2]) + GAP +
+      padL2(a[3], w[3]) + GAP + padR2(a[4], w[4]) + GAP + padR2(a[5], w[5]) + GAP + a[6];
   }
-  var recvW = w[0] + dw(GAP) + w[1];
-  L.push(padR('收货', recvW) + GAP + '有货');
   L.push(row(ttl));
   for (var j = 0; j < H.length; j++) L.push(row(cells(H[j])));
   return L.join('\n');
