@@ -1264,6 +1264,9 @@ function rcvSyncRules(silent) {
         return r.json();
       }).then(function (j) {
         var arr = (j && j.rules) || [];
+        if (j && j.opts && typeof j.opts === 'object') {
+          try { localStorage.setItem(LSROPT, JSON.stringify(j.opts)); } catch (e) { }
+        }
         var n = rcvApplyCloud(arr);
         if (!n) throw new Error('empty');
         done(n);
@@ -1344,6 +1347,25 @@ function vSyncRules(silent) {
     } catch (e) { next(); }
   }
   next();
+}
+var LSROPT = 'mg_ropts';
+function rcvOpts() {
+  var o = {
+    midPrefix: true,    /* 区名在前、收在中间（纵横天下收20w）时保留前半段当区名 */
+    dotLead: true,      /* .8 识别成 0.8 */
+    slotMode: 'slot',   /* slot=每个价一个名额；all=所有达标号都出（老行为） */
+    pickMode: 'min',    /* min=配金币刚好够的最小号；max=配最大的号 */
+    strictPrice: true,  /* 金币必须大于报价；false 则大于等于 */
+    skipCond: true,     /* 带 男女/等级/门派 条件的行整条忽略 */
+    mergeDup: true,     /* 同区多行合并名额 */
+    hashStrip: false,   /* #18 去掉 # 再匹配区名 */
+    minPrice: 0, maxPrice: 0
+  };
+  try {
+    var c = JSON.parse(localStorage.getItem(LSROPT) || 'null');
+    if (c && typeof c === 'object') { for (var k in o) if (c[k] !== undefined && c[k] !== null) o[k] = c[k]; }
+  } catch (e) { }
+  return o;
 }
 function rcvRules() {
   var d = rcvDescList();
@@ -1596,7 +1618,7 @@ function rcvZoneHit(s) {
 }
 function rcvParse(text) {
   var lines = String(text || '').split(/\r?\n/);
-  var items = [], time = '', R = rcvRules(), pres = R.pre || [];
+  var items = [], time = '', R = rcvRules(), pres = R.pre || [], O = rcvOpts();
   for (var i = 0; i < lines.length; i++) {
     var raw = lines[i].replace(/^\s+|\s+$/g, '');
     if (!raw) continue;
@@ -1614,10 +1636,10 @@ function rcvParse(text) {
     if (!s) continue;
     var ci = s.search(/(?:收购|收货|收)/);
     if (ci > 0) {
-      /* 区名在前、收在中间（纵横天下收20w）：前半段是区名，不能丢 */
+      /* 区名在前、收在中间（纵横天下收20w）：前半段是区名，不能丢；由 rcvOpts.midPrefix 控制 */
       var _head = s.slice(0, ci).replace(/[\s，,、:：|]+$/, '');
       var _tail = rcvClean(s.slice(ci));
-      if (_head && _tail) s = _head + ' ' + _tail;
+      if (O.midPrefix && _head && _tail) s = _head + ' ' + _tail;
       else if (_tail) s = _tail;
     }
     if (!s) continue;
@@ -1631,6 +1653,7 @@ function rcvParse(text) {
       if (!s) break;
     }
     if (!s) continue;
+    if (O.hashStrip && /^[#＃]\s*\d{1,4}/.test(s)) s = s.replace(/^[#＃]\s*/, '');
     var name = '', rest = '';
     var hm = s.match(/^[#＃]\s*(\d{1,4})/);
     if (hm) { name = '#' + hm[1]; rest = s.slice(hm[0].length); }
@@ -1650,8 +1673,10 @@ function rcvParse(text) {
     }
     /* 数字后面的男女只是标注，剔掉；还剩下男女/等级/门派的，说明是有条件的，整条不算 */
     var _nosex = rest.replace(/(\d)\s*[男女]/g, '$1');
-    if (/[男女]/.test(_nosex)) continue;
-    if (/要求|级|封系|神威|门派|飞升|转生/.test(_nosex)) continue;
+    if (O.skipCond) {
+      if (/[男女]/.test(_nosex)) continue;
+      if (/要求|级|封系|神威|门派|飞升|转生/.test(_nosex)) continue;
+    }
     /* 学过的数量写法：12*3 = 收 3 个 12（把价展开成 3 条同价） */
     var qsy = R.qty || [];
     for (var _q = 0; _q < qsy.length; _q++) {
@@ -1667,7 +1692,8 @@ function rcvParse(text) {
       });
     }
     var nums = [], slots = [], mm;
-    var re = /(\d+(?:\.\d+)?|\.\d+)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
+    var re = O.dotLead ? /(\d+(?:\.\d+)?|\.\d+)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g
+                       : /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
     while ((mm = re.exec(rest))) {
       var v = parseFloat(mm[1]);
       var u = mm[2] || '';
@@ -1675,8 +1701,10 @@ function rcvParse(text) {
       else if (u === '千') v = v * 0.1;
       else if (!u && v >= 1000) v = v / 10000;   /* 直接写个数的，折成万 */
       if (!(v > 0 && v <= 1000)) continue;
+      if (O.minPrice > 0 && v < O.minPrice) continue;
+      if (O.maxPrice > 0 && v > O.maxPrice) continue;
       v = Math.round(v * 100) / 100;
-      var qn = mm[3] ? Math.min(parseInt(mm[3], 10) || 1, 50) : 1;  /* 每个数字=一个名额；2w*3 = 2万要 3 个 */
+      var qn = O.slotMode === 'all' ? 0 : (mm[3] ? Math.min(parseInt(mm[3], 10) || 1, 50) : 1);  /* slot=每价一个名额；2w*3 = 2万要 3 个 */
       nums.push(v);
       slots.push({ p: v, q: qn });
     }
@@ -1685,17 +1713,18 @@ function rcvParse(text) {
   return { items: items, time: time };
 }
 function rcvMatch(items, who, at) {
-  var rows = S.rows || [], out = [], merged = {}, order = [];
+  var rows = S.rows || [], out = [], merged = {}, order = [], O = rcvOpts();
   for (var i = 0; i < items.length; i++) {
     var s0 = String(items[i].srv || '').trim();
     if (!s0) continue;
-    if (!merged[s0]) { merged[s0] = { srv: s0, slots: [] }; order.push(s0); }
+    var _key = O.mergeDup ? s0 : (s0 + '\u0001' + i);   /* mergeDup=false：同区多行各算各的 */
+    if (!merged[_key]) { merged[_key] = { srv: s0, slots: [] }; order.push(_key); }
     var sl = items[i].slots || [];
     if (!sl.length && items[i].prices) {
       for (var t = 0; t < items[i].prices.length; t++) sl.push({ p: items[i].prices[t], q: 0 });
     }
-    for (var q = 0; q < sl.length; q++) merged[s0].slots.push({ p: sl[q].p, q: sl[q].q || 0 });
-    if (items[i].same) merged[s0].same = true;
+    for (var q = 0; q < sl.length; q++) merged[_key].slots.push({ p: sl[q].p, q: sl[q].q || 0 });
+    if (items[i].same) merged[_key].same = true;
   }
   for (var n = 0; n < order.length; n++) {
     var it = merged[order[n]], srv = it.srv, slots = it.slots.filter(function (_x) { return _x.p > 0; });
@@ -1721,9 +1750,12 @@ function rcvMatch(items, who, at) {
     for (var k = 0; k < quotes.length; k++) {
       if (quotes[k].q <= 0) continue;
       var need = quotes[k].p * 10000, pick = null;
-      for (var m = 0; m < pool.length; m++) {
-        if (pool[m].used || !(pool[m].g > need)) continue;
-        pick = pool[m]; break;                       /* 够用就行，取最小的，把大号留给高价 */
+      var _pl = O.pickMode === 'max' ? pool.slice().reverse() : pool;   /* max=先配最大的号 */
+      for (var m = 0; m < _pl.length; m++) {
+        if (_pl[m].used) continue;
+        var _pass = O.strictPrice ? (_pl[m].g > need) : (_pl[m].g >= need);
+        if (!_pass) continue;
+        pick = _pl[m]; break;                        /* min：够用就行，取最小的，把大号留给高价 */
       }
       if (!pick) continue;
       pick.used = true;
@@ -1731,7 +1763,22 @@ function rcvMatch(items, who, at) {
       out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, rn: (pick.r.nick || ''),
         nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: !!it.same });
     }
-    /* 每个价都是一个名额（qn 默认 1），上面已经一价配一个号；没配到的名额不出，其余号不再补出 */
+    /* slotMode=all：名额不限量，剩下达标的号全部出（老行为） */
+    if (O.slotMode === 'all') {
+      for (var z = 0; z < pool.length; z++) {
+        if (pool[z].used) continue;
+        var _best = 0;
+        for (var y = 0; y < quotes.length; y++) {
+          var _need = quotes[y].p * 10000;
+          if (O.strictPrice ? (pool[z].g > _need) : (pool[z].g >= _need)) { _best = quotes[y].p; break; }
+        }
+        if (!_best) continue;
+        pool[z].used = true;
+        out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: _best, rn: (pool[z].r.nick || ''),
+          nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, at: at || '', need: quotes.length, same: !!it.same });
+      }
+    }
+    /* slot 模式：每个价都是一个名额（qn 默认 1），上面已一价配一个号；没配到的名额不出，其余号不再补出 */
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
   return out;
