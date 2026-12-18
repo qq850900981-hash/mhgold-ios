@@ -4,7 +4,8 @@
 var LS = {
   host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
   theme: 'mg_theme', cache: 'mg_cache', adh: 'mg_adh', adt: 'mg_adt',
-  filter: 'mg_filter', cols: 'mg_cols', eyes: 'mg_eyes', pick: 'mg_pick'
+  filter: 'mg_filter', cols: 'mg_cols', eyes: 'mg_eyes', pick: 'mg_pick',
+  rcvT: 'mg_rcvt', rcvW: 'mg_rcvw'
 };
 
 var S = {
@@ -23,6 +24,7 @@ var S = {
   filter: localStorage.getItem(LS.filter) || '全部',
   limit: 60,
   statSort: 'gold',
+  pickSort: localStorage.getItem('mg_picksort') || 'name',
   adHead: localStorage.getItem(LS.adh) || '',
   adTail: localStorage.getItem(LS.adt) || '',
   eyes: (function () {
@@ -48,12 +50,15 @@ var S = {
   devOn: 'all',
   goldSort: localStorage.getItem('mg_gsort') || 'dev',
   goldDesc: localStorage.getItem('mg_gdesc') === '1',
-  devLogs: {}
+  devLogs: {},
+  recvText: localStorage.getItem(LS.rcvT) || '',
+  recvWho: localStorage.getItem(LS.rcvW) || '',
+  _recv: null
 };
 
 var FILTERS = ['全部', '运行中', '已完成', '异常'];
 var TAB_META = {
-  gold: ['金币', ''], stat: ['统计', ''], dev: ['设备', ''], me: ['设置', '']
+  gold: ['金币', ''], stat: ['统计', ''], dev: ['设备', ''], recv: ['收货', ''], me: ['设置', '']
 };
 
 /* 详情字段（顺序即显示顺序，与后台表头一致） */
@@ -229,6 +234,12 @@ function norm(row) {
   };
 }
 function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
+function badDate(r) {
+  var d = String((r && r.iso) || (r && r.upd) || '');
+  var m = d.match(/(\d{4})\s*[年\-\/.]\s*(\d{1,2})\s*[月\-\/.]\s*(\d{1,2})/);
+  if (!m) return '';
+  return m[2] + '-' + ('0' + m[3]).slice(-2);
+}
 function isBad(r) {
   var s = String(r.status || '') + String(r.iso || '');
   return /人脸|隔离|失效|被顶/.test(s);
@@ -354,15 +365,16 @@ function viewGold() {
   }
   h += '</div>';
 
-  if (!rows.length) {
-    h += '<div class="empty"><b>🈳</b>还没有数据<br>下拉刷新或点右上角刷新</div>';
-  } else if (!list.length) {
-    h += '<div class="empty"><b>🔍</b>没有匹配的账号</div>';
-  } else {
-    h += '<div id="list">' + show.map(itemHTML).join('') + '</div>';
-    if (list.length > show.length) {
-      h += '<div id="more" data-n="' + (list.length - show.length) + '">加载更多（还有 ' + (list.length - show.length) + ' 个）</div>';
-    }
+  h += '<div id="listWrap">' + goldListHTML(list, show) + '</div>';
+  return h;
+}
+
+function goldListHTML(list, show) {
+  if (!S.rows.length) return '<div class="empty"><b>🈳</b>还没有数据<br>下拉刷新或点右上角刷新</div>';
+  if (!list.length) return '<div class="empty"><b>🔍</b>没有匹配的账号</div>';
+  var h = '<div id="list">' + show.map(itemHTML).join('') + '</div>';
+  if (list.length > show.length) {
+    h += '<div id="more" data-n="' + (list.length - show.length) + '">加载更多（还有 ' + (list.length - show.length) + ' 个）</div>';
   }
   return h;
 }
@@ -377,6 +389,7 @@ function itemHTML(r) {
   if (r.lv) sub.push('Lv' + esc(r.lv));
   var stc = 'st';
   var stxt = r.status || '—';
+  if (isBad(r)) { var _bd = badDate(r); if (_bd) stxt += ' · ' + _bd; }
   if (/运行/.test(stxt)) stc += ' run';
   else if (/完成/.test(stxt)) stc += ' done';
   if (isBad(r)) stc += ' bad';
@@ -570,6 +583,9 @@ function openSrvPick(q) {
     '<button class="chip sm" data-pick="all">全选</button>' +
     '<button class="chip sm" data-pick="none">全不选</button>' +
     '<button class="chip sm" data-pick="inv">反选</button></div>';
+  h += '<div class="pickbar">' +
+    '<button class="chip sm' + (S.pickSort === 'gold' ? '' : ' active') + '" data-pick="sortName">按名称</button>' +
+    '<button class="chip sm' + (S.pickSort === 'gold' ? ' active' : '') + '" data-pick="sortGold">按金币</button></div>';
   h += '<div class="srvlist">' + srvListHtml(q) + '</div></div>';
   $('sheet').innerHTML = h;
   $('sheet').classList.add('on');
@@ -581,7 +597,9 @@ function srvListHtml(q) {
   var on = {};
   if (!allOn) for (var i = 0; i < S.pickSrv.length; i++) on[S.pickSrv[i]] = 1;
   var qq = (q || '').trim().toLowerCase();
-  var list = gs.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
+  var list = gs.slice();
+  if (S.pickSort === 'gold') list.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  else list.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh'); });
   if (qq) list = list.filter(function (g) { return String(g.name).toLowerCase().indexOf(qq) >= 0; });
   if (!list.length) return '<div class="empty" style="padding:30px 0">没有匹配的区服</div>';
   var h = '';
@@ -1054,7 +1072,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.0</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.20</span></div>';
   h += '</div>';
 
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
@@ -1063,6 +1081,108 @@ function viewMe() {
   return h;
 }
 
+/* ---------------- 收货比对 ---------------- */
+function rcvClean(s) {
+  s = String(s || '').replace(/^\s+|\s+$/g, '');
+  return s.replace(/^(收购|收货|收)[\s，,、。:：.]*/, '');
+}
+function rcvParse(text) {
+  var lines = String(text || '').split(/\r?\n/);
+  var items = [], time = '';
+  for (var i = 0; i < lines.length; i++) {
+    var raw = lines[i].replace(/^\s+|\s+$/g, '');
+    if (!raw) continue;
+    var tm = raw.match(/^(\d{1,2}:\d{2})$/);
+    if (tm) { time = tm[1]; continue; }
+    if (/^(出|接|出售|代卖|代秒|跨服|渠道|服务|卖)/.test(raw)) continue;
+    var s = rcvClean(raw);
+    if (!s) continue;
+    var ci = s.search(/(?:收购|收货|收)/);
+    if (ci > 0) { s = rcvClean(s.slice(ci)); }
+    if (!s) continue;
+    var name = '', rest = '';
+    var hm = s.match(/^[#＃]\s*(\d{1,4})/);
+    if (hm) { name = '#' + hm[1]; rest = s.slice(hm[0].length); }
+    else {
+      var m = s.match(/^([^，,。、;；\s]{1,12})/);
+      if (!m) continue;
+      name = m[1];
+      rest = s.slice(name.length);
+      if (!/[一-龥]/.test(name) && !/^\d{1,6}$/.test(name)) continue;
+      if (rest && !/^[，,。、;；\s]/.test(rest)) continue;
+    }
+    var nums = [], mm, re = /(\d+(?:\.\d+)?)/g;
+    while ((mm = re.exec(rest))) {
+      var v = parseFloat(mm[1]);
+      if (v > 0 && v <= 1000) nums.push(v);
+    }
+    if (!nums.length) continue;
+    items.push({ srv: name, prices: nums });
+  }
+  return { items: items, time: time };
+}
+function rcvMatch(items) {
+  var rows = S.rows || [], out = [];
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i], srv = String(it.srv || '').trim();
+    for (var j = 0; j < rows.length; j++) {
+      var r = rows[j];
+      if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
+      var g = Number(r.gold) || 0, best = -1;
+      for (var k = 0; k < it.prices.length; k++) {
+        if (g > it.prices[k] * 10000 && it.prices[k] > best) best = it.prices[k];
+      }
+      if (best < 0) continue;
+      out.push({ dev: r.dev, acct: r.acct, srv: srv, gold: g, best: best });
+    }
+  }
+  out.sort(function (a, b) { return b.gold - a.gold; });
+  return out;
+}
+function nowHM() {
+  var d = new Date();
+  return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+}
+function rcvTextOut(res) {
+  var L = [], head = '可出货 ' + res.hits.length + ' 条';
+  if (res.who) head += ' · ' + res.who;
+  if (res.time) head += ' · ' + res.time;
+  L.push(head);
+  L.push('');
+  if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
+  var w1 = 0, w2 = 0, w3 = 0;
+  for (var i = 0; i < res.hits.length; i++) {
+    var h0 = res.hits[i];
+    var d0 = String(h0.dev == null ? '?' : h0.dev);
+    var g0 = String(Math.round(h0.gold / 10000));
+    if (dw(d0) > w1) w1 = dw(d0);
+    if (dw(h0.srv) > w2) w2 = dw(h0.srv);
+    if (g0.length > w3) w3 = g0.length;
+  }
+  for (var j = 0; j < res.hits.length; j++) {
+    var h = res.hits[j];
+    var dv = String(h.dev == null ? '?' : h.dev);
+    var gw = String(Math.round(h.gold / 10000));
+    L.push(padR(dv, w1) + '　' + padR(h.srv, w2) + '　' + padL(gw, w3) + 'w　' + h.best + 'w　' + String(h.acct == null ? '' : h.acct));
+  }
+  return L.join('\n');
+}
+function viewRecv() {
+  var h = '';
+  h += '<div class="group">';
+  h += '<div class="row" style="display:block;padding:12px"><div class="k" style="margin-bottom:8px">收货广告文本</div>' +
+    '<textarea id="rcvText" class="rcv-ta" placeholder="把群里的收货消息整段粘进来">' + esc(S.recvText || '') + '</textarea></div>';
+  h += '<div class="row"><span class="k">收购人</span>' +
+    '<input id="rcvWho" class="rcv-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
+  h += '</div>';
+  h += '<button class="btn" id="rcvRun">解析并比对</button>';
+  if (S._recv) {
+    h += '<div class="sec-title">解析 ' + S._recv.items.length + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
+    h += '<pre class="pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
+    h += '<button class="btn ghost" id="rcvCopy">复制结果</button>';
+  }
+  return h;
+}
 /* ---------------- 渲染 ---------------- */
 function render() {
   var v = $('view');
@@ -1070,6 +1190,7 @@ function render() {
   if (S.tab === 'gold') v.innerHTML = viewGold();
   else if (S.tab === 'stat') v.innerHTML = viewStat();
   else if (S.tab === 'dev') v.innerHTML = viewDev();
+  else if (S.tab === 'recv') v.innerHTML = viewRecv();
   else v.innerHTML = viewMe();
 
   $('pageTitle').textContent = TAB_META[S.tab][0];
@@ -1082,6 +1203,7 @@ function render() {
       for (var k in (S.devs || {})) n++;
       return n ? ('设备台账 · ' + n + ' 台 · ' + (WSC.ok ? '已连接' : '重连中')) : (WSC.ok ? '取设备清单…' : '设备通道未连接');
     })(),
+    recv: (S._recv ? ('解析 ' + S._recv.items.length + ' 区 · 可出 ' + S._recv.hits.length + ' 条') : '粘贴收货广告后比对'),
     me: '账号 · 外观 · 广告'
   };
   if (S.tab === 'gold' && S.rows.length) {
@@ -1352,6 +1474,17 @@ function bindEvents() {
     if (pk) {
       var names2 = groupStat().map(function (g) { return g.name; });
       var mode = pk.dataset.pick;
+      if (mode === 'sortName' || mode === 'sortGold') {
+        S.pickSort = (mode === 'sortGold') ? 'gold' : 'name';
+        localStorage.setItem('mg_picksort', S.pickSort);
+        var bs = $('sheet').querySelectorAll('[data-pick="sortName"],[data-pick="sortGold"]');
+        for (var bi = 0; bi < bs.length; bi++) {
+          var isG = bs[bi].dataset.pick === 'sortGold';
+          bs[bi].classList.toggle('active', isG === (S.pickSort === 'gold'));
+        }
+        repaintSrvList();
+        return;
+      }
       if (mode === 'all') S.pickSrv = null;
       else if (mode === 'none') S.pickSrv = [];
       else {
@@ -1530,6 +1663,26 @@ function bindEvents() {
     var st = t.closest ? t.closest('.stat-line') : null;
     if (st) { S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
 
+    if (t.id === 'rcvRun') {
+      var rta = $('rcvText'), rwb = $('rcvWho');
+      S.recvText = rta ? rta.value : '';
+      S.recvWho = rwb ? rwb.value : '';
+      localStorage.setItem(LS.rcvT, S.recvText);
+      localStorage.setItem(LS.rcvW, S.recvWho);
+      var pr = rcvParse(S.recvText);
+      if (!pr.items.length) { toast('没解析到收货条目'); return; }
+      S._recv = { items: pr.items, hits: rcvMatch(pr.items), who: S.recvWho, time: pr.time || nowHM() };
+      render();
+      toast('解析 ' + pr.items.length + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
+      return;
+    }
+    if (t.id === 'rcvCopy') {
+      if (!S._recv) return;
+      var ro = rcvTextOut(S._recv);
+      if (copyText(ro)) toast('已复制');
+      else showTextSheet('复制失败 · 手动复制', ro);
+      return;
+    }
     if (t.id === 'adGen') {
       var txt = adText(true);
       if (!txt || !adBody()) { toast('没有统计数据'); return; }
@@ -1602,16 +1755,19 @@ function bindEvents() {
 
   view.addEventListener('input', function (ev) {
     var t = ev.target;
+    if (t.id === 'rcvText') { S.recvText = t.value; localStorage.setItem(LS.rcvT, t.value); return; }
+    if (t.id === 'rcvWho') { S.recvWho = t.value; localStorage.setItem(LS.rcvW, t.value); return; }
     if (t.id === 'search') {
       clearTimeout(inputTimer);
       inputTimer = setTimeout(function () {
         S.q = t.value;
         S.limit = 60;
         var y = view.scrollTop;
-        view.innerHTML = viewGold();
+        var ls = filtered();
+        var lw = $('listWrap');
+        if (lw) lw.innerHTML = goldListHTML(ls, ls.slice(0, S.limit));
+        else view.innerHTML = viewGold();
         view.scrollTop = y;
-        var el = $('search');
-        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
       }, 220);
       return;
     }
