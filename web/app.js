@@ -1138,7 +1138,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.58</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.61</span></div>';
   h += '</div>';
 
 
@@ -1286,6 +1286,16 @@ function vRuleUrls() {
   for (var i = 0; i < V_RULE_URLS.length; i++) if (a.indexOf(V_RULE_URLS[i]) < 0) a.push(V_RULE_URLS[i]);
   return a;
 }
+function vOpts() {
+  var o = { minLv: 0, maxLv: 0, onlineOnly: false, hideZero: true, sort: 'gold', listLimit: 20 };
+  try {
+    var c = JSON.parse(localStorage.getItem('mg_vopts') || 'null');
+    if (c && typeof c === 'object') {
+      for (var k in o) { if (c[k] !== undefined && c[k] !== null) o[k] = c[k]; }
+    }
+  } catch (e) { }
+  return o;
+}
 function vRuleList() {
   try { var a = JSON.parse(localStorage.getItem(LSVLIST) || '[]'); return (a && a.length) ? a : []; }
   catch (e) { return []; }
@@ -1326,6 +1336,7 @@ function vSyncRules(silent) {
           out.push({ k: k, v: v, t: String(it.t || '') });
         }
         if (!out.length) throw new Error('empty');
+        if (j && j.opts && typeof j.opts === 'object') localStorage.setItem('mg_vopts', JSON.stringify(j.opts));
         localStorage.setItem(LSVLIST, JSON.stringify(out));
         localStorage.setItem(LSVVER, new Date().toLocaleString());
         done(out.length);
@@ -1694,7 +1705,7 @@ function rcvMatch(items, who, at) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       var g = Number(r.gold) || 0;
-      if (g <= 0 && devQ === null) continue;
+      if (g <= 0) continue;
       pool.push({ r: r, g: g, used: false });
     }
     if (!pool.length) continue;
@@ -2987,12 +2998,38 @@ function vRun(text) {
   VQ.txt = text;
   var inp = $('vIn'); if (inp) inp.value = text;
   var all = S.rows || [];
-  var zone = asstFindZone(t);
+  var zone = asstFindZone(t), zoneExact = !!zone;
+  if (!zone) zone = asstFindZoneLoose(t);
   /* 设备号：说「设备79」或直接说 1~3 位数字，只出这一台设备自己的号，不带 179/790 这种包含关系 */
   var devQ = null, mdv = t.match(/设备(\d{1,4})/);
   if (mdv) devQ = mdv[1];
   else if (/^\d{1,3}$/.test(t)) devQ = t;
   var cmp = goldCmp(t);
+  /* 可调默认值来自云端规则文件的 opts，这里再用说话内容覆盖 */
+  var vo = vOpts();
+  var minLv = Number(vo.minLv) || 0, maxLv = Number(vo.maxLv) || 0;
+  var sortBy = String(vo.sort || 'gold');
+  var hideZero = vo.hideZero !== false;
+  var onlyOn = vo.onlineOnly === true ? 'on' : (vo.onlineOnly === 'off' ? 'off' : '');
+  var listLimit = Number(vo.listLimit) || 20;
+  var lt = t.replace(/按等级|等级排|按金币|金币排|按区|按服务器|按服/g, '');
+  var mlv;
+  if ((mlv = lt.match(/等级(\d+)[到\-~至](\d+)/)) || (mlv = lt.match(/(\d+)[到\-~至](\d+)级/))) {
+    minLv = parseInt(mlv[1], 10); maxLv = parseInt(mlv[2], 10);
+  } else if ((mlv = lt.match(/等级(\d+)(以上|往上|起)/)) || (mlv = lt.match(/(\d+)级以上/))) {
+    minLv = parseInt(mlv[1], 10);
+  } else if ((mlv = lt.match(/等级(\d+)(以下|以内)/)) || (mlv = lt.match(/(\d+)级以下/))) {
+    maxLv = parseInt(mlv[1], 10);
+  } else if ((mlv = lt.match(/等级(\d+)/)) || (mlv = lt.match(/(\d+)级/))) {
+    minLv = parseInt(mlv[1], 10); maxLv = minLv;
+  }
+  if (devQ !== null && zone && t.indexOf(zone) < 0) zone = '';   /* 报设备号时别被模糊区名带跑 */
+  if (/离线/.test(t)) onlyOn = 'off';
+  else if (/在线/.test(t)) onlyOn = 'on';
+  if (/按等级|等级排/.test(t)) sortBy = 'lv';
+  else if (/按区|按服务器|按服/.test(t)) sortBy = 'srv';
+  else if (/按金币|金币排/.test(t)) sortBy = 'gold';
+  if (/0金币|零金币|0也出|含0/.test(t)) hideZero = false;
   var cnt = 0, m = t.match(/(\d+)\s*(?:个|只|条|张)/);
   if (m) cnt = Math.min(parseInt(m[1], 10) || 0, 60);
   var lo = (cmp.hit && cmp.min ? cmp.min : 0) * 10000;
@@ -3005,17 +3042,33 @@ function vRun(text) {
     var g = Number(r.gold) || 0;
     if (lo > 0 && g < lo) continue;
     if (hi > 0 && g > hi) continue;
-    if (g <= 0 && devQ === null) continue;
+    var lvN = Number(r.lv) || 0;
+    if (minLv && lvN < minLv) continue;
+    if (maxLv && lvN > maxLv) continue;
+    if (onlyOn) {
+      var dvr = (S.devs || {})[String(r.dev)];
+      var isOn = !!(dvr && dvr.online);
+      if (onlyOn === 'on' && !isOn) continue;
+      if (onlyOn === 'off' && isOn) continue;
+    }
+    if (hideZero && g <= 0 && devQ === null) continue;
     hit.push(r);
   }
-  hit.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  if (sortBy === 'lv') hit.sort(function (a, b) { return (Number(b.lv) || 0) - (Number(a.lv) || 0) || (b.gold || 0) - (a.gold || 0); });
+  else if (sortBy === 'srv') hit.sort(function (a, b) { return String(a.srv || '').localeCompare(String(b.srv || '')) || (b.gold || 0) - (a.gold || 0); });
+  else hit.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
   var parts = [];
   if (zone) parts.push(zone); else if (devQ === null) parts.push('全区');
   if (devQ !== null) parts.push('设备 ' + devQ);
   if (cmp.hit) parts.push(goldCmpText(cmp));
+  if (minLv || maxLv) parts.push('等级 ' + (!minLv ? '≤' + maxLv : (minLv === maxLv ? String(minLv) : minLv + '-' + maxLv)));
+  if (onlyOn) parts.push(onlyOn === 'on' ? '在线' : '离线');
+  if (!hideZero) parts.push('含0金币');
+  if (sortBy === 'lv') parts.push('按等级');
+  else if (sortBy === 'srv') parts.push('按区');
   if (cnt) parts.push(cnt + ' 个');
   var cond = parts.join(' · ');
-  VQ.rows = cnt > 0 ? hit.slice(0, cnt) : (devQ !== null ? hit : hit.slice(0, 20));
+  VQ.rows = cnt > 0 ? hit.slice(0, cnt) : (devQ !== null ? hit : hit.slice(0, listLimit));
   VQ.cond = cond + ' · 命中 ' + hit.length + ' 个号';
   var c = $('vCond'); if (c) c.textContent = VQ.cond;
   var o = $('vOut'); if (o) o.innerHTML = vListHTML();
@@ -3041,6 +3094,45 @@ function asstFindZone(q) {
     if (q.indexOf(nm) >= 0 && nm.length > best.length) best = nm;
   }
   return best;
+}
+/* 语音识别会有错字、形近字、音近字：按编辑距离算相似度，不要求逐字一样 */
+function levSim(a, b) {
+  var m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  var prev = [], cur = [], i, j;
+  for (j = 0; j <= n; j++) prev[j] = j;
+  for (i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (j = 1; j <= n; j++) {
+      var c = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + c);
+    }
+    for (j = 0; j <= n; j++) prev[j] = cur[j];
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+function zoneHit(q, nm) {
+  nm = String(nm || ''); q = String(q || '');
+  if (!nm || !q) return 0;
+  var L = nm.length, best = 0, s;
+  for (s = 0; s <= Math.max(0, q.length - L); s++) {
+    var sc = levSim(q.substr(s, L), nm);
+    if (sc > best) best = sc;
+  }
+  return best;
+}
+function asstFindZoneLoose(q) {
+  var all = asstZoneList(), i, nm, sc, b1 = '', s1 = 0, s2 = 0;
+  for (i = 0; i < all.length; i++) {
+    nm = String(all[i].name || '');
+    if (nm.length < 2 || /^\d+$/.test(nm)) continue;
+    sc = zoneHit(q, nm);
+    if (sc > s1) { s2 = s1; s1 = sc; b1 = nm; }
+    else if (sc > s2) s2 = sc;
+  }
+  if (s1 < 0.5) return '';
+  if (s2 >= 0.5 && (s1 - s2) < 0.2) return '';
+  return b1;
 }
 function asstRowsOf(zone) {
   var out = [];
