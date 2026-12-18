@@ -1613,7 +1613,13 @@ function rcvParse(text) {
     var s = rcvClean(raw);
     if (!s) continue;
     var ci = s.search(/(?:收购|收货|收)/);
-    if (ci > 0) { s = rcvClean(s.slice(ci)); }
+    if (ci > 0) {
+      /* 区名在前、收在中间（纵横天下收20w）：前半段是区名，不能丢 */
+      var _head = s.slice(0, ci).replace(/[\s，,、:：|]+$/, '');
+      var _tail = rcvClean(s.slice(ci));
+      if (_head && _tail) s = _head + ' ' + _tail;
+      else if (_tail) s = _tail;
+    }
     if (!s) continue;
     /* 学过的前缀（比如「大量收」「高价收」前面那截）一并剥掉 */
     for (var _p = 0; _p < pres.length; _p++) {
@@ -1661,7 +1667,7 @@ function rcvParse(text) {
       });
     }
     var nums = [], slots = [], mm;
-    var re = /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
+    var re = /(\d+(?:\.\d+)?|\.\d+)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
     while ((mm = re.exec(rest))) {
       var v = parseFloat(mm[1]);
       var u = mm[2] || '';
