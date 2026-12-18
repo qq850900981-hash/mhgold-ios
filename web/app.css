@@ -675,3 +675,5 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
 .vrow b{font-size:15px}
 .vrow i{font-style:normal;font-size:12px;color:#9aa0ab;margin-left:8px}
 .vgold{float:right;color:#f0c86a;font-weight:700}
+
+.rcv-nick{margin-left:10px;font-size:13px;color:var(--ink-3)}

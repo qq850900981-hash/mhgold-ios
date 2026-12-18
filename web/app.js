@@ -1134,7 +1134,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.46</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.47</span></div>';
   h += '</div>';
 
 
@@ -1640,7 +1640,7 @@ function rcvMatch(items, who, at) {
       if (!pick) continue;
       pick.used = true;
       hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
-      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p,
+      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, rn: (pick.r.nick || ''),
         nick: (who || ''), look: pick.r.look, at: at || '', need: quotes.length, same: !!it.same });
     }
     /* 第二步：剩下的号，按它够得着的最高报价各出一条，绝不重复出现 */
@@ -1652,7 +1652,7 @@ function rcvMatch(items, who, at) {
       }
       if (!best) continue;
       pool[z].used = true;
-      out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: best,
+      out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: best, rn: (pool[z].r.nick || ''),
         nick: (who || ''), look: pool[z].r.look, at: at || '', need: quotes.length, same: !!it.same });
     }
   }
@@ -1693,7 +1693,7 @@ function rcvTextOut(res) {
     var h = H[i];
     L.push((i + 1) + '.　' + String(h.srv) + '　收货' + h.best + 'w');
     L.push('　　设备 ' + (h.dev == null ? '?' : h.dev) + '　服务器 ' + String(h.srv) + '　金币 ' + Math.round(h.gold / 10000 * 100) / 100 + 'w');
-    L.push('　　账号 ' + acctMask(h.acct));
+    L.push('　　账号 ' + acctMask(h.acct) + (h.rn ? '　昵称 ' + h.rn : ''));
     L.push('　　收购人 ' + (h.nick || '-') + '　' + (h.at || res.time || ''));
     if (i < H.length - 1) L.push('');
   }
@@ -1709,7 +1709,7 @@ function rcvHTML(res) {
     h += '<div class="rcv-it">';
     h += '<div class="rcv-l1">' + (i + 1) + '. ' + esc(o.srv) + '　收货' + esc(o.best) + 'w</div>';
     h += '<div class="rcv-l">设备 ' + esc(o.dev == null ? '?' : o.dev) + '　服务器 ' + esc(o.srv) + '　金币 ' + esc(Math.round((o.gold || 0) / 10000 * 100) / 100) + 'w</div>';
-    h += '<div class="rcv-l"><button class="rcv-a" data-recvopen="' + esc(o.id) + '">账号 ' + esc(acctMask(o.acct)) + '</button></div>';
+    h += '<div class="rcv-l"><button class="rcv-a" data-recvopen="' + esc(o.id) + '">账号 ' + esc(acctMask(o.acct)) + '</button>' + (o.rn ? '<span class="rcv-nick">昵称 ' + esc(o.rn) + '</span>' : '') + '</div>';
     h += '</div>';
   }
   h += '</div>';
@@ -1772,6 +1772,7 @@ function saveGold(id, wan) {
       saveCache();
       render();
       if ($('sheet') && $('sheet').classList.contains('on') && $('sheet').getAttribute('data-sid') === String(id)) openSheet(id);
+      if ($('vOut') && VQ.txt) { try { vRun(VQ.txt); } catch (e2) {} }
       toast('金币已改为 ' + w(Math.round(wan * 10000)) + 'w');
     } catch (e) {
       toast('保存失败：' + e.message);
@@ -2831,6 +2832,29 @@ function vOpen() {
   mic.addEventListener('touchend', up);
   var inp = $('vIn');
   inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { vRun(inp.value); } });
+  /* 结果条目：点开二级详情卡片；金币数字双击直接改 */
+  $('vOut').addEventListener('click', function (ev) {
+    var t = ev.target;
+    var gd = t.closest ? t.closest('[data-vgold]') : null;
+    if (gd) {
+      var gid = gd.dataset.vgold, now = Date.now();
+      if (VQ._gId === gid && now - (VQ._gT || 0) < 650) {
+        VQ._gT = 0; VQ._gId = '';
+        showGoldEdit(gid);
+      } else {
+        VQ._gT = now; VQ._gId = gid;
+        toast('再点一下修改金币');
+      }
+      return;
+    }
+    var rw = t.closest ? t.closest('[data-vrow]') : null;
+    if (rw) {
+      var pid = rw.dataset.vrow, pn = $('vPanel');
+      if (pn) pn.remove();
+      openSheet(pid);
+      return;
+    }
+  });
   inp.addEventListener('change', function () { });
 }
 function vHoldStart() {
@@ -2899,7 +2923,7 @@ function vListHTML() {
   var h = '';
   for (var i = 0; i < VQ.rows.length; i++) {
     var r = VQ.rows[i];
-    h += '<div class="vrow"><span class="vgold">' + w(r.gold) + 'w</span><b>设备 ' + esc(r.dev == null ? '?' : r.dev) + '</b>' +
+    h += '<div class="vrow" data-vrow="' + esc(r.id) + '"><span class="vgold" data-vgold="' + esc(r.id) + '">' + w(r.gold) + 'w</span><b>设备 ' + esc(r.dev == null ? '?' : r.dev) + '</b>' +
       '<i>' + esc(r.srv || '未知区') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i></div>';
   }
   return h;
