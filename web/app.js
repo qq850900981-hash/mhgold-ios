@@ -923,7 +923,10 @@ function viewDev() {
     var d = list[p];
     var gd = gm[String(d.dev)] || null;
     var on = d.online;
+    var sm = screenMap()[String(d.dev)] || null;
     h += '<div class="dv-row' + (S.devSel[d.key] ? ' sel' : '') + '" data-dvkey="' + esc(d.key) + '">';
+    h += '<div class="dv-shotbox">' + (sm ? '<img class="dv-shot" data-shotn="' + esc(d.dev) + '" src="" alt="">' : '<span class="dv-noshot">无小屏</span>') + '</div>';
+    h += '<div class="dv-main">';
     h += '<div class="dv-top">';
     h += '<span class="dv-chk' + (S.devSel[d.key] ? ' on' : '') + '" data-dvsel="' + esc(d.key) + '"></span>';
     h += '<span class="dv-name">' + esc(d.dev) + '</span>';
@@ -940,6 +943,7 @@ function viewDev() {
     h += '<button class="dv-op" data-dvop="10013" data-key="' + esc(d.key) + '">↻</button>';
     h += '<button class="dv-op more" data-dvopen="' + esc(d.key) + '">⋯</button>';
     h += '</span></div>';
+    h += '</div>';
     h += '</div>';
   }
   h += '</div>';
@@ -1139,7 +1143,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.50</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.52</span></div>';
   h += '</div>';
 
 
@@ -1153,6 +1157,11 @@ function viewMe() {
   h += '<div class="row"><span class="k">语音规则</span><span class="v" id="cfgVRuleInfo">' + esc(vRuleInfo()) + '</span></div>';
   h += '</div>';
   h += '<button class="btn ghost" id="cfgSyncVRules">立即同步语音规则</button>';
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">小屏地址</span><input id="cfgShotUrl" class="rcv-in" placeholder="screens.json 地址" value="' + esc(screenUrl()) + '"></div>';
+  h += '<div class="row"><span class="k">设备小屏</span><span class="v" id="cfgShotInfo">' + esc(screenInfo()) + '</span></div>';
+  h += '</div>';
+  h += '<button class="btn ghost" id="cfgSyncShots">立即同步设备小屏</button>';
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
   h += '<button class="btn ghost" id="cfgClear">清除缓存</button>';
   h += adBlock();
@@ -1273,7 +1282,112 @@ function rcvSyncRules(silent) {
   }
   next();
 }
-/* —— 语音助手云端规则：说法替换(alias) / 忽略(ignore)，跟收货规则分开存、分开同步 —— */
+/* —— 设备小屏：地址表走云端 screens.json，图直连设备 /api/screenshot —— */
+var LSSURL = 'mg_screensurl', LSSVER = 'mg_screensver', LSSLIST = 'mg_screens';
+var S_URLS = [
+  'https://cdn.jsdelivr.net/gh/qq850900981-hash/mhgold-ios@main/screens.json',
+  'https://raw.githubusercontent.com/qq850900981-hash/mhgold-ios/main/screens.json'
+];
+function screenUrl() { try { return localStorage.getItem(LSSURL) || S_URLS[0]; } catch (e) { return S_URLS[0]; } }
+function screenUrls() {
+  var a = [], u = '';
+  try { u = (localStorage.getItem(LSSURL) || '').trim(); } catch (e) {}
+  if (u) a.push(u);
+  for (var i = 0; i < S_URLS.length; i++) if (a.indexOf(S_URLS[i]) < 0) a.push(S_URLS[i]);
+  return a;
+}
+function screenMap() {
+  var m = {}, o = null;
+  try { o = JSON.parse(localStorage.getItem(LSSLIST) || 'null'); } catch (e) {}
+  var L = (o && o.list) || [];
+  for (var i = 0; i < L.length; i++) {
+    var it = L[i] || {}, n = String(it.n || '');
+    if (!n || !it.h) continue;
+    m[n] = { h: String(it.h), p: Number(it.p) || 4399 };
+  }
+  return m;
+}
+function screenInfo() {
+  var m = screenMap(), n = 0, v = '';
+  for (var k in m) n++;
+  try { v = localStorage.getItem(LSSVER) || ''; } catch (e) {}
+  return (n ? n + ' 台有小屏' : '未同步') + (v ? ' · ' + v : '');
+}
+function shotURL(n, type) {
+  var d = screenMap()[String(n)];
+  if (!d) return '';
+  return 'http://' + d.h + ':' + d.p + '/api/screenshot?type=' + (type || 4) + '&t=' + Date.now();
+}
+function syncScreens(silent) {
+  var urls = screenUrls(), idx = 0;
+  function done(n) {
+    if (n > 0) { toast('设备小屏已同步 ' + n + ' 台'); if (S.tab === 'me') render(); }
+    else if (!silent) toast('设备小屏同步失败');
+  }
+  function next() {
+    if (idx >= urls.length) { done(0); return; }
+    var u = urls[idx++], sep = u.indexOf('?') >= 0 ? '&' : '?';
+    try {
+      fetch(u + sep + 't=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('http ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        var L = (j && j.list) || [], out = [], i;
+        for (i = 0; i < L.length; i++) {
+          var it = L[i] || {};
+          if (!it.n || !it.h) continue;
+          out.push({ n: String(it.n), h: String(it.h), p: Number(it.p) || 4399 });
+        }
+        if (!out.length) throw new Error('empty');
+        localStorage.setItem(LSSLIST, JSON.stringify({ v: (j && j.v) || '', list: out }));
+        localStorage.setItem(LSSVER, new Date().toLocaleString());
+        done(out.length);
+      }).catch(function () { next(); });
+    } catch (e) { next(); }
+  }
+  next();
+}
+/* 只刷新视口里的小屏，1.4 秒一轮，避免 100 多台一起拉 */
+function shotTick() {
+  if (S.tab !== 'dev') return;
+  var box = $('view');
+  if (!box) return;
+  var imgs = document.querySelectorAll('img.dv-shot'), now = Date.now();
+  for (var i = 0; i < imgs.length; i++) {
+    var im = imgs[i];
+    var rc = im.getBoundingClientRect();
+    if (rc.bottom < -60 || rc.top > window.innerHeight + 60) continue;
+    var last = Number(im.dataset.ts || 0);
+    if (now - last < 1300) continue;
+    var u = shotURL(im.dataset.shotn, 4);
+    if (!u) continue;
+    im.dataset.ts = now;
+    im.src = u;
+  }
+}
+function shotOpen(n) {
+  var u = shotURL(n, 2);
+  if (!u) { toast('这台没有小屏地址'); return; }
+  shotClose();
+  var d = document.createElement('div');
+  d.id = 'shotbig';
+  d.className = 'shotbig';
+  d.innerHTML = '<img id="shotbigImg" src="' + u + '"><div class="shotbig-tip">设备 ' + esc(n) + ' · 点任意处关闭</div>';
+  document.body.appendChild(d);
+  try { Native && Native.keepScreenOn && Native.keepScreenOn(); } catch (e) {}
+  d.onclick = shotClose;
+  var t = setInterval(function () {
+    var im = document.getElementById('shotbigImg');
+    if (!im) { clearInterval(t); return; }
+    var uu = shotURL(n, 2);
+    if (uu) im.src = uu;
+  }, 1000);
+  d.dataset.timer = t;
+}
+function shotClose() {
+  var d = document.getElementById('shotbig');
+  if (d) { try { clearInterval(Number(d.dataset.timer)); } catch (e) {} d.remove(); }
+}/* —— 语音助手云端规则：说法替换(alias) / 忽略(ignore)，跟收货规则分开存、分开同步 —— */
 var LSVURL = 'mg_vrulesurl', LSVVER = 'mg_vrulesver', LSVLIST = 'mg_vrules';
 var V_RULE_URLS = [
   'https://cdn.jsdelivr.net/gh/qq850900981-hash/mhgold-ios@main/voice_rules.json',
@@ -2423,6 +2537,8 @@ function bindEvents() {
         });
       return;
     }
+    var shotEl = t.closest ? t.closest('[data-shotn]') : null;
+    if (shotEl) { shotOpen(shotEl.dataset.shotn); return; }
     var drow = t.closest ? t.closest('.dv-row') : null;
     if (drow) { openDevDetail(drow.dataset.dvkey); return; }
 
@@ -2565,6 +2681,12 @@ function bindEvents() {
     if (t.id === 'btnPick') { openSrvPick(''); return; }
     var dc = t.closest ? t.closest('.dev-card') : null;
     if (dc) { openDevSheet(dc.dataset.dev); return; }
+    if (t.id === 'cfgSyncShots') {
+      var su = $('cfgShotUrl');
+      if (su) localStorage.setItem(LSSURL, (su.value || '').trim());
+      syncScreens(false);
+      return;
+    }
     if (t.id === 'cfgSyncVRules') {
       var vu = $('cfgVRuleUrl');
       if (vu) localStorage.setItem(LSVURL, (vu.value || '').trim());
@@ -2582,6 +2704,8 @@ function bindEvents() {
       if (ru2) localStorage.setItem(LSRURL, (ru2.value || '').trim());
       var vu2 = $('cfgVRuleUrl');
       if (vu2) localStorage.setItem(LSVURL, (vu2.value || '').trim());
+      var su2 = $('cfgShotUrl');
+      if (su2) localStorage.setItem(LSSURL, (su2.value || '').trim());
       S.host = ($('cfgHost').value || '').trim().replace(/\/+$/, '');
       if (S.host && !/^https?:\/\//.test(S.host)) S.host = 'http://' + S.host;
       S.user = $('cfgUser').value.trim();
@@ -2742,7 +2866,8 @@ window.__onBack = function () {
   var hadCache = loadCache();
   bindEvents();
   render();
-  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }, 3500);
+  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} try { syncScreens(true); } catch (e) {} }, 3500);
+setInterval(function () { try { shotTick(); } catch (e) {} }, 1400);
   try { vFabInit(); } catch (e) {}
   if (hadCache) {
     setTimeout(function () { refresh(true); }, 400);

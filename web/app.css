@@ -506,7 +506,7 @@ html.dark .kv .vv.hi{color:#FF6B61}
 }
 .dv-row:active{transform:scale(.99)}
 .dv-row.sel{border-color:rgba(217,154,43,.55);box-shadow:0 0 0 2px rgba(217,154,43,.18),var(--card-shadow)}
-.dv-top{display:flex;align-items:center;gap:8px}
+.dv-top{display:flex;align-items:center;gap:7px;flex-wrap:wrap;row-gap:5px}
 .dv-chk{
   width:19px;height:19px;flex:0 0 auto;border-radius:6px;border:1.6px solid rgba(120,120,128,.5);
   position:relative;
@@ -516,10 +516,10 @@ html.dark .kv .vv.hi{color:#FF6B61}
   content:'';position:absolute;left:5.5px;top:2.5px;width:5px;height:9px;
   border:2px solid #fff;border-top:0;border-left:0;transform:rotate(42deg);
 }
-.dv-name{font-size:16px;font-weight:800;color:var(--ink);letter-spacing:-.2px;min-width:22px}
+.dv-name{font-size:16px;font-weight:800;color:var(--ink);letter-spacing:-.2px;min-width:22px;white-space:nowrap}
 .dv-dot{width:7px;height:7px;border-radius:50%;background:rgba(140,140,150,.5);flex:0 0 auto}
 .dv-dot.on{background:var(--green);box-shadow:0 0 0 3px rgba(52,199,89,.16)}
-.dv-st{font-size:11.5px;font-weight:700;color:var(--ink-3)}
+.dv-st{font-size:11.5px;font-weight:700;color:var(--ink-3);white-space:nowrap}
 .dv-log{
   font-size:13px;font-weight:600;color:var(--ink-2);margin:8px 0 6px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -686,3 +686,24 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
 }
 .x-btn:active{transform:scale(.9)}
 html.dark .x-btn{background:rgba(255,255,255,.10);color:var(--ink-2)}
+/* ---- 设备小屏 ---- */
+.dv-row{display:flex;gap:10px;align-items:stretch}
+.dv-main{flex:1;min-width:0}
+.dv-shotbox{
+  width:64px;flex:0 0 auto;border-radius:11px;overflow:hidden;background:#0b0f18;
+  border:.5px solid var(--card-line);display:flex;align-items:center;justify-content:center;
+  min-height:86px;
+}
+.dv-shot{width:100%;height:100%;object-fit:cover;display:block;background:#0b0f18}
+.dv-noshot{font-size:10px;font-weight:700;color:var(--ink-3);opacity:.7;text-align:center;line-height:1.3}
+.shotbig{
+  position:fixed;left:0;right:0;top:0;bottom:0;z-index:9999;background:rgba(6,9,15,.96);
+  display:flex;align-items:center;justify-content:center;
+}
+.shotbig img{max-width:97vw;max-height:88vh;object-fit:contain;border-radius:10px}
+.shotbig-tip{
+  position:absolute;left:0;right:0;bottom:28px;text-align:center;
+  color:rgba(255,255,255,.6);font-size:12px;font-weight:600;
+}
+
+.dv-top .tag{white-space:nowrap}
