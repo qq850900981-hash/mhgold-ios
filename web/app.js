@@ -290,9 +290,9 @@ function devNum(r) {
 
 function filtered() {
   var q0 = S.q.trim();
-  var qGold = 0;
-  var gm = q0.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
-  if (gm) { qGold = parseFloat(gm[1]); q0 = q0.replace(gm[0], ' ').trim(); }
+  var _gc = goldCmp(q0);
+  var qGold = _gc.min, qGoldMax = _gc.max;
+  if (_gc.hit) q0 = _gc.rest.replace(/\s+/g, ' ').trim();
   var q = q0.toLowerCase();
   var isNum = /^\d+$/.test(q);
   var arr = S.rows.filter(function (r) {
@@ -300,6 +300,7 @@ function filtered() {
     if (S.filter === '已完成' && String(r.status).indexOf('完成') < 0) return false;
     if (S.filter === '异常' && !isBad(r)) return false;
     if (qGold > 0 && (r.gold || 0) < qGold * 10000) return false;
+    if (qGoldMax > 0 && (r.gold || 0) > qGoldMax * 10000) return false;
     return true;
   });
   if (q) {
@@ -2469,6 +2470,55 @@ window.__onBack = function () {
 
 
 
+
+/* 把「3w以下 / 5w以上 / 2-4w」解析成金币上下限（单位万） */
+function goldCmp(text) {
+  var t = String(text || '');
+  var out = { min: 0, max: 0, hit: '', rest: t };
+  var m = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)?\s*[-~到至]\s*(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
+  if (m) {
+    out.min = parseFloat(m[1]); out.max = parseFloat(m[2]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+    return out;
+  }
+  m = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)?\s*(?:以下|以内|之下|往上没有|内)/);
+  if (m) {
+    out.max = parseFloat(m[1]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+    return out;
+  }
+  m = t.match(/(?:以下|以内|低于|小于|不到|不超过|少于)\s*(\d+(?:\.\d+)?)\s*(?:w|W|万)?/);
+  if (m) {
+    out.max = parseFloat(m[1]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+    return out;
+  }
+  m = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)\s*(?:以上|往上)/);
+  if (m) {
+    out.min = parseFloat(m[1]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+    return out;
+  }
+  m = t.match(/(?:以上|高于|大于|超过|不低于|至少)\s*(\d+(?:\.\d+)?)\s*(?:w|W|万)?/);
+  if (m) {
+    out.min = parseFloat(m[1]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+    return out;
+  }
+  m = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
+  if (m) {
+    out.min = parseFloat(m[1]); out.hit = m[0];
+    out.rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length));
+  }
+  return out;
+}
+function goldCmpText(c) {
+  if (c.min > 0 && c.max > 0) return c.min + '-' + c.max + 'w';
+  if (c.max > 0) return c.max + 'w以下';
+  if (c.min > 0) return c.min + 'w以上';
+  return '';
+}
+
 /* ---------------- 语音：说一句直接出结果 ---------------- */
 function asstMicOn(tx) {
   var b = document.getElementById('asstMic');
@@ -2564,18 +2614,38 @@ function asstLocal(q) {
     var g = null;
     for (i = 0; i < all.length; i++) if (all[i].name === zone) g = all[i];
     var rs = asstRowsOf(zone);
-    /* 区名 + 金额：直接把这区够这个数的号列出来 */
-    var am = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
-    if (am) {
-      var need = parseFloat(am[1]) * 10000;
-      var hit = rs.filter(function (r) { return (r.gold || 0) >= need; });
-      var lim = 10;
-      R.text = zone + ' 够 ' + am[1] + 'w 的号：' + hit.length + ' 个' +
-        (hit.length ? '\n' + hit.slice(0, lim).map(function (r) {
-          return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + w(r.gold) + 'w · ' + (r.nick || '—');
-        }).join('\n') + (hit.length > lim ? '\n…还有 ' + (hit.length - lim) + ' 个' : '') : '（一个都不够）');
-      R.acts = [{ t: '在金币页筛出来', a: 'query:' + zone + ' ' + am[1] + 'w' }];
-      if (hit.length) R.acts.push({ t: '打开最高的那个', a: 'acct:' + hit[0].id });
+    /* 区名 + 金额（3w以下 / 5w以上 / 2-4w）：直接把这区符合条件的号列出来 */
+    var _cmp = goldCmp(t);
+    if (_cmp.hit) {
+      var lo = _cmp.min * 10000, hi = _cmp.max * 10000;
+      var hit = rs.filter(function (r) {
+        var g = r.gold || 0;
+        if (lo > 0 && g < lo) return false;
+        if (hi > 0 && g > hi) return false;
+        return true;
+      });
+      var lbl = goldCmpText(_cmp);
+      var lim = 12;
+      R.text = zone + ' ' + lbl + '：' + hit.length + ' 个号';
+      if (hit.length) {
+        if (/设备/.test(t)) {
+          var dm = {}, order = [];
+          hit.forEach(function (r) {
+            var d = String(r.dev || '?');
+            if (!dm[d]) { dm[d] = { dev: d, n: 0, gold: 0 }; order.push(dm[d]); }
+            dm[d].n++; dm[d].gold += r.gold || 0;
+          });
+          R.text += '，分布在 ' + order.length + ' 个设备\n' + order.map(function (x) {
+            return '设备 ' + x.dev + ' · ' + x.n + ' 个号 · ' + w(x.gold) + 'w';
+          }).join('\n');
+        } else {
+          R.text += '\n' + hit.slice(0, lim).map(function (r) {
+            return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + w(r.gold) + 'w · ' + (r.nick || '—');
+          }).join('\n') + (hit.length > lim ? '\n…还有 ' + (hit.length - lim) + ' 个' : '');
+        }
+      }
+      R.acts = [{ t: '在金币页筛出来', a: 'query:' + zone + ' ' + lbl }];
+      if (hit.length) R.acts.push({ t: '打开第一个', a: 'acct:' + hit[0].id });
       return R;
     }
     if (/改金币|修改|改成|调到/.test(t)) {
@@ -2583,6 +2653,20 @@ function asstLocal(q) {
         R.text = zone + ' 金币最多的号：设备 ' + rs[0].dev + ' · ' + acctMask(rs[0].acct) + ' · ' + w(rs[0].gold) + 'w\n点下面直接打开改';
         R.acts = [{ t: '打开这个号', a: 'acct:' + rs[0].id }];
       } else R.text = zone + ' 没有号';
+      return R;
+    }
+    if (/哪些设备|哪几个设备|哪个设备|几个设备|哪个号|在哪台/.test(t)) {
+      var dm2 = {}, ord2 = [];
+      rs.forEach(function (r) {
+        var d = String(r.dev || '?');
+        if (!dm2[d]) { dm2[d] = { dev: d, n: 0, gold: 0 }; ord2.push(dm2[d]); }
+        dm2[d].n++; dm2[d].gold += r.gold || 0;
+      });
+      ord2.sort(function (a, b) { return b.gold - a.gold; });
+      R.text = zone + ' 共 ' + rs.length + ' 个号，在 ' + ord2.length + ' 个设备\n' + ord2.slice(0, 12).map(function (x) {
+        return '设备 ' + x.dev + ' · ' + x.n + ' 个号 · ' + w(x.gold) + 'w';
+      }).join('\n');
+      R.acts = [{ t: '在金币页看这个区', a: 'zone:' + zone }];
       return R;
     }
     if (/几个号|多少个号|账号|哪些号|号数|号有/.test(t)) {
