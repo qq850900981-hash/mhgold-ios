@@ -477,12 +477,36 @@ function adGroups() {
   }
   return gs.slice().sort(function (a, b) { return b.gold - a.gold; });
 }
+function dw(s) {
+  var n = 0;
+  for (var i = 0; i < s.length; i++) n += (s.charCodeAt(i) > 255 ? 2 : 1);
+  return n;
+}
+function padR(s, w) {
+  var d = w - dw(s);
+  return d > 0 ? s + new Array(d + 1).join(' ') : s;
+}
+function padL(s, w) {
+  var d = w - dw(s);
+  return d > 0 ? new Array(d + 1).join(' ') + s : s;
+}
 function adBody() {
   var gs = adGroups();
-  var lines = [];
+  if (!gs.length) return '';
+  var rows = [], nw = 0, sw = 0, tw = 0;
   for (var i = 0; i < gs.length; i++) {
     var g = gs[i];
-    lines.push(g.name + '　单💰' + w(g.gold / g.n) + 'w　总:💰' + w(g.gold) + 'w');
+    var one = g.n > 0 ? String(Math.round(g.gold / g.n / 10000)) : '0';
+    var tot = String(Math.round(g.gold / 10000));
+    var nm = String(g.name == null ? '' : g.name);
+    if (dw(nm) > nw) nw = dw(nm);
+    if (one.length > sw) sw = one.length;
+    if (tot.length > tw) tw = tot.length;
+    rows.push([nm, one, tot]);
+  }
+  var lines = [];
+  for (var j = 0; j < rows.length; j++) {
+    lines.push(padR(rows[j][0], nw) + '　单💰' + padL(rows[j][1], sw) + 'w　总💰' + padL(rows[j][2], tw) + 'w');
   }
   return lines.join('\n');
 }
@@ -1363,7 +1387,6 @@ function bindEvents() {
 
   var view = $('view');
   var inputTimer = null;
-  var typing = false;
 
   /* 记住设备工具栏的横向滚动位置（重渲染后不跳回最左） */
   document.addEventListener('scroll', function (ev) {
@@ -1576,12 +1599,6 @@ function bindEvents() {
     }
   });
 
-  view.addEventListener('focusin', function (ev) {
-    if (ev.target && ev.target.tagName === 'INPUT') typing = true;
-  }, true);
-  view.addEventListener('focusout', function (ev) {
-    if (ev.target && ev.target.tagName === 'INPUT') typing = false;
-  }, true);
 
   view.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -1594,7 +1611,7 @@ function bindEvents() {
         view.innerHTML = viewGold();
         view.scrollTop = y;
         var el = $('search');
-        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
       }, 220);
       return;
     }
@@ -1606,7 +1623,7 @@ function bindEvents() {
         view.innerHTML = viewStat();
         view.scrollTop = y;
         var el = $('statSearch');
-        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
       }, 200);
       return;
     }
@@ -1618,7 +1635,7 @@ function bindEvents() {
         view.innerHTML = viewDev();
         view.scrollTop = y;
         var el = $('devSearch');
-        if (el && typing) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
       }, 200);
       return;
     }
@@ -1626,18 +1643,7 @@ function bindEvents() {
     if (t.id === 'adTail') { S.adTail = t.value; localStorage.setItem(LS.adt, t.value); }
   });
 
-  view.addEventListener('keydown', function (ev) {
-    var t = ev.target;
-    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA')) return;
-    if (ev.key === 'Enter' || ev.keyCode === 13) {
-      ev.preventDefault();
-      t.blur();
-    }
-  });
-
   view.addEventListener('scroll', function () {
-    var act = document.activeElement;
-    if (act && act.tagName === 'INPUT') act.blur();
     if (S.tab !== 'gold') return;
     var more = $('more');
     if (more && view.scrollTop + view.clientHeight > view.scrollHeight - 300) {

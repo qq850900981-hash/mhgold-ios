@@ -567,3 +567,25 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   border-top-color:var(--gold);animation:rot .8s linear infinite}
 
 
+
+/* ---------- iPad / 宽屏适配 ---------- */
+@media (min-width:700px){
+  #app{max-width:900px;margin:0 auto}
+  #topbar{padding:calc(env(safe-area-inset-top,0px) + 18px) 8px 8px}
+  .tb-left h1{font-size:38px;letter-spacing:-.9px}
+  .tb-left p{font-size:13px}
+  #view{padding:12px 8px calc(132px + env(safe-area-inset-bottom))}
+  #tabbar{
+    left:50%;right:auto;transform:translateX(-50%);
+    width:min(560px,calc(100% - 56px));
+    bottom:calc(20px + env(safe-area-inset-bottom));
+    height:70px;border-radius:26px;
+  }
+  .tab svg{width:24px;height:24px}
+  .tab{font-size:11.5px}
+  #sheet{max-width:720px;margin:0 auto;border-radius:26px 26px 0 0}
+  .hero{border-radius:28px}
+  #aura .o1{width:42vw;height:42vw}
+  #aura .o3{width:46vw;height:46vw}
+  .icon-btn{width:42px;height:42px}
+}
