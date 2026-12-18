@@ -74,6 +74,16 @@
 <script>
 if (location.search.indexOf('mock') >= 0) document.write('<script src="mock.js"><\/script>');
 </script>
+<script>
+(function () {
+  var ua = navigator.userAgent || "";
+  if (!/iPhone|iPad|iPod/.test(ua)) return;
+  window.__IOS__ = true;
+  if (!window.__IOS_PROXY) window.__IOS_PROXY = "http://127.0.0.1:18080";
+  document.write('<script src="ios-prep.js"><\/script>');
+  document.write('<script src="ios-patch.js"><\/script>');
+})();
+</script>
 <script src="app.js"></script>
 </body>
 </html>
