@@ -1190,7 +1190,7 @@ function rcvTextOut(res) {
   var L = [], head = '可出货 ' + res.hits.length + ' 条';
   if (res.who) head += ' · ' + res.who;
   if (res.time) head += ' · ' + res.time;
-  if (res.ratio) head += ' · ' + res.ratio;
+  if (res.ratio) head += ' · 比例：' + res.ratio;
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
@@ -1208,7 +1208,8 @@ function rcvTextOut(res) {
 function viewRecv() {
   var h = '';
   h += '<div class="group">';
-  h += '<div class="row" style="display:block;padding:12px"><div class="k" style="margin-bottom:8px">收货广告文本</div>' +
+  h += '<div class="row" style="display:block;padding:12px"><div class="rcv-bar"><span class="k">收货广告文本</span>' +
+    '<span class="rcv-tools"><button class="mini-btn" id="rcvPaste">粘贴</button><button class="mini-btn red" id="rcvClear">清空</button></span></div>' +
     '<textarea id="rcvText" class="rcv-ta" placeholder="把群里的收货消息整段粘进来">' + esc(S.recvText || '') + '</textarea></div>';
   h += '<div class="row"><span class="k">收购人</span>' +
     '<input id="rcvWho" class="rcv-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
@@ -1216,10 +1217,6 @@ function viewRecv() {
   h += '<button class="btn" id="rcvRun">解析并比对</button>';
   h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
-  if (window.__hasOcr && window.__hasOcr()) {
-    h += '<button class="btn ghost" id="rcvShot" style="margin-top:10px">上传截图识别昵称 + 收货</button>';
-    h += '<input type="file" id="rcvFile" accept="image/*" style="display:none">';
-  }
   if (S._recv) {
     h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
     h += '<pre class="pre rcv-pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
@@ -1436,6 +1433,8 @@ function doDelete(id) {
     }
   }, 50);
 }
+
+
 
 /* ---------------- 事件 ---------------- */
 function bindEvents() {
@@ -1725,7 +1724,15 @@ function bindEvents() {
       toast('解析 ' + _zc + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
       return;
     }
-    if (t.id === 'rcvShot') { var _f = $('rcvFile'); if (_f) _f.click(); return; }
+    if (t.id === 'rcvClear') {
+      var _ta0 = $('rcvText');
+      if (_ta0) _ta0.value = '';
+      S.recvText = '';
+      localStorage.setItem(LS.rcvT, '');
+      toast('已清空');
+      return;
+    }
+    if (t.id === 'rcvPaste') { doPaste(); return; }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
@@ -1863,23 +1870,6 @@ function bindEvents() {
 
   // 广告实时预览
   view.addEventListener('change', function (ev) {
-    if (ev.target.id === 'rcvFile') {
-      var f = ev.target.files && ev.target.files[0];
-      ev.target.value = '';
-      if (!f) return;
-      var rd = new FileReader();
-      rd.onload = function () {
-        var url = String(rd.result || '');
-        var p = url.indexOf(',');
-        var b64 = p >= 0 ? url.slice(p + 1) : url;
-        try {
-          window.webkit.messageHandlers.ocr.postMessage(b64);
-          toast('识别中…');
-        } catch (e) { toast('识别失败'); }
-      };
-      rd.readAsDataURL(f);
-      return;
-    }
     if (ev.target.id === 'adHead' || ev.target.id === 'adTail') {
       var pv = $('adPreview');
       if (pv) pv.textContent = adText();
@@ -1894,27 +1884,28 @@ function bindEvents() {
   }
 }
 
-/* 截图 OCR */
-window.__hasOcr = function () {
-  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ocr);
-};
-window.__ocr = function (text) {
-  text = String(text || '');
-  if (!text.replace(/\s/g, '')) { toast('没识别到文字'); return; }
-  var lines = text.split(/\r?\n/), nick = '';
-  for (var i = 0; i < lines.length; i++) {
-    var ln = lines[i].replace(/^\s+|\s+$/g, '');
-    var m = ln.match(/^([一-龥A-Za-z0-9_]{1,14})\s*(?:收购|收货|收)/);
-    if (m) { nick = m[1]; break; }
+/* 收货文本粘贴 */
+function doPaste() {
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.clip) {
+    try { window.webkit.messageHandlers.clip.postMessage(1); } catch (e) { toast('读取剪贴板失败'); }
+    return;
   }
-  S.recvText = text;
-  if (nick) S.recvWho = nick;
-  localStorage.setItem(LS.rcvT, S.recvText);
-  localStorage.setItem(LS.rcvW, S.recvWho);
-  render();
-  toast(nick ? ('已识别 · ' + nick + ' · 点解析并比对') : '已识别 · 点解析并比对');
-};
-window.__ocrErr = function (m) { toast('识别失败：' + (m || '')); };
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    navigator.clipboard.readText().then(doPastePut).catch(function () { toast('无法读取剪贴板'); });
+    return;
+  }
+  toast('当前环境不支持粘贴');
+}
+window.__clip = function (txt) { doPastePut(txt); };
+function doPastePut(txt) {
+  txt = String(txt == null ? '' : txt);
+  if (!txt) { toast('剪贴板没有文字'); return; }
+  var ta = $('rcvText');
+  if (ta) ta.value = txt;
+  S.recvText = txt;
+  localStorage.setItem(LS.rcvT, txt);
+  toast('已粘贴');
+}
 
 /* 返回键 */
 window.__onBack = function () {

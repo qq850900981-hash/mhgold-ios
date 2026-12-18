@@ -1,7 +1,6 @@
 import UIKit
 import WebKit
 import Network
-import Vision
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -35,7 +34,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         ucc.addUserScript(WKUserScript(source: prep,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
-        ucc.add(self, name: "ocr")
+        ucc.add(self, name: "clip")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -60,7 +59,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
     override var prefersHomeIndicatorAutoHidden: Bool { false }
 
-    // MARK: - 截图 OCR（Vision）
+    // MARK: - 剪贴板读取（收货文本粘贴）
 
     private func js(_ code: String) {
         DispatchQueue.main.async { [weak self] in
@@ -76,36 +75,9 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.name == "ocr" else { return }
-        guard let b64 = message.body as? String,
-              let raw = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
-              let img = UIImage(data: raw),
-              let cg = img.cgImage else {
-            js("window.__ocrErr && window.__ocrErr('图片解码失败')")
-            return
-        }
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .accurate
-        req.usesLanguageCorrection = true
-        if #available(iOS 15.0, *) {
-            req.recognitionLanguages = ["zh-Hans", "en-US"]
-        } else {
-            req.recognitionLanguages = ["zh-Hans"]
-        }
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            do {
-                try handler.perform([req])
-                let obs = req.results ?? []
-                let sorted = obs.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
-                let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
-                let text = lines.joined(separator: "\n")
-                self.js("window.__ocr && window.__ocr(" + WebVC.jsLiteral(text) + ")")
-            } catch {
-                self.js("window.__ocrErr && window.__ocrErr('识别出错')")
-            }
-        }
+        guard message.name == "clip" else { return }
+        let s = UIPasteboard.general.string ?? ""
+        js("window.__clip && window.__clip(" + WebVC.jsLiteral(s) + ")")
     }
 }
 
