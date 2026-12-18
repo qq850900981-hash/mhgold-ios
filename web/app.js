@@ -411,7 +411,7 @@ function itemHTML(r) {
     '<div class="item-s">' + sub.join(' · ') + '</div>' +
     (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
     '</div>' +
-    '<div class="item-r"><div class="gold-num">' + w(r.gold) + '<i>w</i></div>' +
+    '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
     '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
     '</div>';
 }
@@ -1096,13 +1096,73 @@ function viewMe() {
 }
 
 /* ---------------- 收货比对 ---------------- */
+/* 本地样本学习：把用过的收货文本存下来，归纳出「前缀 / 分隔符 / 单位」并回灌到解析规则 */
+var LSAMP = { s: 'mg_rcvsamp', r: 'mg_rcvrule' };
+function rcvSamples() {
+  try { var a = JSON.parse(localStorage.getItem(LSAMP.s) || '[]'); return (a && a.length) ? a : []; }
+  catch (e) { return []; }
+}
+function rcvRules() {
+  try { return JSON.parse(localStorage.getItem(LSAMP.r) || '{}') || {}; }
+  catch (e) { return {}; }
+}
+function rcvDerive(a) {
+  var pre = {}, sep = {}, unit = {};
+  for (var i = 0; i < a.length; i++) {
+    var lines = String(a[i].t || '').split(/\r?\n/);
+    for (var j = 0; j < lines.length; j++) {
+      var s = lines[j].replace(/^\s+|\s+$/g, '');
+      if (!s || /^\d{1,2}:\d{2}$/.test(s)) continue;
+      if (/^(出|接|出售|代卖|代秒|跨服|渠道|服务|卖)/.test(s)) continue;
+      var pm = s.match(/^([一-龥]{1,6})(?:收购|收货|收)/);
+      if (pm && pm[1]) pre[pm[1]] = 1;
+      var gaps = s.match(/[一-龥]{2,10}[^\d一-龥]{1,4}\d/g) || [];
+      for (var g = 0; g < gaps.length; g++) {
+        var gap = gaps[g].replace(/^[一-龥]{2,10}/, '').replace(/\d$/, '');
+        for (var c = 0; c < gap.length; c++) sep[gap[c]] = 1;
+      }
+      var us = s.match(/\d+(?:\.\d+)?\s*[wW万mM亿千个]/g) || [];
+      for (var u = 0; u < us.length; u++) unit[us[u].replace(/[\d.\s]/g, '')] = 1;
+    }
+  }
+  return { pre: Object.keys(pre), sep: Object.keys(sep), unit: Object.keys(unit) };
+}
+function rcvLearn(text) {
+  text = String(text || '').replace(/^\s+|\s+$/g, '');
+  if (!text) return null;
+  var a = rcvSamples(), norm = text.replace(/\s+/g, ' ');
+  var dup = false;
+  for (var i = 0; i < a.length; i++) if (String(a[i].t || '').replace(/\s+/g, ' ') === norm) { dup = true; break; }
+  if (!dup) {
+    a.unshift({ t: text, at: Date.now() });
+    a = a.slice(0, 30);
+    try { localStorage.setItem(LSAMP.s, JSON.stringify(a)); } catch (e) {}
+  }
+  var r = rcvDerive(a);
+  try { localStorage.setItem(LSAMP.r, JSON.stringify(r)); } catch (e) {}
+  return { n: a.length, rule: r, added: !dup };
+}
+function rcvSamplesText() {
+  var a = rcvSamples(), r = rcvRules(), L = [];
+  L.push('已学样本 ' + a.length + ' 条（最多存 30 条，最近的在最前）');
+  L.push('');
+  L.push('学到的前缀：' + ((r.pre || []).join(' / ') || '无'));
+  L.push('学到的分隔符：' + ((r.sep || []).join(' ') || '无'));
+  L.push('学到的单位：' + ((r.unit || []).join(' / ') || '无'));
+  L.push('');
+  L.push('———— 样本 ————');
+  for (var i = 0; i < a.length; i++) {
+    L.push((i + 1) + '. ' + String(a[i].t || '').replace(/\r?\n/g, ' ⏎ '));
+  }
+  return L.join('\n');
+}
 function rcvClean(s) {
   s = String(s || '').replace(/^\s+|\s+$/g, '');
   return s.replace(/^(收购|收货|收)[\s，,、。:：.]*/, '');
 }
 function rcvParse(text) {
   var lines = String(text || '').split(/\r?\n/);
-  var items = [], time = '';
+  var items = [], time = '', R = rcvRules(), pres = R.pre || [];
   for (var i = 0; i < lines.length; i++) {
     var raw = lines[i].replace(/^\s+|\s+$/g, '');
     if (!raw) continue;
@@ -1113,6 +1173,16 @@ function rcvParse(text) {
     if (!s) continue;
     var ci = s.search(/(?:收购|收货|收)/);
     if (ci > 0) { s = rcvClean(s.slice(ci)); }
+    if (!s) continue;
+    /* 学过的前缀（比如「大量收」「高价收」前面那截）一并剥掉 */
+    for (var _p = 0; _p < pres.length; _p++) {
+      var _tk = String(pres[_p] || '');
+      if (!_tk) continue;
+      var _at = s.indexOf(_tk);
+      if (_at === 0) { s = rcvClean(s.slice(_tk.length)); }
+      else if (_at > 0) { s = rcvClean(s.slice(_at + _tk.length)); }
+      if (!s) break;
+    }
     if (!s) continue;
     var name = '', rest = '';
     var hm = s.match(/^[#＃]\s*(\d{1,4})/);
@@ -1125,10 +1195,14 @@ function rcvParse(text) {
       if (!/[一-龥]/.test(name) && !/^\d{1,6}$/.test(name)) continue;
       if (rest && !/^[，,。、;；\s]/.test(rest)) continue;
     }
-    var nums = [], mm, re = /(\d+(?:\.\d+)?)/g;
+    var nums = [], mm, re = /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?/g;
     while ((mm = re.exec(rest))) {
       var v = parseFloat(mm[1]);
-      if (v > 0 && v <= 1000) nums.push(v);
+      var u = mm[2] || '';
+      if (u === '亿') v = v * 10000;
+      else if (u === '千') v = v * 0.1;
+      else if (!u && v >= 1000) v = v / 10000;   /* 直接写个数的，折成万 */
+      if (v > 0 && v <= 1000) nums.push(Math.round(v * 100) / 100);
     }
     if (!nums.length) continue;
     items.push({ srv: name, prices: nums });
@@ -1170,7 +1244,7 @@ function rcvMatch(items) {
       if (!pick) continue;
       pick.used = true;
       usedAcct[String(pick.r.acct == null ? '' : pick.r.acct)] = 1;
-      out.push({ dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: price,
+      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: price,
         nick: pick.r.nick, look: pick.r.look, need: ps.length });
     }
   }
@@ -1194,11 +1268,15 @@ function acctMask(a) {
   if (a.length <= 5) return a;
   return a.slice(0, 5) + '****';
 }
-function rcvTextOut(res) {
-  var L = [], head = '可出货 ' + res.hits.length + ' 条';
+function rcvHeadLine(res) {
+  var head = '可出货 ' + res.hits.length + ' 条';
   if (res.who) head += ' · ' + res.who;
   if (res.time) head += ' · ' + res.time;
   if (res.ratio) head += ' · 比例：' + res.ratio;
+  return head;
+}
+function rcvTextOut(res) {
+  var L = [], head = rcvHeadLine(res);
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
@@ -1213,11 +1291,91 @@ function rcvTextOut(res) {
   }
   return L.join('\n');
 }
+function rcvHTML(res) {
+  var h = '<div class="rcv-res">';
+  h += '<div class="rcv-h">' + esc(rcvHeadLine(res)) + '</div>';
+  var H = res.hits;
+  if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
+  for (var i = 0; i < H.length; i++) {
+    var o = H[i];
+    h += '<div class="rcv-it">';
+    h += '<div class="rcv-l1">' + (i + 1) + '. ' + esc(o.srv) + '　收货' + esc(o.best) + 'w</div>';
+    h += '<div class="rcv-l">设备 ' + esc(o.dev == null ? '?' : o.dev) + ' · 金币 ' + Math.round((o.gold || 0) / 10000) + 'w</div>';
+    h += '<div class="rcv-l"><button class="rcv-a" data-recvopen="' + esc(o.id) + '">账号 ' + esc(acctMask(o.acct)) + '</button></div>';
+    h += '<div class="rcv-l">昵称 ' + esc(o.nick || '-') + ' · 形象 ' + esc(o.look || '-') + '</div>';
+    h += '</div>';
+  }
+  h += '</div>';
+  return h;
+}
+
+/* ---------------- 双击金币改数值 ---------------- */
+function findRow(id) {
+  for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(id)) return S.rows[i];
+  return null;
+}
+function showGoldEdit(id) {
+  var r = findRow(id);
+  if (!r) return;
+  var old = document.getElementById('ged');
+  if (old) old.remove();
+  var cur = (Math.round((r.gold || 0) / 100) / 100).toFixed(2);
+  var d = document.createElement('div');
+  d.id = 'ged';
+  d.className = 'cfm';
+  d.innerHTML = '<div class="cfm-card">' +
+    '<div class="cfm-t">修改金币</div>' +
+    '<div class="cfm-m">' + esc(r.srv || '未知区') + ' · #' + esc(r.dev) + '\n' + esc(r.acct || '') + '</div>' +
+    '<div class="ged-row"><input id="gedIn" class="ged-in" type="number" step="0.01" inputmode="decimal" value="' + cur + '"><span class="ged-u">万</span></div>' +
+    '<div class="cfm-btns"><button class="cfm-b cancel" id="gedNo">取消</button>' +
+    '<button class="cfm-b" id="gedYes">保存</button></div></div>';
+  document.body.appendChild(d);
+  requestAnimationFrame(function () { d.classList.add('on'); });
+  var inp = d.querySelector('#gedIn');
+  setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) {} }, 120);
+  d.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t.id === 'gedNo' || t === d) { d.remove(); return; }
+    if (t.id === 'gedYes') {
+      var v = parseFloat(inp.value);
+      if (!isFinite(v) || v < 0) { toast('填个数字'); return; }
+      d.remove();
+      saveGold(id, v);
+    }
+  });
+}
+function saveGold(id, wan) {
+  loading(true, '正在保存金币…');
+  setTimeout(function () {
+    try {
+      if (!S.token) login();
+      var path = '/user/admin/operate/data/v2/editData';
+      var body = { ProjectName: '梦幻西游手游', Ids: [String(id)],
+        Data: { '金币': { value: Math.round(wan * 10000), valueType: '数字' } } };
+      var r;
+      try { r = postJSON(path, body); }
+      catch (e1) {
+        if (/token|登录|401|403|失效/i.test(String(e1.message))) {
+          S.token = ''; login(); r = postJSON(path, body);
+        } else { throw e1; }
+      }
+      if (r.code !== 200) throw new Error(r.msg || ('code=' + r.code));
+      var row = findRow(id);
+      if (row) row.gold = Math.round(wan * 10000);
+      saveCache();
+      render();
+      toast('金币已改为 ' + w(Math.round(wan * 10000)) + 'w');
+    } catch (e) {
+      toast('保存失败：' + e.message);
+    } finally { loading(false); }
+  }, 50);
+}
+
 function viewRecv() {
   var h = '';
   h += '<div class="group">';
   h += '<div class="row" style="display:block;padding:12px"><div class="rcv-bar"><span class="k">收货广告文本</span>' +
-    '<span class="rcv-tools"><button class="mini-btn" id="rcvPaste">粘贴</button><button class="mini-btn red" id="rcvClear">清空</button></span></div>' +
+    '<span class="rcv-tools"><button class="mini-btn" id="rcvLearn">学习</button><button class="mini-btn" id="rcvPaste">粘贴</button><button class="mini-btn red" id="rcvClear">清空</button></span></div>' +
     '<textarea id="rcvText" class="rcv-ta" placeholder="把群里的收货消息整段粘进来">' + esc(S.recvText || '') + '</textarea></div>';
   h += '<div class="row"><span class="k">收购人</span>' +
     '<input id="rcvWho" class="rcv-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
@@ -1225,9 +1383,12 @@ function viewRecv() {
   h += '<button class="btn" id="rcvRun">解析并比对</button>';
   h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
+  var _sn = rcvSamples().length, _rr = rcvRules();
+  h += '<div class="rcv-samp" data-rcvsamp="1">样本 ' + _sn + ' 条 · 已学前缀 ' + ((_rr.pre || []).length) +
+    ' · 分隔符 ' + ((_rr.sep || []).length) + ' · 单位 ' + ((_rr.unit || []).length) + ' ›</div>';
   if (S._recv) {
     h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
-    h += '<pre class="pre rcv-pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
+    h += rcvHTML(S._recv);
     h += '<button class="btn ghost" id="rcvCopy">复制结果</button>';
   }
   return h;
@@ -1582,6 +1743,22 @@ function bindEvents() {
     var t = ev.target;
     var act0 = document.activeElement;
     if (act0 && act0.tagName === 'INPUT' && act0 !== t) { try { act0.blur(); } catch (e0) {} }
+    /* 收货结果里点账号 → 打开这个号的详情（方便出货后改金币） */
+    var ra = t.closest ? t.closest('[data-recvopen]') : null;
+    if (ra) { openSheet(ra.dataset.recvopen); return; }
+    /* 金币数字：双击改数值（单击提示一下，不打开详情） */
+    var gn = t.closest ? t.closest('[data-goldrow]') : null;
+    if (gn) {
+      var gid = gn.dataset.goldrow, now = Date.now();
+      if (S._gtId === gid && now - (S._gtT || 0) < 650) {
+        S._gtT = 0; S._gtId = '';
+        showGoldEdit(gid);
+      } else {
+        S._gtT = now; S._gtId = gid;
+        toast('再点一下修改金币');
+      }
+      return;
+    }
     var item = t.closest ? t.closest('.item') : null;
     if (item) { openSheet(item.dataset.id); return; }
 
@@ -1728,6 +1905,7 @@ function bindEvents() {
       if (!pr.items.length) { toast('没解析到收货条目'); return; }
       var _hit = rcvMatch(pr.items), _zn = {}, _zc = 0; for (var _i = 0; _i < pr.items.length; _i++) { var _s = String(pr.items[_i].srv || ''); if (!_zn[_s]) { _zn[_s] = 1; _zc++; } }
       S._recv = { items: pr.items, zones: _zc, hits: _hit, who: S.recvWho, time: pr.time || nowHM(), ratio: S.recvRatio };
+      rcvLearn(S.recvText);   /* 每解析成功一次就收一条样本，规则跟着更新 */
       render();
       toast('解析 ' + _zc + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
       return;
@@ -1741,6 +1919,19 @@ function bindEvents() {
       return;
     }
     if (t.id === 'rcvPaste') { doPaste(); return; }
+    if (t.id === 'rcvLearn') {
+      var lt = $('rcvText');
+      var lv = lt ? lt.value : '';
+      if (!String(lv).trim()) { toast('先粘一段收货文本'); return; }
+      var ln = rcvLearn(lv);
+      S.recvText = lv;
+      localStorage.setItem(LS.rcvT, lv);
+      render();
+      toast(ln && ln.added ? ('已学习 · 共 ' + ln.n + ' 条样本') : ('这段已经学过了 · 共 ' + (ln ? ln.n : 0) + ' 条'));
+      return;
+    }
+    var rsp = t.closest ? t.closest('[data-rcvsamp]') : null;
+    if (rsp) { showTextSheet('收货样本学习', rcvSamplesText()); return; }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
