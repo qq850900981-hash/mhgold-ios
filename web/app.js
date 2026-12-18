@@ -1053,8 +1053,7 @@ function showSampSheet() {
   var h = '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">教我识别 <span>' + nRule + ' 条规则</span></div>' +
     (a.length ? '<button class="lnk" id="sampClear">清空</button>' : '') + '</div>';
-  h += '<div class="samp-meta">' + (aiReady() ? '豆包在线：直接用大白话说规则，一行一条。例：12*3 是收 3 个 12 / + 号是分隔符'
-    : '本地识别：说「XX 是分隔符 / 单位 / 前缀 / 数量」。设置里填豆包 Key 后可自由描述') + '</div>';
+  h += '<div class="samp-meta">本地识别：一行说一条，例「+ 号是分隔符」「2w*3 的 * 是数量」「要求开头的整条忽略」</div>';
   h += '<textarea id="ruleTa" class="rcv-ta" style="min-height:84px" placeholder="例如：3+3+3 里的 + 是分隔符"></textarea>';
   h += '<button class="btn" id="ruleSave" style="margin-top:8px">保存并记住</button>';
   for (var i = 0; i < a.length; i++) {
@@ -1135,16 +1134,15 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.41</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.44</span></div>';
   h += '</div>';
 
-  var _ai = aiCfg();
+
   h += '<div class="group">';
-  h += '<div class="row"><span class="k">豆包接口</span>' + cipher('cfgArkBase', _ai.base, 'https://ark.cn-beijing.volces.com') + '</div>';
-  h += '<div class="row"><span class="k">豆包 Key</span>' + cipher('cfgArkKey', _ai.key, '填了才会用豆包学') + '</div>';
-  h += '<div class="row"><span class="k">模型</span><input id="cfgArkModel" class="rcv-in" placeholder="ep-xxxx 或模型名" value="' + esc(_ai.model) + '"></div>';
+  h += '<div class="row"><span class="k">规则地址</span><input id="cfgRuleUrl" class="rcv-in" placeholder="rules.json 地址" value="' + esc(ruleUrl()) + '"></div>';
+  h += '<div class="row"><span class="k">规则</span><span class="v" id="cfgRuleInfo">' + esc(ruleInfo()) + '</span></div>';
   h += '</div>';
-
+  h += '<button class="btn ghost" id="cfgSyncRules">立即同步规则</button>';
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
   h += '<button class="btn ghost" id="cfgClear">清除缓存</button>';
   h += adBlock();
@@ -1170,20 +1168,23 @@ var RCV_BUILTIN = [
   { k: 'skip', v: '跨服', t: '「跨服」开头的忽略' },
   { k: 'skip', v: '渠道', t: '「渠道」开头的忽略' },
   { k: 'skip', v: '服务', t: '「服务」广告忽略' },
+  { k: 'skip', v: '要求', t: '带「要求…」的是有条件收货，整条忽略' },
   { k: 'unit', v: '万',   t: '金额单位是万' },
   { k: 'unit', v: 'w',    t: 'w 也算万' },
   { k: 'sep',  v: '+',    t: '金额之间的 + 只是分隔符，不做运算' },
   { k: 'sep',  v: '-',    t: '金额之间的 - 只是分隔符' },
-  { k: 'sep',  v: '*',    t: '* 只是分隔符：65w*2 就是 65万 和 2万 两个价' },
+  { k: 'qty',  v: '*',    t: '* 后面是数量：2w*3 就是 2万 收 3 个' },
+  { k: 'qty',  v: '×',    t: '× 后面也是数量' },
   { k: 'sep',  v: 'x',    t: 'x 只是分隔符' },
   { k: 'sep',  v: 'X',    t: 'X 只是分隔符' },
-  { k: 'sep',  v: '×',    t: '× 只是分隔符' },
+
   { k: 'sep',  v: '/',    t: '/ 只是分隔符' },
   { k: 'sep',  v: '~',    t: '~ 只是分隔符' },
   { k: 'sep',  v: '、',   t: '、只是分隔符' }
 ];
 function rcvSeedBuiltin() {
   var a = rcvDescList(), keys = {}, i, need = false, out = [];
+  for (i = 0; i < a.length; i++) { if (a[i] && a[i].src === 'cloud') return; }
   for (i = 0; i < a.length; i++) { if (a[i] && a[i].src === 'builtin') { keys[a[i].k + '|' + a[i].v] = 1; } }
   for (i = 0; i < RCV_BUILTIN.length; i++) {
     var b = RCV_BUILTIN[i];
@@ -1196,6 +1197,71 @@ function rcvSeedBuiltin() {
     out.unshift({ t: b2.t, k: b2.k, v: b2.v, at: Date.now(), src: 'builtin' });
   }
   try { localStorage.setItem(LSDESC, JSON.stringify(out.slice(0, 120))); } catch (e) {}
+}
+/* —— 云端规则：设置页填地址，启动/刷新时拉一份写进本地，不用重装 —— */
+var LSRURL = 'mg_rulesurl', LSRVER = 'mg_rulesver';
+var RULE_URLS = [
+  'https://cdn.jsdelivr.net/gh/qq850900981-hash/mhgold-ios@main/rules.json',
+  'https://raw.githubusercontent.com/qq850900981-hash/mhgold-ios/main/rules.json'
+];
+function ruleUrl() { try { return localStorage.getItem(LSRURL) || RULE_URLS[0]; } catch (e) { return RULE_URLS[0]; } }
+function ruleUrls() {
+  var a = [], u = '';
+  try { u = (localStorage.getItem(LSRURL) || '').trim(); } catch (e) {}
+  if (u) a.push(u);
+  for (var i = 0; i < RULE_URLS.length; i++) if (a.indexOf(RULE_URLS[i]) < 0) a.push(RULE_URLS[i]);
+  return a;
+}
+function ruleInfo() {
+  var n = 0, d = rcvDescList();
+  for (var i = 0; i < d.length; i++) if (d[i] && d[i].src === 'cloud') n++;
+  var v = '';
+  try { v = localStorage.getItem(LSRVER) || ''; } catch (e) {}
+  return (n ? n + ' 条云端规则' : '用内置规则') + (v ? ' · ' + v : '');
+}
+function rcvApplyCloud(arr) {
+  var keep = [], d = rcvDescList();
+  for (var i = 0; i < d.length; i++) {
+    var x = d[i];
+    if (!x || x.src === 'cloud' || x.src === 'builtin') continue;
+    keep.push(x);
+  }
+  var out = [];
+  for (var j = 0; j < arr.length; j++) {
+    var it = arr[j] || {};
+    var k = String(it.k || ''), v = String(it.v || '');
+    if (!k || !v) continue;
+    out.push({ t: String(it.t || (k + ' ' + v)), k: k, v: v, at: Date.now(), src: 'cloud' });
+  }
+  if (!out.length) return 0;
+  out = out.concat(keep);
+  try { localStorage.setItem(LSDESC, JSON.stringify(out.slice(0, 180))); } catch (e) {}
+  try { localStorage.setItem(LSRVER, new Date().toLocaleString()); } catch (e) {}
+  return out.length - keep.length;
+}
+function rcvSyncRules(silent) {
+  var urls = ruleUrls(), idx = 0;
+  function done(n) {
+    if (n > 0) { toast('规则已同步 ' + n + ' 条'); if (S.tab === 'me') render(); }
+    else if (!silent) toast('同步失败，继续用本地规则');
+  }
+  function next() {
+    if (idx >= urls.length) { done(0); return; }
+    var u = urls[idx++];
+    var sep = u.indexOf('?') >= 0 ? '&' : '?';
+    try {
+      fetch(u + sep + 't=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+        if (!r.ok) throw new Error('http ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        var arr = (j && j.rules) || [];
+        var n = rcvApplyCloud(arr);
+        if (!n) throw new Error('empty');
+        done(n);
+      }).catch(function () { next(); });
+    } catch (e) { next(); }
+  }
+  next();
 }
 function rcvRules() {
   var d = rcvDescList();
@@ -1433,6 +1499,7 @@ function rcvSamplesText() {
 }
 function rcvClean(s) {
   s = String(s || '').replace(/^\s+|\s+$/g, '');
+  s = s.replace(/^[【\[（(]\s*(收购|收货|收)\s*[】\]）)]\s*/, '');
   return s.replace(/^(收购|收货|收)[\s，,、。:：.]*/, '');
 }
 function rcvZoneHit(s) {
@@ -1454,6 +1521,7 @@ function rcvParse(text) {
     var tm = raw.match(/^(\d{1,2}:\d{2})$/);
     if (tm) { time = tm[1]; continue; }
     if (/^(出|接|出售|代卖|代秒|跨服|渠道|服务|卖)/.test(raw)) continue;
+    if (/要求/.test(raw)) continue;   /* 「要求封系」这种带条件的，整条不算 */
     var _sk = R.skip || [], _skipped = false;
     for (var _s = 0; _s < _sk.length; _s++) {
       var _sw = String(_sk[_s] || '');
@@ -1479,6 +1547,10 @@ function rcvParse(text) {
     var hm = s.match(/^[#＃]\s*(\d{1,4})/);
     if (hm) { name = '#' + hm[1]; rest = s.slice(hm[0].length); }
     else if (rcvZoneHit(s)) { name = rcvZoneHit(s); rest = s.slice(name.length); }
+    else if (/^[^\s：:，,。、]{2,12}[：:]/.test(s)) {
+      var mc = s.match(/^([^\s：:，,。、]{2,12})[：:]\s*([\s\S]*)$/);
+      name = mc[1]; rest = mc[2];
+    }
     else {
       var m = s.match(/^([一-龥]{2,10})/);
       if (m) { name = m[1]; rest = s.slice(name.length); }
@@ -1488,6 +1560,10 @@ function rcvParse(text) {
         else { name = m2[1]; rest = s.slice(name.length); }
       }
     }
+    /* 数字后面的男女只是标注，剔掉；还剩下男女/等级/门派的，说明是有条件的，整条不算 */
+    var _nosex = rest.replace(/(\d)\s*[男女]/g, '$1');
+    if (/[男女]/.test(_nosex)) continue;
+    if (/要求|级|封系|神威|门派|飞升|转生/.test(_nosex)) continue;
     /* 学过的数量写法：12*3 = 收 3 个 12（把价展开成 3 条同价） */
     var qsy = R.qty || [];
     for (var _q = 0; _q < qsy.length; _q++) {
@@ -1502,16 +1578,21 @@ function rcvParse(text) {
         return ' ' + arr.join(' ') + ' ';
       });
     }
-    var nums = [], mm, re = /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?/g;
+    var nums = [], slots = [], mm;
+    var re = /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
     while ((mm = re.exec(rest))) {
       var v = parseFloat(mm[1]);
       var u = mm[2] || '';
       if (u === '亿') v = v * 10000;
       else if (u === '千') v = v * 0.1;
       else if (!u && v >= 1000) v = v / 10000;   /* 直接写个数的，折成万 */
-      if (v > 0 && v <= 1000) nums.push(Math.round(v * 100) / 100);
+      if (!(v > 0 && v <= 1000)) continue;
+      v = Math.round(v * 100) / 100;
+      var qn = mm[3] ? Math.min(parseInt(mm[3], 10) || 0, 50) : 0;  /* * 后面是数量：2w*3 = 2万要 3 个 */
+      nums.push(v);
+      slots.push({ p: v, q: qn });
     }
-    items.push({ srv: name, prices: nums });
+    items.push({ srv: name, prices: nums, slots: slots, same: false });
   }
   return { items: items, time: time };
 }
@@ -1520,35 +1601,59 @@ function rcvMatch(items, who, at) {
   for (var i = 0; i < items.length; i++) {
     var s0 = String(items[i].srv || '').trim();
     if (!s0) continue;
-    if (!merged[s0]) { merged[s0] = { srv: s0, prices: [] }; order.push(s0); }
-    /* 同一收购人重复发同一区：只留最新那条 */
-    merged[s0].prices = [];
-    var px = items[i].prices || [];
-    for (var q = 0; q < px.length; q++) merged[s0].prices.push(px[q]);
+    if (!merged[s0]) { merged[s0] = { srv: s0, slots: [] }; order.push(s0); }
+    var sl = items[i].slots || [];
+    if (!sl.length && items[i].prices) {
+      for (var t = 0; t < items[i].prices.length; t++) sl.push({ p: items[i].prices[t], q: 0 });
+    }
+    for (var q = 0; q < sl.length; q++) merged[s0].slots.push({ p: sl[q].p, q: sl[q].q || 0 });
+    if (items[i].same) merged[s0].same = true;
   }
   for (var n = 0; n < order.length; n++) {
-    var it = merged[order[n]], srv = it.srv;
-    var ps = it.prices.slice();
-    if (!ps.length) continue;
-    ps.sort(function (a, b) { return b - a; });
-    /* 对方的每个报价对应一个号：一个号只配一次，绝不重复计入另一个价 */
-    var used = {}, got = 0;
-    for (var k = 0; k < ps.length; k++) {
-      var price = ps[k], pick = null, pickG = 0;
-      for (var j = 0; j < rows.length; j++) {
-        var r = rows[j];
-        if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
-        var g = Number(r.gold) || 0;
-        if (g <= price * 10000) continue;                 /* 必须大于报价 */
-        var key = String(r.acct == null ? '' : r.acct) + '|' + String(r.dev == null ? '' : r.dev);
-        if (used[key]) continue;                          /* 已经配给别的报价的号，跳过 */
-        if (!pick || g < pickG) { pick = r; pickG = g; }   /* 够用就行，优先用小的，把大号留给高价 */
+    var it = merged[order[n]], srv = it.srv, slots = it.slots.filter(function (_x) { return _x.p > 0; });
+    if (!slots.length) continue;
+    var quotes = [];
+    for (var a = 0; a < slots.length; a++) {
+      if (slots[a].q > 0) { for (var c = 0; c < slots[a].q; c++) quotes.push({ p: slots[a].p, q: 1 }); }
+      else quotes.push({ p: slots[a].p, q: 0 });
+    }
+    quotes.sort(function (x, y) { return y.p - x.p; });
+    var pool = [];
+    for (var j = 0; j < rows.length; j++) {
+      var r = rows[j];
+      if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
+      var g = Number(r.gold) || 0;
+      if (g <= 0) continue;
+      pool.push({ r: r, g: g, used: false });
+    }
+    if (!pool.length) continue;
+    pool.sort(function (x, y) { return x.g - y.g; });
+    var hit = {};
+    /* 第一步：写了数量的报价，按价从高到低各配够个数，一个号只配一次 */
+    for (var k = 0; k < quotes.length; k++) {
+      if (quotes[k].q <= 0) continue;
+      var need = quotes[k].p * 10000, pick = null;
+      for (var m = 0; m < pool.length; m++) {
+        if (pool[m].used || !(pool[m].g > need)) continue;
+        pick = pool[m]; break;                       /* 够用就行，取最小的，把大号留给高价 */
       }
       if (!pick) continue;
-      used[String(pick.acct == null ? '' : pick.acct) + '|' + String(pick.dev == null ? '' : pick.dev)] = 1;
-      got++;
-      out.push({ id: pick.id, dev: pick.dev, acct: pick.acct, srv: srv, gold: pickG, best: price,
-        nick: (who || ''), look: pick.look, at: at || '', need: ps.length, quotes: ps });
+      pick.used = true;
+      hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
+      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p,
+        nick: (who || ''), look: pick.r.look, at: at || '', need: quotes.length, same: !!it.same });
+    }
+    /* 第二步：剩下的号，按它够得着的最高报价各出一条，绝不重复出现 */
+    for (var z = 0; z < pool.length; z++) {
+      if (pool[z].used) continue;
+      var best = 0;
+      for (var y = 0; y < quotes.length; y++) {
+        if (pool[z].g > quotes[y].p * 10000) { best = quotes[y].p; break; }
+      }
+      if (!best) continue;
+      pool[z].used = true;
+      out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: best,
+        nick: (who || ''), look: pool[z].r.look, at: at || '', need: quotes.length, same: !!it.same });
     }
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
@@ -1927,7 +2032,6 @@ function bindEvents() {
   });
 
   $('btnRefresh').addEventListener('click', function () { refresh(false); });
-  var _askBtn = document.getElementById('btnAsk'); if (_askBtn) _askBtn.addEventListener('click', openAsst);
   $('btnCols').addEventListener('click', openCols);
   $('sheetMask').addEventListener('click', closeSheet);
 
@@ -2357,7 +2461,15 @@ function bindEvents() {
     if (t.id === 'btnPick') { openSrvPick(''); return; }
     var dc = t.closest ? t.closest('.dev-card') : null;
     if (dc) { openDevSheet(dc.dataset.dev); return; }
+    if (t.id === 'cfgSyncRules') {
+      var ru = $('cfgRuleUrl');
+      if (ru) localStorage.setItem(LSRURL, (ru.value || '').trim());
+      rcvSyncRules(false);
+      return;
+    }
     if (t.id === 'cfgSave') {
+      var ru2 = $('cfgRuleUrl');
+      if (ru2) localStorage.setItem(LSRURL, (ru2.value || '').trim());
       S.host = ($('cfgHost').value || '').trim().replace(/\/+$/, '');
       if (S.host && !/^https?:\/\//.test(S.host)) S.host = 'http://' + S.host;
       S.user = $('cfgUser').value.trim();
@@ -2518,6 +2630,7 @@ window.__onBack = function () {
   var hadCache = loadCache();
   bindEvents();
   render();
+  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} }, 3500);
   if (hadCache) {
     setTimeout(function () { refresh(true); }, 400);
   } else if (S.pass) {
@@ -2833,7 +2946,8 @@ function paintAsst() {
   }
   box.innerHTML = h;
 }
-function openAsst() {
+function openAsst() { return; /* 豆包助手已下线 */
+
   var h = '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">豆包助手 <span>全局接管</span></div></div>';
   h += '<button class="asst-mic" id="asstMic">🎤 按住说话，松手出结果</button>';
