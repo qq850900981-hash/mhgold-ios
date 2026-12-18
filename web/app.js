@@ -127,7 +127,18 @@ function loading(on, txt) {
   $('loading').classList.toggle('on', !!on);
 }
 function nat(method, a, b, c, d, e) {
-  try { return Native[method](a, b, c, d, e); } catch (err) { throw new Error('原生接口不可用'); }
+  /* 网络一律走原生或 iOS 代理，别让 WebView 的 CORS 拦住 */
+  if (method === 'post') {
+    if (window.proxyPost) return window.proxyPost(a, b, c);
+    if (window.iosPost) return window.iosPost(b, c, e, a, d);
+  }
+  try {
+    if (typeof Native !== 'undefined' && Native && Native[method]) return Native[method](a, b, c, d, e);
+  } catch (err) {
+    throw new Error('原生接口不可用(' + method + ')：' + (err && err.message ? err.message : err));
+  }
+  if (method === 'copy') return fallbackCopy(a);
+  throw new Error('原生接口不可用(' + method + ')：这台设备没有该能力');
 }
 /* 复制：先走原生（主线程），失败再用 WebView 兜底 */
 function fallbackCopy(txt) {
