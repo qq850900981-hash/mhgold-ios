@@ -1139,7 +1139,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.53</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.54</span></div>';
   h += '</div>';
 
 
@@ -1998,6 +1998,7 @@ function openCols() {
 
 /* ---------------- 详情 Sheet ---------------- */
 function openSheet(id) {
+  var _vp = document.querySelector('.vpanel'); if (_vp) _vp.remove();
   var r = null;
   for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(id)) { r = S.rows[i]; break; }
   if (!r) return;
@@ -2049,6 +2050,9 @@ function openSheet(id) {
 function closeSheet() {
   $('sheet').classList.remove('on');
   $('sheetMask').classList.remove('on');
+  /* 从语音助手结果点进来的二级卡片，关掉就一起退出，别让面板还挂着 */
+  var vp = document.getElementById('vPanel');
+  if (vp) vp.remove();
 }
 
 /* ---------------- 确认框 ---------------- */
