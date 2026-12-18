@@ -1670,7 +1670,7 @@ function rcvParse(text) {
       else if (!u && v >= 1000) v = v / 10000;   /* 直接写个数的，折成万 */
       if (!(v > 0 && v <= 1000)) continue;
       v = Math.round(v * 100) / 100;
-      var qn = mm[3] ? Math.min(parseInt(mm[3], 10) || 0, 50) : 0;  /* * 后面是数量：2w*3 = 2万要 3 个 */
+      var qn = mm[3] ? Math.min(parseInt(mm[3], 10) || 1, 50) : 1;  /* 每个数字=一个名额；2w*3 = 2万要 3 个 */
       nums.push(v);
       slots.push({ p: v, q: qn });
     }
@@ -1725,18 +1725,7 @@ function rcvMatch(items, who, at) {
       out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, rn: (pick.r.nick || ''),
         nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: !!it.same });
     }
-    /* 第二步：剩下的号，按它够得着的最高报价各出一条，绝不重复出现 */
-    for (var z = 0; z < pool.length; z++) {
-      if (pool[z].used) continue;
-      var best = 0;
-      for (var y = 0; y < quotes.length; y++) {
-        if (pool[z].g > quotes[y].p * 10000) { best = quotes[y].p; break; }
-      }
-      if (!best) continue;
-      pool[z].used = true;
-      out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: best, rn: (pool[z].r.nick || ''),
-        nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, at: at || '', need: quotes.length, same: !!it.same });
-    }
+    /* 每个价都是一个名额（qn 默认 1），上面已经一价配一个号；没配到的名额不出，其余号不再补出 */
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
   return out;
