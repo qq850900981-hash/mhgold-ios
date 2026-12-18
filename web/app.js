@@ -1359,6 +1359,7 @@ function rcvOpts() {
     skipCond: true,     /* 带 男女/等级/门派 条件的行整条忽略 */
     mergeDup: true,     /* 同区多行合并名额 */
     hashStrip: false,   /* #18 去掉 # 再匹配区名 */
+    zoneSuffix: true,   /* 区名带·三线/二区这类后缀时，按主名统一匹配 */
     minPrice: 0, maxPrice: 0
   };
   try {
@@ -1606,15 +1607,38 @@ function rcvClean(s) {
   s = s.replace(/^[【\[（(]\s*(收购|收货|收)\s*[】\]）)]\s*/, '');
   return s.replace(/^(收购|收货|收)[\s，,、。:：.]*/, '');
 }
-function rcvZoneHit(s) {
-  var rows = S.rows || [], hit = '', seen = {};
+/* 区名主名：去掉 ·/・ 与尾部「三线/二区/一服」这类番号，2026·三线 → 2026 */
+function rcvZkey(n) {
+  var x = String(n == null ? '' : n).replace(/[\s·•・]/g, '');
+  return x.replace(/([0-9]{1,2}|[一二三四五六七八九十]{1,2})(战区|区|线|服)$/, '');
+}
+/* 在整行里认区名，返回 { n: 表内全名, len: 该行占用的字符数 } */
+function rcvZonePick(s) {
+  var rows = S.rows || [], hit = null, seen = {}, O = rcvOpts();
   for (var i = 0; i < rows.length; i++) {
     var n = String(rows[i].srv == null ? '' : rows[i].srv).trim();
     if (!n || n.length < 2 || seen[n]) continue;
     seen[n] = 1;
-    if (s.indexOf(n) === 0 && n.length > hit.length) hit = n;
+    if (s.indexOf(n) === 0 && n.length > (hit ? hit.n.length : 0)) hit = { n: n, len: n.length };
   }
-  return hit;
+  if (hit) return hit;
+  if (!O.zoneSuffix) return null;
+  var head = String(s).split(/[\s，,。、;；:：|]+/)[0] || '';
+  if (head.length < 2) return null;
+  var hk = rcvZkey(head);
+  if (!hk) return null;
+  var best = '';
+  for (var j = 0; j < rows.length; j++) {
+    var m = String(rows[j].srv == null ? '' : rows[j].srv).trim();
+    if (!m || m.length < 2) continue;
+    if (rcvZkey(m) !== hk) continue;
+    if (m.length > best.length) best = m;
+  }
+  return best ? { n: best, len: head.length } : null;
+}
+function rcvZoneHit(s) {
+  var h = rcvZonePick(s);
+  return h ? h.n : '';
 }
 function rcvParse(text) {
   var lines = String(text || '').split(/\r?\n/);
@@ -1655,9 +1679,9 @@ function rcvParse(text) {
     if (!s) continue;
     if (O.hashStrip && /^[#＃]\s*\d{1,4}/.test(s)) s = s.replace(/^[#＃]\s*/, '');
     var name = '', rest = '';
-    var hm = s.match(/^[#＃]\s*(\d{1,4})/);
+    var hm = s.match(/^[#＃]\s*(\d{1,4})/), _zp = null;
     if (hm) { name = '#' + hm[1]; rest = s.slice(hm[0].length); }
-    else if (rcvZoneHit(s)) { name = rcvZoneHit(s); rest = s.slice(name.length); }
+    else if ((_zp = rcvZonePick(s))) { name = _zp.n; rest = s.slice(_zp.len); }
     else if (/^[^\s：:，,。、]{2,12}[：:]/.test(s)) {
       var mc = s.match(/^([^\s：:，,。、]{2,12})[：:]\s*([\s\S]*)$/);
       name = mc[1]; rest = mc[2];
