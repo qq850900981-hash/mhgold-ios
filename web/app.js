@@ -290,17 +290,25 @@ function devNum(r) {
 
 function filtered() {
   var q = S.q.trim().toLowerCase();
+  var isNum = /^\d+$/.test(q);
   var arr = S.rows.filter(function (r) {
     if (S.filter === '运行中' && String(r.status).indexOf('运行') < 0) return false;
     if (S.filter === '已完成' && String(r.status).indexOf('完成') < 0) return false;
     if (S.filter === '异常' && !isBad(r)) return false;
-    if (!q) return true;
-    /* 设备号：精准匹配（填几号就是几号，不会带出 85→850/185 这种） */
-    if (String(r.dev == null ? '' : r.dev).trim().toLowerCase() === q) return true;
-    if (/^\d+$/.test(q) && devNum(r) === parseInt(q, 10)) return true;
-    var hay = [r.acct, r.srv, r.nick, r.look, r.school, r.ip, r.cross, r.status].join(' ').toLowerCase();
-    return hay.indexOf(q) >= 0;
+    return true;
   });
+  if (q) {
+    /* 设备号完全一致命中时，只显示该设备，不再混入账号/服务器里含相同数字的行 */
+    var devHit = [], fuzzy = [];
+    for (var i = 0; i < arr.length; i++) {
+      var r0 = arr[i];
+      var dv = String(r0.dev == null ? '' : r0.dev).trim().toLowerCase();
+      if (dv === q || (isNum && devNum(r0) === parseInt(q, 10))) { devHit.push(r0); continue; }
+      var hay = [r0.acct, r0.srv, r0.nick, r0.look, r0.school, r0.ip, r0.cross, r0.status].join(' ').toLowerCase();
+      if (hay.indexOf(q) >= 0) fuzzy.push(r0);
+    }
+    arr = isNum ? devHit : (devHit.length ? devHit : fuzzy);
+  }
   var dir = S.goldDesc ? -1 : 1;
   arr.sort(function (a, b) {
     if (S.goldSort === 'gold') {
