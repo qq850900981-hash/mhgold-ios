@@ -38,6 +38,8 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                                        forMainFrameOnly: true))
         ucc.add(self, name: "clip")
         ucc.add(self, name: "voice")
+        ucc.add(self, name: "voiceStart")
+        ucc.add(self, name: "voiceStop")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -77,15 +79,17 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
     }
 
 
-    // MARK: - 语音识别（说一句直接出结果）
+    // MARK: - 语音识别（按住说话，松手出结果）
 
     private var engine: AVAudioEngine?
     private var recReq: SFSpeechAudioBufferRecognitionRequest?
     private var recTask: SFSpeechRecognitionTask?
+    private var lastText = ""
+    private var sent = false
+    private var holdTimer: DispatchWorkItem?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
-    private var flushWork: DispatchWorkItem?
 
-    private func startVoice() {
+    private func holdStart() {
         SFSpeechRecognizer.requestAuthorization { [weak self] st in
             guard let self = self else { return }
             guard st == .authorized else {
@@ -102,9 +106,30 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         }
     }
 
+    private func holdStop() {
+        recReq?.endAudio()
+        /* 松手后等最终结果，最多 1.2 秒，超时就把已经听到的交出去 */
+        let w = DispatchWorkItem { [weak self] in
+            guard let self = self, !self.sent else { return }
+            self.finishVoice(self.lastText)
+        }
+        holdTimer?.cancel()
+        holdTimer = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: w)
+    }
+
+    private func finishVoice(_ t: String) {
+        guard !sent else { return }
+        sent = true
+        holdTimer?.cancel()
+        holdTimer = nil
+        js("window.voiceCb&&window.voiceCb(" + WebVC.jsLiteral(t) + ",'')")
+        endVoice()
+    }
+
     private func endVoice() {
-        flushWork?.cancel()
-        flushWork = nil
+        holdTimer?.cancel()
+        holdTimer = nil
         recTask?.cancel()
         recTask = nil
         if let e = engine, e.isRunning { e.stop() }
@@ -117,6 +142,8 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
 
     private func beginRecog() {
         endVoice()
+        sent = false
+        lastText = ""
         guard let rec = recognizer, rec.isAvailable else {
             js("window.voiceCb&&window.voiceCb('','这台机器语音识别不可用')")
             return
@@ -136,38 +163,35 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
             }
             e.prepare()
             try e.start()
-            var sent = false
             recTask = rec.recognitionTask(with: req) { [weak self] result, err in
                 guard let self = self else { return }
-                /* 边说边出字，等停顿 1.1 秒才真正交出去，避免刚说两个字就被切断 */
-                if let r = result, !sent {
+                if let r = result {
                     let t = r.bestTranscription.formattedString
                     if !t.isEmpty {
-                        self.flushWork?.cancel()
-                        let w = DispatchWorkItem { [weak self] in
-                            guard let self = self, !sent else { return }
-                            sent = true
-                            self.js("window.voiceCb&&window.voiceCb(" + WebVC.jsLiteral(t) + ",'')")
-                            self.endVoice()
-                        }
-                        self.flushWork = w
-                        DispatchQueue.main.asyncAfter(deadline: .now() + (r.isFinal ? 0.05 : 1.1), execute: w)
+                        self.lastText = t
+                        self.js("window.voicePartial&&window.voicePartial(" + WebVC.jsLiteral(t) + ")")
+                    }
+                    if r.isFinal && !self.sent {
+                        DispatchQueue.main.async { self.finishVoice(self.lastText) }
                     }
                 }
-                if err != nil && !sent {
-                    self.flushWork?.cancel()
-                    self.js("window.voiceCb&&window.voiceCb(''," + WebVC.jsLiteral("没听清") + ")")
-                    DispatchQueue.main.async { self.endVoice() }
+                if err != nil && !self.sent {
+                    let t = self.lastText
+                    DispatchQueue.main.async {
+                        if t.isEmpty { self.finishVoice("") } else { self.finishVoice(t) }
+                    }
                 }
             }
         } catch {
-            js("window.voiceCb&&window.voiceCb(''," + WebVC.jsLiteral("麦克风启动失败") + ")")
+            js("window.voiceCb&&window.voiceCb('','麦克风启动失败')")
         }
     }
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        if message.name == "voice" { startVoice(); return }
+        if message.name == "voiceStart" { holdStart(); return }
+        if message.name == "voiceStop" { holdStop(); return }
+        if message.name == "voice" { holdStart(); return }
         guard message.name == "clip" else { return }
         let s = UIPasteboard.general.string ?? ""
         js("window.__clip && window.__clip(" + WebVC.jsLiteral(s) + ")")

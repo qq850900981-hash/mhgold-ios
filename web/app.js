@@ -1135,7 +1135,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.37</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.39</span></div>';
   h += '</div>';
 
   var _ai = aiCfg();
@@ -1886,7 +1886,20 @@ function bindEvents() {
 
   $('sheet').addEventListener('click', function (ev) {
     var t = ev.target;
-    if (t.id === 'asstMic') { asstListen(); return; }
+    if (t.id === 'asstMic') {
+      asstHoldStart();
+      var _mb = t;
+      var _up = function () {
+        document.removeEventListener('pointerup', _up);
+        document.removeEventListener('pointercancel', _up);
+        document.removeEventListener('touchend', _up);
+        asstHoldStop();
+      };
+      document.addEventListener('pointerup', _up);
+      document.addEventListener('pointercancel', _up);
+      document.addEventListener('touchend', _up);
+      return;
+    }
     if (t.id === 'asstGo') {
       var _ai0 = $('asstIn');
       asstAsk(_ai0 ? _ai0.value : '');
@@ -2535,14 +2548,43 @@ function asstMicOn(tx) {
   var b = document.getElementById('asstMic');
   if (!b) return;
   b.classList.add('on');
-  b.textContent = tx || '听着…';
+  b.textContent = tx || '听着…松手出结果';
 }
 function asstMicOff() {
   var b = document.getElementById('asstMic');
   if (!b) return;
   b.classList.remove('on');
-  b.textContent = '🎤 点一下说';
+  b.textContent = '🎤 按住说话，松手出结果';
 }
+/* 按住说话 */
+function asstHoldStart() {
+  asstMicOn();
+  try {
+    if (window.Native && window.Native.voiceStart) { window.Native.voiceStart(); return; }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.voiceStart) {
+      window.webkit.messageHandlers.voiceStart.postMessage(1);
+      return;
+    }
+    asstMicOff();
+    toast('这台设备不支持按住说话，直接打字问');
+  } catch (e) {
+    asstMicOff();
+    toast('语音起不来：' + e.message);
+  }
+}
+function asstHoldStop() {
+  try {
+    if (window.Native && window.Native.voiceStop) { window.Native.voiceStop(); return; }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.voiceStop) {
+      window.webkit.messageHandlers.voiceStop.postMessage(1);
+      return;
+    }
+  } catch (e) {}
+}
+window.voicePartial = function (t) {
+  var b = document.getElementById('asstMic');
+  if (b) b.textContent = '🎤 ' + String(t || '').slice(-24);
+};
 function asstListen() {
   asstMicOn();
   try {
@@ -2746,7 +2788,7 @@ function paintAsst() {
 function openAsst() {
   var h = '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">豆包助手 <span>全局接管</span></div></div>';
-  h += '<button class="asst-mic" id="asstMic">🎤 点一下说</button>';
+  h += '<button class="asst-mic" id="asstMic">🎤 按住说话，松手出结果</button>';
   h += '<div class="searchwrap"><input id="asstIn" placeholder="也能打字：纵横四海 5w" value="' + esc(S.asstQ || '') + '"></div>';
   h += '<div class="chips" style="margin:8px 0">' + ['全区总金币', '金币最多5个区', '异常号', '收货比对'].map(function (x) {
     return '<button class="chip" data-asstq="' + esc(x) + '">' + x + '</button>';
@@ -2758,7 +2800,6 @@ function openAsst() {
   $('sheet').classList.add('on');
   $('sheetMask').classList.add('on');
   paintAsst();
-  asstListen();
 }
 function asstAsk(q) {
   q = String(q || '').replace(/^\s+|\s+$/g, '');
