@@ -1028,6 +1028,27 @@ function devWsReload() {  try { if (WSC.sock) WSC.sock.close(); } catch (e) {}
   render();
   setTimeout(devWsConnect, 300);
 }
+function showSampSheet() {
+  var a = rcvSamples(), r = rcvRules();
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">收货记忆 <span>' + a.length + ' 条</span></div>' +
+    (a.length ? '<button class="lnk" id="sampClear">清空</button>' : '') + '</div>';
+  h += '<div class="samp-meta">已学前缀 ' + ((r.pre || []).length) + ' · 分隔符 ' + ((r.sep || []).length) + ' · 单位 ' + ((r.unit || []).length) + '</div>';
+  if (!a.length) h += '<div class="empty"><b>🧠</b>还没有记住的收货文本<br>粘贴一段后点「学习」</div>';
+  for (var i = 0; i < a.length; i++) {
+    var it = a[i], d = new Date(it.at || Date.now());
+    var ds = (d.getMonth() + 1) + '-' + d.getDate() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    h += '<div class="samp-row">';
+    h += '<div class="samp-top"><span class="samp-when">' + esc(ds) + (it.who ? ' · ' + esc(it.who) : '') + '</span>' +
+      '<button class="samp-del" data-sampdel="' + i + '">删除</button></div>';
+    h += '<div class="samp-txt">' + esc(String(it.t || '').replace(/\r?\n/g, ' ⏎ ')) + '</div>';
+    h += '</div>';
+  }
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
 function showTextSheet(title, txt) {
   var h = '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">' + esc(title) + '</div>' +
@@ -1133,20 +1154,31 @@ function rcvDerive(a) {
   }
   return { pre: Object.keys(pre), sep: Object.keys(sep), unit: Object.keys(unit) };
 }
-function rcvLearn(text) {
+function rcvLearn(text, who) {
   text = String(text || '').replace(/^\s+|\s+$/g, '');
   if (!text) return null;
   var a = rcvSamples(), norm = text.replace(/\s+/g, ' ');
   var dup = false;
   for (var i = 0; i < a.length; i++) if (String(a[i].t || '').replace(/\s+/g, ' ') === norm) { dup = true; break; }
   if (!dup) {
-    a.unshift({ t: text, at: Date.now() });
+    a.unshift({ t: text, at: Date.now(), who: String(who || '').trim() });
     a = a.slice(0, 30);
     try { localStorage.setItem(LSAMP.s, JSON.stringify(a)); } catch (e) {}
   }
   var r = rcvDerive(a);
   try { localStorage.setItem(LSAMP.r, JSON.stringify(r)); } catch (e) {}
   return { n: a.length, rule: r, added: !dup };
+}
+/* 记忆：单条删除 / 全部清空，删完立刻重算规则（规则跟着记忆走，重启也在） */
+function rcvSampDrop(i) {
+  var a = rcvSamples();
+  if (i < 0 || i >= a.length) return;
+  a.splice(i, 1);
+  try { localStorage.setItem(LSAMP.s, JSON.stringify(a)); } catch (e) {}
+  try { localStorage.setItem(LSAMP.r, JSON.stringify(rcvDerive(a))); } catch (e) {}
+}
+function rcvSampClear() {
+  try { localStorage.removeItem(LSAMP.s); localStorage.removeItem(LSAMP.r); } catch (e) {}
 }
 function rcvSamplesText() {
   var a = rcvSamples(), r = rcvRules(), L = [];
@@ -1390,7 +1422,7 @@ function viewRecv() {
   h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
   var _sn = rcvSamples().length, _rr = rcvRules();
-  h += '<div class="rcv-samp" data-rcvsamp="1">样本 ' + _sn + ' 条 · 已学前缀 ' + ((_rr.pre || []).length) +
+  h += '<div class="rcv-samp" data-rcvsamp="1">记忆 ' + _sn + ' 条 · 已学前缀 ' + ((_rr.pre || []).length) +
     ' · 分隔符 ' + ((_rr.sep || []).length) + ' · 单位 ' + ((_rr.unit || []).length) + ' ›</div>';
   if (S._recv) {
     h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
@@ -1630,6 +1662,22 @@ function bindEvents() {
 
   $('sheet').addEventListener('click', function (ev) {
     var t = ev.target;
+    var sdel = t.closest ? t.closest('[data-sampdel]') : null;
+    if (sdel) {
+      ev.stopPropagation();
+      rcvSampDrop(parseInt(sdel.dataset.sampdel, 10));
+      showSampSheet();
+      render();
+      toast('已从记忆删除');
+      return;
+    }
+    if (t.id === 'sampClear') {
+      rcvSampClear();
+      closeSheet();
+      render();
+      toast('记忆已清空');
+      return;
+    }
     var dops = t.closest ? t.closest('[data-dvop]') : null;
     if (dops) { devSendOp(dops.dataset.dvop, dops.dataset.key); return; }
     if (t.id === 'pwOk') { pwSubmit(); return; }
@@ -1911,7 +1959,7 @@ function bindEvents() {
       if (!pr.items.length) { toast('没解析到收货条目'); return; }
       var _hit = rcvMatch(pr.items), _zn = {}, _zc = 0; for (var _i = 0; _i < pr.items.length; _i++) { var _s = String(pr.items[_i].srv || ''); if (!_zn[_s]) { _zn[_s] = 1; _zc++; } }
       S._recv = { items: pr.items, zones: _zc, hits: _hit, who: S.recvWho, time: pr.time || nowHM(), ratio: S.recvRatio };
-      rcvLearn(S.recvText);   /* 每解析成功一次就收一条样本，规则跟着更新 */
+      rcvLearn(S.recvText, S.recvWho);   /* 每解析成功一次就记一条，规则跟着更新 */
       render();
       toast('解析 ' + _zc + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
       return;
@@ -1929,7 +1977,7 @@ function bindEvents() {
       var lt = $('rcvText');
       var lv = lt ? lt.value : '';
       if (!String(lv).trim()) { toast('先粘一段收货文本'); return; }
-      var ln = rcvLearn(lv);
+      var ln = rcvLearn(lv, S.recvWho);
       S.recvText = lv;
       localStorage.setItem(LS.rcvT, lv);
       render();
@@ -1937,7 +1985,23 @@ function bindEvents() {
       return;
     }
     var rsp = t.closest ? t.closest('[data-rcvsamp]') : null;
-    if (rsp) { showTextSheet('收货样本学习', rcvSamplesText()); return; }
+    if (rsp) { showSampSheet(); return; }
+    var sdel = t.closest ? t.closest('[data-sampdel]') : null;
+    if (sdel) {
+      ev.stopPropagation();
+      rcvSampDrop(parseInt(sdel.dataset.sampdel, 10));
+      showSampSheet();
+      toast('已从记忆删除');
+      return;
+    }
+    if (t.id === 'sampClear') {
+      rcvSampClear();
+      $('sheet').classList.remove('on');
+      $('sheetMask').classList.remove('on');
+      render();
+      toast('记忆已清空');
+      return;
+    }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
