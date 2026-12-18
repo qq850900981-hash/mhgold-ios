@@ -1137,22 +1137,32 @@ function rcvMatch(items) {
   }
   for (var n = 0; n < order.length; n++) {
     var it = merged[order[n]], srv = it.srv;
-    var need = it.prices.length, top = 0;
-    for (var k = 0; k < it.prices.length; k++) if (it.prices[k] > top) top = it.prices[k];
-    if (!need || !top) continue;
+    var ps = it.prices.slice();
+    if (!ps.length) continue;
+    ps.sort(function (a, b) { return b - a; });
     var cand = [];
     for (var j = 0; j < rows.length; j++) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       var g = Number(r.gold) || 0;
-      if (g > top * 10000) cand.push({ r: r, g: g });
+      if (g > 0) cand.push({ r: r, g: g, used: false });
     }
     if (!cand.length) continue;
     cand.sort(function (a, b) { return b.g - a.g; });
-    for (var m = 0; m < cand.length && m < need; m++) {
-      var rr = cand[m].r;
-      out.push({ dev: rr.dev, acct: rr.acct, srv: srv, gold: cand[m].g, best: top,
-        nick: rr.nick, look: rr.look, need: need });
+    /* 对方收几个就配几个：每个报价单独配一个号，一个号只配一次 */
+    var usedAcct = {};
+    for (var k = 0; k < ps.length; k++) {
+      var price = ps[k], pick = null;
+      for (var m = 0; m < cand.length; m++) {
+        var ak = String(cand[m].r.acct == null ? '' : cand[m].r.acct);
+        if (cand[m].used || usedAcct[ak]) continue;
+        if (cand[m].g >= price * 10000) { pick = cand[m]; break; }
+      }
+      if (!pick) continue;
+      pick.used = true;
+      usedAcct[String(pick.r.acct == null ? '' : pick.r.acct)] = 1;
+      out.push({ dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: price,
+        nick: pick.r.nick, look: pick.r.look, need: ps.length });
     }
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
@@ -1177,26 +1187,15 @@ function rcvTextOut(res) {
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
-  var H = res.hits, GAP = '\u3000';
-  function cells(h) {
-    return [String(h.srv), h.best + 'w', String(h.dev == null ? '?' : h.dev),
-      Math.round(h.gold / 10000) + 'w', String(h.acct == null ? '' : h.acct),
-      String(h.nick || ''), String(h.look || '')];
-  }
-  var ttl = ['服务器', '报价', '设备', '金币', '账号', '昵称', '形象'];
-  var w = [0, 0, 0, 0, 0, 0, 0];
-  for (var y = 0; y < 7; y++) w[y] = dw(ttl[y]);
+  var H = res.hits;
   for (var i = 0; i < H.length; i++) {
-    var c = cells(H[i]);
-    for (var x = 0; x < 7; x++) { var d0 = dw(c[x]); if (d0 > w[x]) w[x] = d0; }
+    var h = H[i];
+    L.push((i + 1) + '. ' + String(h.srv) + '　报价' + h.best + 'w');
+    L.push('   设备 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + Math.round(h.gold / 10000) + 'w');
+    L.push('   账号 ' + (h.acct == null ? '' : h.acct));
+    L.push('   昵称 ' + (h.nick || '-') + ' · 形象 ' + (h.look || '-'));
+    if (i < H.length - 1) L.push('');
   }
-  for (var z = 0; z < 7; z++) if (w[z] % 2) w[z] += 1;
-  function row(a) {
-    return padR2(a[0], w[0]) + GAP + padL2(a[1], w[1]) + GAP + padL2(a[2], w[2]) + GAP +
-      padL2(a[3], w[3]) + GAP + padR2(a[4], w[4]) + GAP + padR2(a[5], w[5]) + GAP + a[6];
-  }
-  L.push(row(ttl));
-  for (var j = 0; j < H.length; j++) L.push(row(cells(H[j])));
   return L.join('\n');
 }
 function viewRecv() {

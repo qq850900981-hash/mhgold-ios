@@ -600,4 +600,4 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   font-size:14px;padding:7px 10px;border-radius:10px;text-align:right;font-family:inherit;
   border:.5px solid var(--card-line);-webkit-appearance:none;
 }
-.pre.rcv-pre{white-space:pre;overflow-x:auto;font-size:10.5px;padding:10px 6px;margin:0 -6px;font-family:-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;letter-spacing:0}
+.pre.rcv-pre{white-space:pre-wrap;word-break:break-all;overflow-x:auto;font-size:12.5px;line-height:1.6;padding:10px 12px;margin:0;font-family:-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;letter-spacing:0}
