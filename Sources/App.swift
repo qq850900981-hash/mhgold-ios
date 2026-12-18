@@ -83,6 +83,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
     private var recReq: SFSpeechAudioBufferRecognitionRequest?
     private var recTask: SFSpeechRecognitionTask?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+    private var flushWork: DispatchWorkItem?
 
     private func startVoice() {
         SFSpeechRecognizer.requestAuthorization { [weak self] st in
@@ -102,6 +103,8 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
     }
 
     private func endVoice() {
+        flushWork?.cancel()
+        flushWork = nil
         recTask?.cancel()
         recTask = nil
         if let e = engine, e.isRunning { e.stop() }
@@ -136,15 +139,23 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
             var sent = false
             recTask = rec.recognitionTask(with: req) { [weak self] result, err in
                 guard let self = self else { return }
+                /* 边说边出字，等停顿 1.1 秒才真正交出去，避免刚说两个字就被切断 */
                 if let r = result, !sent {
                     let t = r.bestTranscription.formattedString
                     if !t.isEmpty {
-                        sent = true
-                        self.js("window.voiceCb&&window.voiceCb(" + WebVC.jsLiteral(t) + ",'')")
-                        DispatchQueue.main.async { self.endVoice() }
+                        self.flushWork?.cancel()
+                        let w = DispatchWorkItem { [weak self] in
+                            guard let self = self, !sent else { return }
+                            sent = true
+                            self.js("window.voiceCb&&window.voiceCb(" + WebVC.jsLiteral(t) + ",'')")
+                            self.endVoice()
+                        }
+                        self.flushWork = w
+                        DispatchQueue.main.asyncAfter(deadline: .now() + (r.isFinal ? 0.05 : 1.1), execute: w)
                     }
                 }
                 if err != nil && !sent {
+                    self.flushWork?.cancel()
                     self.js("window.voiceCb&&window.voiceCb(''," + WebVC.jsLiteral("没听清") + ")")
                     DispatchQueue.main.async { self.endVoice() }
                 }
