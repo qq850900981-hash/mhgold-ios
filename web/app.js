@@ -1180,6 +1180,11 @@ function sp(n) {
 }
 function padR2(s, w) { var d = w - dw(s); return d > 0 ? s + sp(d) : s; }
 function padL2(s, w) { var d = w - dw(s); return d > 0 ? sp(d) + s : s; }
+function acctMask(a) {
+  a = String(a == null ? '' : a);
+  if (a.length <= 5) return a;
+  return a.slice(0, 5) + '****';
+}
 function rcvTextOut(res) {
   var L = [], head = '可出货 ' + res.hits.length + ' 条';
   if (res.who) head += ' · ' + res.who;
@@ -1190,9 +1195,9 @@ function rcvTextOut(res) {
   var H = res.hits;
   for (var i = 0; i < H.length; i++) {
     var h = H[i];
-    L.push((i + 1) + '. ' + String(h.srv) + '　报价' + h.best + 'w');
+    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
     L.push('   设备 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + Math.round(h.gold / 10000) + 'w');
-    L.push('   账号 ' + (h.acct == null ? '' : h.acct));
+    L.push('   账号 ' + acctMask(h.acct));
     L.push('   昵称 ' + (h.nick || '-') + ' · 形象 ' + (h.look || '-'));
     if (i < H.length - 1) L.push('');
   }
