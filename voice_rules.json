@@ -99,6 +99,30 @@
     {
       "v": "这台设备",
       "k": "ignore"
+    },
+    {
+      "v": "的号",
+      "k": "ignore"
+    },
+    {
+      "v": "的账号",
+      "k": "ignore"
+    },
+    {
+      "v": "账号",
+      "k": "ignore"
+    },
+    {
+      "v": "找一下这些",
+      "k": "ignore"
     }
-  ]
+  ],
+  "opts": {
+    "minLv": 0,
+    "maxLv": 0,
+    "onlineOnly": false,
+    "hideZero": true,
+    "sort": "gold",
+    "listLimit": 20
+  }
 }
