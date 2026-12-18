@@ -425,7 +425,7 @@ function groupStat() {
   var arr = [];
   for (var k2 in m) arr.push(m[k2]);
   arr.sort(function (a, b) {
-    var dir = S.statDesc ? -1 : 1;
+    var dir = S.statDesc ? 1 : -1;
     if (S.statSort === 'num') return (b.n - a.n) * dir;
     if (S.statSort === 'avg') return ((b.gold / (b.n || 1)) - (a.gold / (a.n || 1))) * dir;
     if (S.statSort === 'name') return String(a.name).localeCompare(String(b.name), 'zh') * (S.statDesc ? -1 : 1);
@@ -441,7 +441,8 @@ function viewStat() {
 
   var sq = (S.statQ || '').trim().toLowerCase();
   var gs = sq ? all.filter(function (g) { return String(g.name).toLowerCase().indexOf(sq) >= 0; }) : all;
-  var max = gs.length ? gs[0].gold : 1;
+  var max = 1;
+  for (var mi = 0; mi < gs.length; mi++) { if (gs[mi].gold > max) max = gs[mi].gold; }
 
   var h = '';
   h += '<section class="hero"><div class="h-cap">全区总金币</div>';
@@ -457,7 +458,7 @@ function viewStat() {
     '<input id="statSearch" enterkeyhint="search" autocomplete="off" placeholder="搜区服名" value="' + esc(S.statQ || '') + '"></div>';
 
   h += '<div class="chips">';
-  var sorts = [['gold', '按总金币'], ['num', '按账号数'], ['avg', '按单号均值'], ['name', '按区名']];
+  var sorts = [['gold', '按金币'], ['num', '按账号'], ['avg', '按均值'], ['name', '按区名']];
   for (var s = 0; s < sorts.length; s++) {
     var mk = S.statSort === sorts[s][0] ? (S.statDesc ? ' ▼' : ' ▲') : '';
     h += '<button class="chip' + (S.statSort === sorts[s][0] ? ' active' : '') + '" data-sort="' + sorts[s][0] + '">' + sorts[s][1] + mk + '</button>';
@@ -1632,7 +1633,7 @@ function bindEvents() {
       } else if (chip.dataset.sort) {
         var sk = chip.dataset.sort;
         if (S.statSort === sk) S.statDesc = S.statDesc ? 0 : 1;
-        else { S.statSort = sk; S.statDesc = 1; }
+        else { S.statSort = sk; S.statDesc = (sk === 'name') ? 0 : 1; }
         render();
       }
       return;
