@@ -1077,7 +1077,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.21</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.22</span></div>';
   h += '</div>';
 
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
@@ -1127,18 +1127,32 @@ function rcvParse(text) {
   return { items: items, time: time };
 }
 function rcvMatch(items) {
-  var rows = S.rows || [], out = [];
+  var rows = S.rows || [], out = [], merged = {}, order = [];
   for (var i = 0; i < items.length; i++) {
-    var it = items[i], srv = String(it.srv || '').trim();
+    var s0 = String(items[i].srv || '').trim();
+    if (!s0) continue;
+    if (!merged[s0]) { merged[s0] = { srv: s0, prices: [] }; order.push(s0); }
+    var px = items[i].prices || [];
+    for (var q = 0; q < px.length; q++) merged[s0].prices.push(px[q]);
+  }
+  for (var n = 0; n < order.length; n++) {
+    var it = merged[order[n]], srv = it.srv;
+    var need = it.prices.length, top = 0;
+    for (var k = 0; k < it.prices.length; k++) if (it.prices[k] > top) top = it.prices[k];
+    if (!need || !top) continue;
+    var cand = [];
     for (var j = 0; j < rows.length; j++) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
-      var g = Number(r.gold) || 0, best = -1;
-      for (var k = 0; k < it.prices.length; k++) {
-        if (g > it.prices[k] * 10000 && it.prices[k] > best) best = it.prices[k];
-      }
-      if (best < 0) continue;
-      out.push({ dev: r.dev, acct: r.acct, srv: srv, gold: g, best: best });
+      var g = Number(r.gold) || 0;
+      if (g > top * 10000) cand.push({ r: r, g: g });
+    }
+    if (!cand.length) continue;
+    cand.sort(function (a, b) { return b.g - a.g; });
+    for (var m = 0; m < cand.length && m < need; m++) {
+      var rr = cand[m].r;
+      out.push({ dev: rr.dev, acct: rr.acct, srv: srv, gold: cand[m].g, best: top,
+        nick: rr.nick, look: rr.look, need: need });
     }
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
@@ -1155,21 +1169,27 @@ function rcvTextOut(res) {
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
-  var w1 = 0, w2 = 0, w3 = 0;
-  for (var i = 0; i < res.hits.length; i++) {
-    var h0 = res.hits[i];
-    var d0 = String(h0.dev == null ? '?' : h0.dev);
-    var g0 = String(Math.round(h0.gold / 10000));
-    if (dw(d0) > w1) w1 = dw(d0);
-    if (dw(h0.srv) > w2) w2 = dw(h0.srv);
-    if (g0.length > w3) w3 = g0.length;
+  var H = res.hits, GAP = ' ';
+  function cells(h) {
+    return [h.srv, h.best + 'w', String(h.dev == null ? '?' : h.dev),
+      Math.round(h.gold / 10000) + 'w', String(h.acct == null ? '' : h.acct),
+      String(h.nick || ''), String(h.look || '')];
   }
-  for (var j = 0; j < res.hits.length; j++) {
-    var h = res.hits[j];
-    var dv = String(h.dev == null ? '?' : h.dev);
-    var gw = String(Math.round(h.gold / 10000));
-    L.push(padR(dv, w1) + '　' + padR(h.srv, w2) + '　' + padL(gw, w3) + 'w　' + h.best + 'w　' + String(h.acct == null ? '' : h.acct));
+  var ttl = ['服务器', '报价', '设备', '金币', '账号', '昵称', '形象'];
+  var w = [0, 0, 0, 0, 0, 0, 0];
+  for (var y = 0; y < 7; y++) w[y] = dw(ttl[y]);
+  for (var i = 0; i < H.length; i++) {
+    var c = cells(H[i]);
+    for (var x = 0; x < 7; x++) { var d0 = dw(c[x]); if (d0 > w[x]) w[x] = d0; }
   }
+  function row(a) {
+    return padR(a[0], w[0]) + GAP + padL(a[1], w[1]) + GAP + padR(a[2], w[2]) + GAP +
+      padL(a[3], w[3]) + GAP + padR(a[4], w[4]) + GAP + padR(a[5], w[5]) + GAP + padR(a[6], w[6]);
+  }
+  var recvW = w[0] + dw(GAP) + w[1];
+  L.push(padR('收货', recvW) + GAP + '有货');
+  L.push(row(ttl));
+  for (var j = 0; j < H.length; j++) L.push(row(cells(H[j])));
   return L.join('\n');
 }
 function viewRecv() {
@@ -1182,8 +1202,8 @@ function viewRecv() {
   h += '</div>';
   h += '<button class="btn" id="rcvRun">解析并比对</button>';
   if (S._recv) {
-    h += '<div class="sec-title">解析 ' + S._recv.items.length + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
-    h += '<pre class="pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
+    h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
+    h += '<pre class="pre rcv-pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
     h += '<button class="btn ghost" id="rcvCopy">复制结果</button>';
   }
   return h;
@@ -1208,7 +1228,7 @@ function render() {
       for (var k in (S.devs || {})) n++;
       return n ? ('设备台账 · ' + n + ' 台 · ' + (WSC.ok ? '已连接' : '重连中')) : (WSC.ok ? '取设备清单…' : '设备通道未连接');
     })(),
-    recv: (S._recv ? ('解析 ' + S._recv.items.length + ' 区 · 可出 ' + S._recv.hits.length + ' 条') : '粘贴收货广告后比对'),
+    recv: (S._recv ? ('解析 ' + (S._recv.zones || S._recv.items.length) + ' 区 · 可出 ' + S._recv.hits.length + ' 条') : '粘贴收货广告后比对'),
     me: '账号 · 外观 · 广告'
   };
   if (S.tab === 'gold' && S.rows.length) {
@@ -1678,9 +1698,10 @@ function bindEvents() {
       localStorage.setItem(LS.rcvW, S.recvWho);
       var pr = rcvParse(S.recvText);
       if (!pr.items.length) { toast('没解析到收货条目'); return; }
-      S._recv = { items: pr.items, hits: rcvMatch(pr.items), who: S.recvWho, time: pr.time || nowHM() };
+      var _hit = rcvMatch(pr.items), _zn = {}, _zc = 0; for (var _i = 0; _i < pr.items.length; _i++) { var _s = String(pr.items[_i].srv || ''); if (!_zn[_s]) { _zn[_s] = 1; _zc++; } }
+      S._recv = { items: pr.items, zones: _zc, hits: _hit, who: S.recvWho, time: pr.time || nowHM() };
       render();
-      toast('解析 ' + pr.items.length + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
+      toast('解析 ' + _zc + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
       return;
     }
     if (t.id === 'rcvCopy') {

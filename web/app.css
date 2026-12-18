@@ -589,3 +589,15 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   #aura .o3{width:46vw;height:46vw}
   .icon-btn{width:42px;height:42px}
 }
+/* 收货比对 */
+.rcv-ta{
+  width:100%;min-height:170px;resize:vertical;border:none;outline:none;padding:12px 13px;border-radius:14px;
+  background:var(--field);color:var(--ink);font-size:12.5px;line-height:1.65;font-family:inherit;
+  border:.5px solid var(--card-line);-webkit-appearance:none;box-sizing:border-box;
+}
+.rcv-in{
+  flex:1;min-width:0;border:none;outline:none;background:var(--field);color:var(--ink);
+  font-size:14px;padding:7px 10px;border-radius:10px;text-align:right;font-family:inherit;
+  border:.5px solid var(--card-line);-webkit-appearance:none;
+}
+.pre.rcv-pre{white-space:pre;overflow-x:auto;font-size:10px;padding:10px 6px;margin:0 -6px;font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:0}
