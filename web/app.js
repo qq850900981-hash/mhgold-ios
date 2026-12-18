@@ -173,8 +173,7 @@ function copyText(txt) {
 }
 
 /* ---------------- 网络（走原生 HTTP，避开 CORS） ---------------- */
-function postRaw(path, body, ctype) {
-  if (window.proxyPost) return window.proxyPost(path, body, ctype);
+function postRaw(path, body, ctype) { if (window.proxyPost) return window.proxyPost(path, body, ctype);
   var raw = nat('post', S.host, path, body, S.token || '', ctype || 'application/json');
   if (raw == null) throw new Error('空响应');
   if (raw.indexOf('##ERR##') === 0) throw new Error(raw.slice(7) || '网络错误');
@@ -1139,7 +1138,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.54</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.55</span></div>';
   h += '</div>';
 
 
@@ -1771,10 +1770,16 @@ function rcvTextOut(res) {
   var H = res.hits;
   for (var i = 0; i < H.length; i++) {
     var h = H[i];
-    L.push((i + 1) + '.　' + String(h.srv) + '　收货' + h.best + 'w');
-    L.push('　　设备 ' + (h.dev == null ? '?' : h.dev) + '　服务器 ' + String(h.srv) + '　金币 ' + Math.round(h.gold / 10000 * 100) / 100 + 'w');
-    L.push('　　账号 ' + acctMask(h.acct) + (h.rn ? '　昵称 ' + nickMask(h.rn) : '') + (h.look ? '　形象 ' + h.look : ''));
-    L.push('　　收购人 ' + (h.nick || '-') + '　' + (h.at || res.time || ''));
+    var gw = Math.round((h.gold || 0) / 100) / 100;
+    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
+    L.push('   设备 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + gw + 'w');
+    L.push('   账号 ' + acctMask(h.acct));
+    if (h.rn || h.look) {
+      var ln = '   ' + (h.rn ? '昵称 ' + h.rn : '');
+      if (h.rn && h.look) ln += ' · 形象 ' + h.look;
+      else if (!h.rn && h.look) ln = '   形象 ' + h.look;
+      L.push(ln);
+    }
     if (i < H.length - 1) L.push('');
   }
   return L.join('\n');
