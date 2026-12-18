@@ -1135,7 +1135,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.40</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.41</span></div>';
   h += '</div>';
 
   var _ai = aiCfg();
@@ -1531,18 +1531,24 @@ function rcvMatch(items, who, at) {
     var ps = it.prices.slice();
     if (!ps.length) continue;
     ps.sort(function (a, b) { return b - a; });
-    for (var j = 0; j < rows.length; j++) {
-      var r = rows[j];
-      if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
-      var g = Number(r.gold) || 0;
-      if (g <= 0) continue;
-      var best = 0;
-      for (var k = 0; k < ps.length; k++) {
-        if (g > ps[k] * 10000) { best = ps[k]; break; }   /* ps 从高到低，取它能超的最高报价 */
+    /* 对方的每个报价对应一个号：一个号只配一次，绝不重复计入另一个价 */
+    var used = {}, got = 0;
+    for (var k = 0; k < ps.length; k++) {
+      var price = ps[k], pick = null, pickG = 0;
+      for (var j = 0; j < rows.length; j++) {
+        var r = rows[j];
+        if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
+        var g = Number(r.gold) || 0;
+        if (g <= price * 10000) continue;                 /* 必须大于报价 */
+        var key = String(r.acct == null ? '' : r.acct) + '|' + String(r.dev == null ? '' : r.dev);
+        if (used[key]) continue;                          /* 已经配给别的报价的号，跳过 */
+        if (!pick || g < pickG) { pick = r; pickG = g; }   /* 够用就行，优先用小的，把大号留给高价 */
       }
-      if (!best) continue;                                 /* 只输出达标项 */
-      out.push({ id: r.id, dev: r.dev, acct: r.acct, srv: srv, gold: g, best: best,
-        nick: (who || ''), look: r.look, at: at || '', need: ps.length, quotes: ps });
+      if (!pick) continue;
+      used[String(pick.acct == null ? '' : pick.acct) + '|' + String(pick.dev == null ? '' : pick.dev)] = 1;
+      got++;
+      out.push({ id: pick.id, dev: pick.dev, acct: pick.acct, srv: srv, gold: pickG, best: price,
+        nick: (who || ''), look: pick.look, at: at || '', need: ps.length, quotes: ps });
     }
   }
   out.sort(function (a, b) { return b.gold - a.gold; });
