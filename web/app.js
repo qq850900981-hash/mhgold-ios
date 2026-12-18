@@ -1138,7 +1138,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.55</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.56</span></div>';
   h += '</div>';
 
 
@@ -1773,13 +1773,6 @@ function rcvTextOut(res) {
     var gw = Math.round((h.gold || 0) / 100) / 100;
     L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
     L.push('   设备 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + gw + 'w');
-    L.push('   账号 ' + acctMask(h.acct));
-    if (h.rn || h.look) {
-      var ln = '   ' + (h.rn ? '昵称 ' + h.rn : '');
-      if (h.rn && h.look) ln += ' · 形象 ' + h.look;
-      else if (!h.rn && h.look) ln = '   形象 ' + h.look;
-      L.push(ln);
-    }
     if (i < H.length - 1) L.push('');
   }
   return L.join('\n');
