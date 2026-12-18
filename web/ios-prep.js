@@ -8,8 +8,9 @@
     document.documentElement.style.setProperty('--sat', 'env(safe-area-inset-top, 0px)');
   } catch (e) {}
 
-  /* 同步 POST：打到本机代理，由代理按 X-Target 转发到设置里的后台地址 */
-  window.iosPost = function (path, body, ctype) {
+  /* 同步 POST：打到本机代理，由代理按 X-Target 转发到设置里的后台地址；
+     target/token 传了就用传入的（比如豆包接口 + Bearer Key），不传用设置里的后台 */
+  window.iosPost = function (path, body, ctype, target, token) {
     var x = new XMLHttpRequest();
     try {
       x.open('POST', window.__IOS_PROXY + path, false);
@@ -19,8 +20,10 @@
     x.setRequestHeader('Content-Type', ctype || 'application/json');
     x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
     try {
-      if (window.S && S.host) x.setRequestHeader('X-Target', S.host);
-      if (window.S && S.token) x.setRequestHeader('token', S.token);
+      var tg = target || (window.S && S.host) || '';
+      if (tg) x.setRequestHeader('X-Target', tg);
+      var tk = token || (window.S && S.token) || '';
+      if (tk) x.setRequestHeader('token', tk);
     } catch (e) {}
     try {
       x.send(body == null ? '' : body);
@@ -36,7 +39,7 @@
   /* 原生能力占位，避免 nat() 抛错 */
   window.proxyPost = window.iosPost;
   window.Native = {
-    post: function (base, path, body, token, ctype) { return window.iosPost(path, body, ctype); },
+    post: function (base, path, body, token, ctype) { return window.iosPost(path, body, ctype, base, token); },
     setLight: function () {},
     copy: function () { return false; },
     exitApp: function () {},

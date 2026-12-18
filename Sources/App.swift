@@ -186,7 +186,10 @@ final class LocalServer {
         req.httpBody = body
         req.setValue(headers["content-type"] ?? "application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
-        if let tk = headers["token"], !tk.isEmpty { req.setValue(tk, forHTTPHeaderField: "token") }
+        if let tk = headers["token"], !tk.isEmpty {
+            if tk.hasPrefix("Bearer ") { req.setValue(tk, forHTTPHeaderField: "Authorization") }
+            else { req.setValue(tk, forHTTPHeaderField: "token") }
+        }
 
         let sem = DispatchSemaphore(value: 0)
         var out = Data()

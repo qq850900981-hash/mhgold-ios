@@ -1029,21 +1029,26 @@ function devWsReload() {  try { if (WSC.sock) WSC.sock.close(); } catch (e) {}
   setTimeout(devWsConnect, 300);
 }
 function showSampSheet() {
-  var a = rcvSamples(), r = rcvRules();
+  var a = rcvDescList(), R = rcvRules(), sampN = rcvSamples().length;
+  var nRule = 0;
+  for (var q = 0; q < a.length; q++) if (a[q].k) nRule++;
+  var NAME = { pre: '前缀', sep: '分隔符', unit: '单位', skip: '忽略', qty: '数量' };
   var h = '<div class="grab"></div><div class="sh-body">';
-  h += '<div class="sh-bar"><div class="sh-title">收货记忆 <span>' + a.length + ' 条</span></div>' +
+  h += '<div class="sh-bar"><div class="sh-title">教我识别 <span>' + nRule + ' 条规则</span></div>' +
     (a.length ? '<button class="lnk" id="sampClear">清空</button>' : '') + '</div>';
-  h += '<div class="samp-meta">已学前缀 ' + ((r.pre || []).length) + ' · 分隔符 ' + ((r.sep || []).length) + ' · 单位 ' + ((r.unit || []).length) + '</div>';
-  if (!a.length) h += '<div class="empty"><b>🧠</b>还没有记住的收货文本<br>粘贴一段后点「学习」</div>';
+  h += '<div class="samp-meta">' + (aiReady() ? '豆包在线：直接用大白话说规则，一行一条。例：12*3 是收 3 个 12 / + 号是分隔符'
+    : '本地识别：说「XX 是分隔符 / 单位 / 前缀 / 数量」。设置里填豆包 Key 后可自由描述') + '</div>';
+  h += '<textarea id="ruleTa" class="rcv-ta" style="min-height:84px" placeholder="例如：3+3+3 里的 + 是分隔符"></textarea>';
+  h += '<button class="btn" id="ruleSave" style="margin-top:8px">保存并记住</button>';
   for (var i = 0; i < a.length; i++) {
-    var it = a[i], d = new Date(it.at || Date.now());
-    var ds = (d.getMonth() + 1) + '-' + d.getDate() + ' ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-    h += '<div class="samp-row">';
-    h += '<div class="samp-top"><span class="samp-when">' + esc(ds) + (it.who ? ' · ' + esc(it.who) : '') + '</span>' +
-      '<button class="samp-del" data-sampdel="' + i + '">删除</button></div>';
-    h += '<div class="samp-txt">' + esc(String(it.t || '').replace(/\r?\n/g, ' ⏎ ')) + '</div>';
+    var it = a[i], lab = NAME[it.k] || '未识别';
+    h += '<div class="samp-row" style="margin-top:8px">';
+    h += '<div class="samp-top"><span class="samp-when">' + esc(lab) + (it.v ? ' · ' + esc(String(it.v)) : '') + '</span>' +
+      '<button class="samp-del" data-ruledel="' + i + '">删除</button></div>';
+    h += '<div class="samp-txt">' + esc(String(it.t || '')) + '</div>';
     h += '</div>';
   }
+  if (sampN) h += '<div class="samp-meta" style="margin-top:10px">另有 ' + sampN + ' 条解析过的原文自动记在本机</div>';
   h += '</div>';
   $('sheet').innerHTML = h;
   $('sheet').classList.add('on');
@@ -1113,7 +1118,14 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.23</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.31</span></div>';
+  h += '</div>';
+
+  var _ai = aiCfg();
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">豆包接口</span>' + cipher('cfgArkBase', _ai.base, 'https://ark.cn-beijing.volces.com') + '</div>';
+  h += '<div class="row"><span class="k">豆包 Key</span>' + cipher('cfgArkKey', _ai.key, '填了才会用豆包学') + '</div>';
+  h += '<div class="row"><span class="k">模型</span><input id="cfgArkModel" class="rcv-in" placeholder="ep-xxxx 或模型名" value="' + esc(_ai.model) + '"></div>';
   h += '</div>';
 
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
@@ -1130,8 +1142,180 @@ function rcvSamples() {
   catch (e) { return []; }
 }
 function rcvRules() {
+  var d = rcvDescList();
+  if (d.length) {
+    var R = { pre: [], sep: [], unit: [], skip: [], qty: [] };
+    for (var i = 0; i < d.length; i++) {
+      var it = d[i];
+      if (!it || !it.k) continue;
+      var k = it.k, v = String(it.v || '');
+      if (!v) continue;
+      if (R[k].indexOf(v) < 0) R[k].push(v);
+    }
+    return R;
+  }
   try { return JSON.parse(localStorage.getItem(LSAMP.r) || '{}') || {}; }
   catch (e) { return {}; }
+}
+/* —— 教它规则：用户用大白话描述，这里拆成「前缀 / 分隔符 / 单位 / 忽略」记下来 —— */
+var LSDESC = 'mg_rcvdesc';
+function rcvDescList() {
+  try { var a = JSON.parse(localStorage.getItem(LSDESC) || '[]'); return (a && a.length) ? a : []; }
+  catch (e) { return []; }
+}
+function rcvDescText() {
+  var a = rcvDescList(), L = [];
+  for (var i = 0; i < a.length; i++) L.push(a[i].t);
+  return L.join('\n');
+}
+function _rcvTokens(s) {
+  s = String(s || '').replace(/[「」『』"'“”‘’]/g, ' ');
+  s = s.replace(/(这个|那个|中的|里面|中间|时候|字符|符号|标记|叫做|叫|的|号)/g, ' ');
+  var arr = s.split(/[、,，\/\s+|；;]+/);
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var x = String(arr[i] || '').replace(/^\s+|\s+$/g, '');
+    if (!x) continue;
+    if (/^(和|及|或|还有|等|是|为|也|都|把|当|作|算|表示|就|就按|按|这个|那个)$/.test(x)) continue;
+    x = x.replace(/(开头|前面|前缀|结尾|后面|词|行)$/g, '');
+    if (!x) continue;
+    if (out.indexOf(x) < 0) out.push(x);
+  }
+  return out;
+}
+function rcvKind(t) {
+  t = String(t || '');
+  if (/分隔符|隔开|分割|分开|断开/.test(t)) return 'sep';
+  if (/数量|个数|几个|多少个|相乘|乘/.test(t)) return 'qty';
+  if (/\d\s*[-+*×xX~\/]\s*\d/.test(t) && /个/.test(t)) return 'qty';
+  if (/单位/.test(t)) return 'unit';
+  if (/忽略|不要|跳过|排除|不算/.test(t)) return 'skip';
+  if (/前缀|开头|前面/.test(t)) return 'pre';
+  return '';
+}
+/* 一句话 → 一条规则；返回新增条数 */
+function rcvLearnDesc(desc) {
+  desc = String(desc || '').replace(/^\s+|\s+$/g, '');
+  if (!desc) return 0;
+  var list = rcvDescList(), added = 0;
+  var lines = desc.split(/\r?\n|；|;|。/);
+  for (var i = 0; i < lines.length; i++) {
+    var t = String(lines[i] || '').replace(/^\s+|\s+$/g, '');
+    if (!t) continue;
+    var k = rcvKind(t);
+    if (!k) continue;
+    var body = '';
+    var m2 = t.match(/^(.+?)\s*(?:是|为|算|表示|当作|作为)\s*(前缀|分隔符|单位|数量|忽略词|忽略|跳过)/);
+    if (m2) body = m2[1];
+    else {
+      var m3 = t.match(/(前缀|分隔符|单位|数量|忽略词|忽略|跳过)[\s是为：:、]*([\s\S]+)$/);
+      body = m3 ? m3[2] : t;
+    }
+    var vals = [];
+    if (k === 'sep' || k === 'qty') {
+      var sy = body.match(/[+\-*×·\/|~≠＝=]/g);
+      if (sy) vals = vals.concat(sy);
+      var sx = body.match(/\d\s*([xX])\s*\d/);
+      if (sx) vals.push(sx[1]);
+      if (/空格/.test(body)) vals.push(' ');
+      if (/逗号/.test(body)) vals.push('，');
+      if (/顿号/.test(body)) vals.push('、');
+      if (/tab|制表/i.test(body)) vals.push('\t');
+    } else {
+      vals = _rcvTokens(body);
+    }
+    var got = 0;
+    for (var v = 0; v < vals.length; v++) {
+      var val = String(vals[v] || '');
+      if (!val) continue;
+      if (k === 'sep' && /[\d]/.test(val)) continue;
+      var rec = { t: t, k: k, v: val, at: Date.now() };
+      var dup = false;
+      for (var j = 0; j < list.length; j++) if (list[j].k === k && String(list[j].v) === val) { dup = true; break; }
+      if (!dup) { list.push(rec); got++; }
+    }
+    if (!got) {
+      /* 这句话没拆出东西也记住原文，方便回看 */
+      var dup2 = false;
+      for (var j2 = 0; j2 < list.length; j2++) if (String(list[j2].t) === t) { dup2 = true; break; }
+      if (!dup2) list.push({ t: t, k: '', v: '', at: Date.now() });
+    }
+    added += got;
+  }
+  list = list.slice(-60);
+  try { localStorage.setItem(LSDESC, JSON.stringify(list)); } catch (e) {}
+  try { localStorage.setItem(LSAMP.r, JSON.stringify(rcvRules())); } catch (e) {}
+  return added;
+}
+function rcvDescDrop(i) {
+  var a = rcvDescList();
+  if (i < 0 || i >= a.length) return;
+  a.splice(i, 1);
+  try { localStorage.setItem(LSDESC, JSON.stringify(a)); } catch (e) {}
+}
+function rcvDescClear() {
+  try { localStorage.removeItem(LSDESC); localStorage.removeItem(LSAMP.r); } catch (e) {}
+}
+/* —— 接豆包（火山方舟，OpenAI 兼容 /chat/completions）：把大白话交给模型翻成规则 —— */
+var LSAI = { base: 'mg_arkbase', key: 'mg_arkkey', model: 'mg_arkmodel' };
+function aiCfg() {
+  return {
+    base: (localStorage.getItem(LSAI.base) || 'https://ark.cn-beijing.volces.com').replace(/\/+$/, ''),
+    key: localStorage.getItem(LSAI.key) || '',
+    model: localStorage.getItem(LSAI.model) || ''
+  };
+}
+function aiReady() { var c = aiCfg(); return !!(c.key && c.model); }
+function aiPost(url, key, obj) {
+  var m = String(url).match(/^(https?:\/\/[^\/]+)(\/.*)$/);
+  if (!m) throw new Error('接口地址要写成 https://域名/路径');
+  var base = m[1], path = m[2], body = JSON.stringify(obj || {});
+  var raw;
+  if (window.__IOS__ && window.iosPost) raw = window.iosPost(path, body, 'application/json', base, 'Bearer ' + key);
+  else raw = nat('post', base, path, body, 'Bearer ' + key, 'application/json');
+  if (raw == null) throw new Error('空响应');
+  if (raw.indexOf('##ERR##') === 0) throw new Error(raw.slice(7) || '网络错误');
+  return raw;
+}
+function rcvAiLearn(desc) {
+  var c = aiCfg();
+  var sys = '你是《梦幻西游手游》收货广告规则解析器。把用户的中文描述翻成结构化规则，只输出 JSON，不要解释。\n' +
+    '格式：{"pre":[],"sep":[],"unit":[],"qty":[],"skip":[]}\n' +
+    'pre=出现在区名或金额前面的修饰词（大量、高价…）；\n' +
+    'sep=区名与金额之间、多个金额之间用来分隔的字符（空格、、+ / *…）；\n' +
+    'unit=金额后面的单位字符（w 万 千 亿 个 m…）；\n' +
+    'qty=表示数量的符号，例如「12*3 是收 3 个 12」里的 *；\n' +
+    'skip=整行要忽略的开头词（出 出售 代秒 服务…）。\n' +
+    '只写用户描述里明确说到的，不要猜。每个元素是单个字符或短词。';
+  var usr = '我的描述：\n' + desc + '\n\n现在已经记住的规则：' + JSON.stringify(rcvRules()) +
+    '\n当前收货文本（参考）：\n' + String(S.recvText || '').slice(0, 400);
+  var raw = aiPost(c.base + '/api/v3/chat/completions', c.key, {
+    model: c.model, temperature: 0,
+    messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }]
+  });
+  var o = JSON.parse(raw);
+  var txt = o && o.choices && o.choices[0] && o.choices[0].message && o.choices[0].message.content;
+  if (!txt) throw new Error((o && o.error && o.error.message) || '模型没返回内容');
+  var mm = String(txt).match(/\{[\s\S]*\}/);
+  if (!mm) throw new Error('模型返回的不是 JSON');
+  var R = JSON.parse(mm[0]);
+  var list = rcvDescList(), added = 0;
+  var keys = ['pre', 'sep', 'unit', 'qty', 'skip'];
+  for (var q = 0; q < keys.length; q++) {
+    var k = keys[q], arr = R[k] || [];
+    for (var i = 0; i < arr.length; i++) {
+      var v = String(arr[i] == null ? '' : arr[i]).replace(/^\s+|\s+$/g, '');
+      if (!v) continue;
+      if (k === 'sep' && /\d/.test(v)) continue;
+      var dup = false;
+      for (var j = 0; j < list.length; j++) if (list[j].k === k && String(list[j].v) === v) { dup = true; break; }
+      if (dup) continue;
+      list.push({ t: desc, k: k, v: v, at: Date.now(), src: 'ai' });
+      added++;
+    }
+  }
+  try { localStorage.setItem(LSDESC, JSON.stringify(list.slice(-80))); } catch (e) {}
+  return added;
 }
 function rcvDerive(a) {
   var pre = {}, sep = {}, unit = {};
@@ -1165,9 +1349,7 @@ function rcvLearn(text, who) {
     a = a.slice(0, 30);
     try { localStorage.setItem(LSAMP.s, JSON.stringify(a)); } catch (e) {}
   }
-  var r = rcvDerive(a);
-  try { localStorage.setItem(LSAMP.r, JSON.stringify(r)); } catch (e) {}
-  return { n: a.length, rule: r, added: !dup };
+  return { n: a.length, added: !dup };
 }
 /* 记忆：单条删除 / 全部清空，删完立刻重算规则（规则跟着记忆走，重启也在） */
 function rcvSampDrop(i) {
@@ -1175,7 +1357,6 @@ function rcvSampDrop(i) {
   if (i < 0 || i >= a.length) return;
   a.splice(i, 1);
   try { localStorage.setItem(LSAMP.s, JSON.stringify(a)); } catch (e) {}
-  try { localStorage.setItem(LSAMP.r, JSON.stringify(rcvDerive(a))); } catch (e) {}
 }
 function rcvSampClear() {
   try { localStorage.removeItem(LSAMP.s); localStorage.removeItem(LSAMP.r); } catch (e) {}
@@ -1207,6 +1388,12 @@ function rcvParse(text) {
     var tm = raw.match(/^(\d{1,2}:\d{2})$/);
     if (tm) { time = tm[1]; continue; }
     if (/^(出|接|出售|代卖|代秒|跨服|渠道|服务|卖)/.test(raw)) continue;
+    var _sk = R.skip || [], _skipped = false;
+    for (var _s = 0; _s < _sk.length; _s++) {
+      var _sw = String(_sk[_s] || '');
+      if (_sw && raw.indexOf(_sw) === 0) { _skipped = true; break; }
+    }
+    if (_skipped) continue;
     var s = rcvClean(raw);
     if (!s) continue;
     var ci = s.search(/(?:收购|收货|收)/);
@@ -1231,7 +1418,22 @@ function rcvParse(text) {
       name = m[1];
       rest = s.slice(name.length);
       if (!/[一-龥]/.test(name) && !/^\d{1,6}$/.test(name)) continue;
-      if (rest && !/^[，,。、;；\s]/.test(rest)) continue;
+      var _sepStr = (R.sep || []).join('').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var _bnd = new RegExp('^[' + _sepStr + '，,。、;；\\s]');
+      if (rest && !_bnd.test(rest)) continue;
+    }
+    /* 学过的数量写法：12*3 = 收 3 个 12（把价展开成 3 条同价） */
+    var qsy = R.qty || [];
+    for (var _q = 0; _q < qsy.length; _q++) {
+      var _sym = String(qsy[_q] || '');
+      if (!_sym || /\d/.test(_sym)) continue;
+      var _esc = _sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var _rx = new RegExp('(\\d+(?:\\.\\d+)?)\\s*([wW万mM亿千个])?\\s*' + _esc + '\\s*(\\d+)(?!\\d)', 'g');
+      rest = rest.replace(_rx, function (_all, _p, _u, _n) {
+        var k = Math.min(parseInt(_n, 10) || 1, 20), arr = [];
+        for (var z = 0; z < k; z++) arr.push(_p + (_u || ''));
+        return ' ' + arr.join(' ') + ' ';
+      });
     }
     var nums = [], mm, re = /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?/g;
     while ((mm = re.exec(rest))) {
@@ -1242,7 +1444,6 @@ function rcvParse(text) {
       else if (!u && v >= 1000) v = v / 10000;   /* 直接写个数的，折成万 */
       if (v > 0 && v <= 1000) nums.push(Math.round(v * 100) / 100);
     }
-    if (!nums.length) continue;
     items.push({ srv: name, prices: nums });
   }
   return { items: items, time: time };
@@ -1421,9 +1622,14 @@ function viewRecv() {
   h += '<button class="btn" id="rcvRun">解析并比对</button>';
   h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
-  var _sn = rcvSamples().length, _rr = rcvRules();
-  h += '<div class="rcv-samp" data-rcvsamp="1">记忆 ' + _sn + ' 条 · 已学前缀 ' + ((_rr.pre || []).length) +
-    ' · 分隔符 ' + ((_rr.sep || []).length) + ' · 单位 ' + ((_rr.unit || []).length) + ' ›</div>';
+  var _rr = rcvRules(), _rl = [];
+  if ((_rr.pre || []).length) _rl.push('前缀 ' + (_rr.pre || []).length);
+  if ((_rr.sep || []).length) _rl.push('分隔符 ' + (_rr.sep || []).length);
+  if ((_rr.unit || []).length) _rl.push('单位 ' + (_rr.unit || []).length);
+  if ((_rr.qty || []).length) _rl.push('数量 ' + (_rr.qty || []).length);
+  if ((_rr.skip || []).length) _rl.push('忽略 ' + (_rr.skip || []).length);
+  h += '<div class="rcv-samp" data-rcvsamp="1">已记住规则 ' + _rl.length + ' 类' +
+    (_rl.length ? ' · ' + _rl.join(' · ') : ' · 点这教我') + ' ›</div>';
   if (S._recv) {
     h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
     h += rcvHTML(S._recv);
@@ -1662,20 +1868,45 @@ function bindEvents() {
 
   $('sheet').addEventListener('click', function (ev) {
     var t = ev.target;
-    var sdel = t.closest ? t.closest('[data-sampdel]') : null;
-    if (sdel) {
+    if (t.id === 'ruleSave') {
       ev.stopPropagation();
-      rcvSampDrop(parseInt(sdel.dataset.sampdel, 10));
+      var ta0 = $('ruleTa');
+      var txt0 = ta0 ? ta0.value : '';
+      if (!String(txt0).trim()) { toast('先写一句规则'); return; }
+      if (aiReady()) {
+        loading(true, '豆包正在读你的描述…');
+        setTimeout(function () {
+          var got = 0, ok = true;
+          try { got = rcvAiLearn(txt0); }
+          catch (e) { ok = false; got = rcvLearnDesc(txt0); }
+          loading(false);
+          showSampSheet();
+          render();
+          if (!ok) toast('豆包没连上，先按本地规则记了 ' + got + ' 条');
+          else toast(got ? ('豆包记住了 ' + got + ' 条') : '豆包没提炼出新规则');
+        }, 50);
+        return;
+      }
+      var added0 = rcvLearnDesc(txt0);
       showSampSheet();
       render();
-      toast('已从记忆删除');
+      toast(added0 ? ('记住了 ' + added0 + ' 条') : '没看懂，换个说法试试');
+      return;
+    }
+    var rdel = t.closest ? t.closest('[data-ruledel]') : null;
+    if (rdel) {
+      ev.stopPropagation();
+      rcvDescDrop(parseInt(rdel.dataset.ruledel, 10));
+      showSampSheet();
+      render();
+      toast('已删除该条');
       return;
     }
     if (t.id === 'sampClear') {
-      rcvSampClear();
+      rcvDescClear();
       closeSheet();
       render();
-      toast('记忆已清空');
+      toast('规则已清空');
       return;
     }
     var dops = t.closest ? t.closest('[data-dvop]') : null;
@@ -1975,33 +2206,16 @@ function bindEvents() {
     if (t.id === 'rcvPaste') { doPaste(); return; }
     if (t.id === 'rcvLearn') {
       var lt = $('rcvText');
-      var lv = lt ? lt.value : '';
-      if (!String(lv).trim()) { toast('先粘一段收货文本'); return; }
-      var ln = rcvLearn(lv, S.recvWho);
-      S.recvText = lv;
-      localStorage.setItem(LS.rcvT, lv);
-      render();
-      toast(ln && ln.added ? ('已学习 · 共 ' + ln.n + ' 条样本') : ('这段已经学过了 · 共 ' + (ln ? ln.n : 0) + ' 条'));
+      if (lt && String(lt.value).trim()) {
+        S.recvText = lt.value;
+        localStorage.setItem(LS.rcvT, S.recvText);
+        rcvLearn(S.recvText, S.recvWho);
+      }
+      showSampSheet();
       return;
     }
     var rsp = t.closest ? t.closest('[data-rcvsamp]') : null;
     if (rsp) { showSampSheet(); return; }
-    var sdel = t.closest ? t.closest('[data-sampdel]') : null;
-    if (sdel) {
-      ev.stopPropagation();
-      rcvSampDrop(parseInt(sdel.dataset.sampdel, 10));
-      showSampSheet();
-      toast('已从记忆删除');
-      return;
-    }
-    if (t.id === 'sampClear') {
-      rcvSampClear();
-      $('sheet').classList.remove('on');
-      $('sheetMask').classList.remove('on');
-      render();
-      toast('记忆已清空');
-      return;
-    }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
@@ -2056,6 +2270,10 @@ function bindEvents() {
       localStorage.setItem(LS.user, S.user);
       localStorage.setItem(LS.pass, S.pass);
       localStorage.setItem(LS.safe, S.safe);
+      var _ab = $('cfgArkBase'), _ak = $('cfgArkKey'), _am = $('cfgArkModel');
+      if (_ab) localStorage.setItem(LSAI.base, (_ab.value || '').trim());
+      if (_ak) localStorage.setItem(LSAI.key, (_ak.value || '').trim());
+      if (_am) localStorage.setItem(LSAI.model, (_am.value || '').trim());
       S.token = '';
       toast('已保存，开始连接');
       refresh(false);
