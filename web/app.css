@@ -677,3 +677,12 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
 .vgold{float:right;color:#f0c86a;font-weight:700}
 
 .rcv-nick{margin-left:10px;font-size:13px;color:var(--ink-3)}
+
+.sh-act{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.x-btn{
+  width:34px;height:34px;border-radius:11px;border:none;padding:0;display:grid;place-items:center;
+  color:var(--ink-2);background:rgba(120,120,130,.16);
+  -webkit-tap-highlight-color:transparent;transition:transform .12s ease;
+}
+.x-btn:active{transform:scale(.9)}
+html.dark .x-btn{background:rgba(255,255,255,.10);color:var(--ink-2)}

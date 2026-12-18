@@ -29,10 +29,15 @@ var S = {
   adHead: localStorage.getItem(LS.adh) || '',
   adTail: localStorage.getItem(LS.adt) || '',
   eyes: (function () {
-    var d = { cfgHost: 0, cfgUser: 0, cfgPass: 1, cfgSafe: 1 };
+    var d = { cfgHost: 1, cfgUser: 1, cfgPass: 1, cfgSafe: 1 };
     try {
       var o = JSON.parse(localStorage.getItem('mg_eyes') || 'null');
       if (o && typeof o === 'object') { for (var k in o) d[k] = o[k] ? 1 : 0; }
+      if (!localStorage.getItem('mg_eyes_v2')) {
+        d.cfgHost = 1; d.cfgUser = 1; d.cfgPass = 1; d.cfgSafe = 1;
+        localStorage.setItem('mg_eyes_v2', '1');
+        localStorage.setItem('mg_eyes', JSON.stringify(d));
+      }
     } catch (e) {}
     return d;
   })(),
@@ -1134,7 +1139,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.47</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.48</span></div>';
   h += '</div>';
 
 
@@ -1671,6 +1676,14 @@ function sp(n) {
 }
 function padR2(s, w) { var d = w - dw(s); return d > 0 ? s + sp(d) : s; }
 function padL2(s, w) { var d = w - dw(s); return d > 0 ? sp(d) + s : s; }
+function nickMask(n) {
+  n = String(n == null ? '' : n);
+  if (!n) return '';
+  if (n.length <= 1) return n;
+  var keep = Math.ceil(n.length / 2), o = '', i;
+  for (i = 0; i < n.length; i++) o += i < keep ? n.charAt(i) : '*';
+  return o;
+}
 function acctMask(a) {
   a = String(a == null ? '' : a);
   if (a.length <= 5) return a;
@@ -1693,7 +1706,7 @@ function rcvTextOut(res) {
     var h = H[i];
     L.push((i + 1) + '.　' + String(h.srv) + '　收货' + h.best + 'w');
     L.push('　　设备 ' + (h.dev == null ? '?' : h.dev) + '　服务器 ' + String(h.srv) + '　金币 ' + Math.round(h.gold / 10000 * 100) / 100 + 'w');
-    L.push('　　账号 ' + acctMask(h.acct) + (h.rn ? '　昵称 ' + h.rn : ''));
+    L.push('　　账号 ' + acctMask(h.acct) + (h.rn ? '　昵称 ' + nickMask(h.rn) : ''));
     L.push('　　收购人 ' + (h.nick || '-') + '　' + (h.at || res.time || ''));
     if (i < H.length - 1) L.push('');
   }
@@ -1923,10 +1936,14 @@ function openSheet(id) {
   if (!r) return;
   var h = '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">' + esc(r.srv || r.cross || '未知区') + ' <span>#' + esc(r.dev) + '</span></div>' +
+    '<span class="sh-act">' +
+    '<button class="x-btn" data-sheetclose="1" aria-label="关闭">' +
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>' +
+    '</button>' +
     '<button class="del-btn" data-del="' + esc(r.id) + '" aria-label="删除">' +
     '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
     '<path d="M4 7h16"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12.2h9.2L17.5 7"/><path d="M10.2 10.6v5.8"/><path d="M13.8 10.6v5.8"/></svg>' +
-    '</button></div>';
+    '</button></span></div>';
   FIELD_LIST.forEach(function (f) {
     if (!S.cols[f.k]) return;
     if (f.kind === 'bag') {
@@ -2142,6 +2159,8 @@ function bindEvents() {
       }
       return;
     }
+    var scl = t.closest ? t.closest('[data-sheetclose]') : null;
+    if (scl) { closeSheet(); return; }
     var del = t.closest ? t.closest('[data-del]') : null;
     if (del) {
       var did = del.dataset.del;
