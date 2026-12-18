@@ -1134,7 +1134,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.44</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.45</span></div>';
   h += '</div>';
 
 
@@ -1710,7 +1710,6 @@ function rcvHTML(res) {
     h += '<div class="rcv-l1">' + (i + 1) + '. ' + esc(o.srv) + '　收货' + esc(o.best) + 'w</div>';
     h += '<div class="rcv-l">设备 ' + esc(o.dev == null ? '?' : o.dev) + '　服务器 ' + esc(o.srv) + '　金币 ' + esc(Math.round((o.gold || 0) / 10000 * 100) / 100) + 'w</div>';
     h += '<div class="rcv-l"><button class="rcv-a" data-recvopen="' + esc(o.id) + '">账号 ' + esc(acctMask(o.acct)) + '</button></div>';
-    h += '<div class="rcv-l">收购人 ' + esc(o.nick || '-') + '　' + esc(o.at || res.time || '') + '</div>';
     h += '</div>';
   }
   h += '</div>';
@@ -1772,6 +1771,7 @@ function saveGold(id, wan) {
       if (row) row.gold = Math.round(wan * 10000);
       saveCache();
       render();
+      if ($('sheet') && $('sheet').classList.contains('on') && $('sheet').getAttribute('data-sid') === String(id)) openSheet(id);
       toast('金币已改为 ' + w(Math.round(wan * 10000)) + 'w');
     } catch (e) {
       toast('保存失败：' + e.message);
@@ -1949,10 +1949,15 @@ function openSheet(id) {
     if (f.kind === 'w') val = w(val) + ' w';
     if (val == null || val === '' || val === 'None') return;
     var hi = (f.g === 'dev' || f.g === 'srv' || f.g === 'nick' || f.g === 'gold');
+    if (f.g === 'gold') {
+      h += '<div class="kv"><span class="kk">' + esc(f.k) + '</span><span class="vv hi" data-goldrow="' + esc(r.id) + '">' + esc(val) + '</span></div>';
+      return;
+    }
     h += '<div class="kv"><span class="kk">' + esc(f.k) + '</span><span class="vv' + (hi ? ' hi' : '') + '">' + esc(val) + '</span></div>';
   });
   h += '</div>';
   $('sheet').innerHTML = h;
+  $('sheet').setAttribute('data-sid', String(r.id));
   $('sheet').classList.add('on');
   $('sheetMask').classList.add('on');
 }
@@ -2037,6 +2042,18 @@ function bindEvents() {
 
   $('sheet').addEventListener('click', function (ev) {
     var t = ev.target;
+    var sgn = t.closest ? t.closest('[data-goldrow]') : null;
+    if (sgn) {
+      var sgid = sgn.dataset.goldrow, snow = Date.now();
+      if (S._gsId === sgid && snow - (S._gsT || 0) < 650) {
+        S._gsT = 0; S._gsId = '';
+        showGoldEdit(sgid);
+      } else {
+        S._gsT = snow; S._gsId = sgid;
+        toast('再点一下修改金币');
+      }
+      return;
+    }
     if (t.id === 'asstMic') {
       asstHoldStart();
       var _mb = t;
@@ -2631,6 +2648,7 @@ window.__onBack = function () {
   bindEvents();
   render();
   setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} }, 3500);
+  try { vFabInit(); } catch (e) {}
   if (hadCache) {
     setTimeout(function () { refresh(true); }, 400);
   } else if (S.pass) {
@@ -2743,8 +2761,10 @@ function asstHoldStop() {
   } catch (e) {}
 }
 window.voicePartial = function (t) {
+  var tx = '🎤 ' + String(t || '').slice(-24);
+  var vb = document.getElementById('vMic'); if (vb) { vb.textContent = tx; return; }
   var b = document.getElementById('asstMic');
-  if (b) b.textContent = '🎤 ' + String(t || '').slice(-24);
+  if (b) b.textContent = tx;
 };
 function asstListen() {
   asstMicOn();
@@ -2763,6 +2783,12 @@ function asstListen() {
   toast('这台设备没有语音识别，直接打字问');
 }
 window.voiceCb = function (t, e) {
+  if (document.getElementById('vPanel')) {
+    vHoldEnd();
+    t = String(t || '').replace(/[。，,.]$/, '').trim();
+    if (t) vRun(t); else if (e) toast(String(e));
+    return;
+  }
   asstMicOff();
   t = String(t || '').replace(/[。，,.]$/, '').trim();
   if (!t) {
@@ -2773,6 +2799,111 @@ window.voiceCb = function (t, e) {
   if (inp) inp.value = t;
   asstAsk(t);
 };
+
+/* ---------------- 语音助手：独立搜索，按住说话，不碰左上搜索框 ---------------- */
+var VQ = { txt: '', rows: [], cond: '' };
+function vFabInit() {
+  if (document.getElementById('vFab')) return;
+  var b = document.createElement('button');
+  b.id = 'vFab';
+  b.className = 'vfab';
+  b.type = 'button';
+  b.textContent = '🎤';
+  b.addEventListener('click', function () { vOpen(); });
+  document.body.appendChild(b);
+}
+function vOpen() {
+  if (document.getElementById('vPanel')) { document.getElementById('vIn').focus(); return; }
+  var h = '<div class="vpanel" id="vPanel"><div class="vcard">';
+  h += '<div class="vhd">语音助手 <span>按住说话</span><button class="vx" id="vClose">×</button></div>';
+  h += '<button class="asst-mic" id="vMic">🎤 按住说话，松手出结果</button>';
+  h += '<input id="vIn" class="rcv-in vin" placeholder="也能打字：峰图 5万以下 找3个" value="' + esc(VQ.txt) + '">';
+  h += '<div class="vbody"><div class="vcond" id="vCond">' + esc(VQ.cond) + '</div><div id="vOut" class="asst-out">' + vListHTML() + '</div></div>';
+  h += '</div></div>';
+  document.body.insertAdjacentHTML('beforeend', h);
+  $('vClose').addEventListener('click', function () { var p = $('vPanel'); if (p) p.remove(); });
+  var mic = $('vMic');
+  var down = function (ev) { ev.preventDefault(); vHoldStart(); };
+  var up = function (ev) { if (ev) ev.preventDefault(); vHoldStop(); };
+  mic.addEventListener('pointerdown', down);
+  mic.addEventListener('pointerup', up);
+  mic.addEventListener('pointercancel', up);
+  mic.addEventListener('touchend', up);
+  var inp = $('vIn');
+  inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { vRun(inp.value); } });
+  inp.addEventListener('change', function () { });
+}
+function vHoldStart() {
+  var b = $('vMic'), f = $('vFab');
+  if (b) { b.classList.add('on'); b.textContent = '🎤 听着…'; }
+  if (f) f.classList.add('on');
+  try {
+    if (window.Native && window.Native.voiceStart) { window.Native.voiceStart(); return; }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.voiceStart) {
+      window.webkit.messageHandlers.voiceStart.postMessage(1);
+      return;
+    }
+  } catch (e) { }
+  vHoldEnd('这台设备没有语音识别，直接打字');
+}
+function vHoldStop() {
+  try {
+    if (window.Native && window.Native.voiceStop) { window.Native.voiceStop(); return; }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.voiceStop) {
+      window.webkit.messageHandlers.voiceStop.postMessage(1);
+      return;
+    }
+  } catch (e) { }
+}
+function vHoldEnd(msg) {
+  var b = $('vMic'), f = $('vFab');
+  if (b) { b.classList.remove('on'); b.textContent = '🎤 按住说话，松手出结果'; }
+  if (f) f.classList.remove('on');
+  if (msg) toast(msg);
+}
+function vRun(text) {
+  var t = String(text || '').replace(/\s+/g, '');
+  if (!t) return;
+  VQ.txt = text;
+  var inp = $('vIn'); if (inp) inp.value = text;
+  var all = S.rows || [];
+  var zone = asstFindZone(t);
+  var cmp = goldCmp(t);
+  var cnt = 0, m = t.match(/(\d+)\s*(?:个|只|条|张)/);
+  if (m) cnt = Math.min(parseInt(m[1], 10) || 0, 60);
+  var lo = (cmp.hit && cmp.min ? cmp.min : 0) * 10000;
+  var hi = (cmp.hit && cmp.max ? cmp.max : 0) * 10000;
+  var hit = [];
+  for (var i = 0; i < all.length; i++) {
+    var r = all[i];
+    if (zone && String(r.srv || '') !== zone) continue;
+    var g = Number(r.gold) || 0;
+    if (lo > 0 && g < lo) continue;
+    if (hi > 0 && g > hi) continue;
+    if (g <= 0) continue;
+    hit.push(r);
+  }
+  hit.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  var parts = [];
+  if (zone) parts.push(zone); else parts.push('全区');
+  if (cmp.hit) parts.push(goldCmpText(cmp));
+  if (cnt) parts.push(cnt + ' 个');
+  var cond = parts.join(' · ');
+  VQ.rows = cnt > 0 ? hit.slice(0, cnt) : hit.slice(0, 20);
+  VQ.cond = cond + ' · 命中 ' + hit.length + ' 个号';
+  var c = $('vCond'); if (c) c.textContent = VQ.cond;
+  var o = $('vOut'); if (o) o.innerHTML = vListHTML();
+}
+function vListHTML() {
+  if (!VQ.rows || !VQ.rows.length) return (VQ.cond ? '<div class="vcond">没有符合条件的号</div>' : '');
+  var h = '';
+  for (var i = 0; i < VQ.rows.length; i++) {
+    var r = VQ.rows[i];
+    h += '<div class="vrow"><span class="vgold">' + w(r.gold) + 'w</span><b>设备 ' + esc(r.dev == null ? '?' : r.dev) + '</b>' +
+      '<i>' + esc(r.srv || '未知区') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i></div>';
+  }
+  return h;
+}
 
 /* ---------------- 豆包助手（全局接管：能查、能跳、能改） ---------------- */
 function asstZoneList() { return groupStat(); }

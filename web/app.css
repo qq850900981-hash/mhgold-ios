@@ -655,3 +655,23 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   -webkit-tap-highlight-color:transparent;box-shadow:0 6px 18px rgba(224,167,47,.28)}
 .asst-mic.on{background:linear-gradient(180deg,#ff8a5b,#e85c2c);color:#fff;box-shadow:0 6px 20px rgba(232,92,44,.4)}
 .asst-mic:active{opacity:.8}
+
+
+/* 语音助手（独立搜索） */
+.vfab{position:fixed;right:18px;bottom:104px;width:58px;height:58px;border-radius:29px;border:0;z-index:35;
+  background:linear-gradient(160deg,#f7d074,#e0ab3c);color:#2a1c04;font-size:24px;line-height:58px;text-align:center;
+  box-shadow:0 10px 24px rgba(0,0,0,.35);-webkit-user-select:none;user-select:none;touch-action:none}
+.vfab.on{transform:scale(1.08);box-shadow:0 0 0 8px rgba(240,190,80,.22),0 10px 24px rgba(0,0,0,.4)}
+.vpanel{position:fixed;left:0;right:0;top:0;bottom:0;z-index:70;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
+.vcard{width:100%;max-height:78%;display:flex;flex-direction:column;background:#15161a;color:#eee;
+  border-radius:22px 22px 0 0;padding:14px 14px calc(20px + env(safe-area-inset-bottom))}
+.vhd{display:flex;align-items:center;gap:8px;font-size:19px;font-weight:800;padding:2px 2px 10px}
+.vhd span{font-size:12px;font-weight:600;color:#e8c470;background:rgba(232,196,112,.14);padding:3px 8px;border-radius:8px}
+.vhd .vx{margin-left:auto;width:32px;height:32px;border-radius:16px;border:0;background:rgba(255,255,255,.08);color:#ccc;font-size:20px}
+.vin{width:100%;margin:10px 0 0;box-sizing:border-box}
+.vbody{overflow:auto;-webkit-overflow-scrolling:touch;margin-top:10px}
+.vcond{font-size:13px;color:#9aa0ab;padding:2px 2px 8px}
+.vrow{border-bottom:1px solid rgba(255,255,255,.07);padding:9px 2px}
+.vrow b{font-size:15px}
+.vrow i{font-style:normal;font-size:12px;color:#9aa0ab;margin-left:8px}
+.vgold{float:right;color:#f0c86a;font-weight:700}
