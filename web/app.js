@@ -298,16 +298,22 @@ function filtered() {
     return true;
   });
   if (q) {
-    /* 设备号完全一致命中时，只显示该设备，不再混入账号/服务器里含相同数字的行 */
-    var devHit = [], fuzzy = [];
+    /* 完全一致命中优先：设备号 或 区服名（四位数字区名不能被当成设备号吃掉） */
+    var devHit = [], srvHit = [], fuzzy = [];
     for (var i = 0; i < arr.length; i++) {
       var r0 = arr[i];
       var dv = String(r0.dev == null ? '' : r0.dev).trim().toLowerCase();
-      if (dv === q || (isNum && devNum(r0) === parseInt(q, 10))) { devHit.push(r0); continue; }
+      var sv = String(r0.srv == null ? '' : r0.srv).trim().toLowerCase();
+      var isDev = dv === q || (isNum && devNum(r0) === parseInt(q, 10));
+      var isSrv = sv && sv === q;
+      if (isDev) devHit.push(r0);
+      if (isSrv) srvHit.push(r0);
+      if (isDev || isSrv) continue;
       var hay = [r0.acct, r0.srv, r0.nick, r0.look, r0.school, r0.ip, r0.cross, r0.status].join(' ').toLowerCase();
       if (hay.indexOf(q) >= 0) fuzzy.push(r0);
     }
-    arr = isNum ? devHit : (devHit.length ? devHit : fuzzy);
+    if (devHit.length || srvHit.length) arr = devHit.concat(srvHit);
+    else arr = fuzzy;
   }
   var dir = S.goldDesc ? -1 : 1;
   arr.sort(function (a, b) {
