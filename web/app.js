@@ -1138,7 +1138,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.57</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.58</span></div>';
   h += '</div>';
 
 
@@ -1694,7 +1694,7 @@ function rcvMatch(items, who, at) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       var g = Number(r.gold) || 0;
-      if (g <= 0) continue;
+      if (g <= 0 && devQ === null) continue;
       pool.push({ r: r, g: g, used: false });
     }
     if (!pool.length) continue;
@@ -2988,6 +2988,10 @@ function vRun(text) {
   var inp = $('vIn'); if (inp) inp.value = text;
   var all = S.rows || [];
   var zone = asstFindZone(t);
+  /* 设备号：说「设备79」或直接说 1~3 位数字，只出这一台设备自己的号，不带 179/790 这种包含关系 */
+  var devQ = null, mdv = t.match(/设备(\d{1,4})/);
+  if (mdv) devQ = mdv[1];
+  else if (/^\d{1,3}$/.test(t)) devQ = t;
   var cmp = goldCmp(t);
   var cnt = 0, m = t.match(/(\d+)\s*(?:个|只|条|张)/);
   if (m) cnt = Math.min(parseInt(m[1], 10) || 0, 60);
@@ -2997,19 +3001,21 @@ function vRun(text) {
   for (var i = 0; i < all.length; i++) {
     var r = all[i];
     if (zone && String(r.srv || '') !== zone) continue;
+    if (devQ !== null && String(r.dev == null ? '' : r.dev) !== String(devQ)) continue;
     var g = Number(r.gold) || 0;
     if (lo > 0 && g < lo) continue;
     if (hi > 0 && g > hi) continue;
-    if (g <= 0) continue;
+    if (g <= 0 && devQ === null) continue;
     hit.push(r);
   }
   hit.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
   var parts = [];
-  if (zone) parts.push(zone); else parts.push('全区');
+  if (zone) parts.push(zone); else if (devQ === null) parts.push('全区');
+  if (devQ !== null) parts.push('设备 ' + devQ);
   if (cmp.hit) parts.push(goldCmpText(cmp));
   if (cnt) parts.push(cnt + ' 个');
   var cond = parts.join(' · ');
-  VQ.rows = cnt > 0 ? hit.slice(0, cnt) : hit.slice(0, 20);
+  VQ.rows = cnt > 0 ? hit.slice(0, cnt) : (devQ !== null ? hit : hit.slice(0, 20));
   VQ.cond = cond + ' · 命中 ' + hit.length + ' 个号';
   var c = $('vCond'); if (c) c.textContent = VQ.cond;
   var o = $('vOut'); if (o) o.innerHTML = vListHTML();
