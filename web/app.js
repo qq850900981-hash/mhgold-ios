@@ -1138,7 +1138,7 @@ function viewMe() {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
-  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.56</span></div>';
+  h += '<div class="row"><span class="k">版本</span><span class="v">1.0.57</span></div>';
   h += '</div>';
 
 
@@ -1996,7 +1996,7 @@ function openCols() {
 
 /* ---------------- 详情 Sheet ---------------- */
 function openSheet(id) {
-  var _vp = document.querySelector('.vpanel'); if (_vp) _vp.remove();
+  var _vp = document.querySelector('.vpanel'); if (_vp) { _vp.setAttribute('data-keep','1'); _vp.style.display = 'none'; }
   var r = null;
   for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(id)) { r = S.rows[i]; break; }
   if (!r) return;
@@ -2048,9 +2048,9 @@ function openSheet(id) {
 function closeSheet() {
   $('sheet').classList.remove('on');
   $('sheetMask').classList.remove('on');
-  /* 从语音助手结果点进来的二级卡片，关掉就一起退出，别让面板还挂着 */
+  /* 从语音助手结果点进来的二级卡片，关掉后把语音面板原样还回来 */
   var vp = document.getElementById('vPanel');
-  if (vp) vp.remove();
+  if (vp && vp.getAttribute('data-keep')) { vp.removeAttribute('data-keep'); vp.style.display = ''; }
 }
 
 /* ---------------- 确认框 ---------------- */
@@ -2910,7 +2910,7 @@ function vFabInit() {
   document.body.appendChild(b);
 }
 function vOpen() {
-  if (document.getElementById('vPanel')) { document.getElementById('vIn').focus(); return; }
+  var _ex = document.getElementById('vPanel'); if (_ex) { if (_ex.getAttribute('data-keep')) { _ex.removeAttribute('data-keep'); _ex.style.display = ''; } var _ei = document.getElementById('vIn'); if (_ei) _ei.focus(); return; }
   var h = '<div class="vpanel" id="vPanel"><div class="vcard">';
   h += '<div class="vhd">语音助手 <span>按住说话</span><button class="vx" id="vClose">×</button></div>';
   h += '<button class="asst-mic" id="vMic">🎤 按住说话，松手出结果</button>';
@@ -2946,7 +2946,7 @@ function vOpen() {
     var rw = t.closest ? t.closest('[data-vrow]') : null;
     if (rw) {
       var pid = rw.dataset.vrow, pn = $('vPanel');
-      if (pn) pn.remove();
+      if (pn) { pn.setAttribute('data-keep', '1'); pn.style.display = 'none'; }
       openSheet(pid);
       return;
     }
