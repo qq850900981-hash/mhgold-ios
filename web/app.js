@@ -24,6 +24,7 @@ var S = {
   filter: localStorage.getItem(LS.filter) || '全部',
   limit: 60,
   statSort: 'gold',
+  statDesc: 1,
   pickSort: localStorage.getItem('mg_picksort') || 'name',
   adHead: localStorage.getItem(LS.adh) || '',
   adTail: localStorage.getItem(LS.adt) || '',
@@ -424,9 +425,11 @@ function groupStat() {
   var arr = [];
   for (var k2 in m) arr.push(m[k2]);
   arr.sort(function (a, b) {
-    if (S.statSort === 'num') return b.n - a.n;
-    if (S.statSort === 'avg') return (b.gold / b.n) - (a.gold / a.n);
-    return b.gold - a.gold;
+    var dir = S.statDesc ? -1 : 1;
+    if (S.statSort === 'num') return (b.n - a.n) * dir;
+    if (S.statSort === 'avg') return ((b.gold / (b.n || 1)) - (a.gold / (a.n || 1))) * dir;
+    if (S.statSort === 'name') return String(a.name).localeCompare(String(b.name), 'zh') * (S.statDesc ? -1 : 1);
+    return (b.gold - a.gold) * dir;
   });
   return arr;
 }
@@ -454,9 +457,10 @@ function viewStat() {
     '<input id="statSearch" enterkeyhint="search" autocomplete="off" placeholder="搜区服名" value="' + esc(S.statQ || '') + '"></div>';
 
   h += '<div class="chips">';
-  var sorts = [['gold', '按总金币'], ['num', '按账号数'], ['avg', '按单号均值']];
+  var sorts = [['gold', '按总金币'], ['num', '按账号数'], ['avg', '按单号均值'], ['name', '按区名']];
   for (var s = 0; s < sorts.length; s++) {
-    h += '<button class="chip' + (S.statSort === sorts[s][0] ? ' active' : '') + '" data-sort="' + sorts[s][0] + '">' + sorts[s][1] + '</button>';
+    var mk = S.statSort === sorts[s][0] ? (S.statDesc ? ' ▼' : ' ▲') : '';
+    h += '<button class="chip' + (S.statSort === sorts[s][0] ? ' active' : '') + '" data-sort="' + sorts[s][0] + '">' + sorts[s][1] + mk + '</button>';
   }
   h += '</div>';
 
@@ -1626,7 +1630,9 @@ function bindEvents() {
         S.limit = 60;
         render();
       } else if (chip.dataset.sort) {
-        S.statSort = chip.dataset.sort;
+        var sk = chip.dataset.sort;
+        if (S.statSort === sk) S.statDesc = S.statDesc ? 0 : 1;
+        else { S.statSort = sk; S.statDesc = 1; }
         render();
       }
       return;
