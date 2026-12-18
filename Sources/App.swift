@@ -1,6 +1,8 @@
 import UIKit
 import WebKit
 import Network
+import Speech
+import AVFoundation
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -35,6 +37,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
         ucc.add(self, name: "clip")
+        ucc.add(self, name: "voice")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -73,8 +76,87 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         return String(arr.dropFirst().dropLast())
     }
 
+
+    // MARK: - 语音识别（说一句直接出结果）
+
+    private var engine: AVAudioEngine?
+    private var recReq: SFSpeechAudioBufferRecognitionRequest?
+    private var recTask: SFSpeechRecognitionTask?
+    private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN"))
+
+    private func startVoice() {
+        SFSpeechRecognizer.requestAuthorization { [weak self] st in
+            guard let self = self else { return }
+            guard st == .authorized else {
+                self.js("window.voiceCb&&window.voiceCb('','没给语音识别权限')")
+                return
+            }
+            AVAudioSession.sharedInstance().requestRecordPermission { ok in
+                guard ok else {
+                    self.js("window.voiceCb&&window.voiceCb('','没给麦克风权限')")
+                    return
+                }
+                DispatchQueue.main.async { self.beginRecog() }
+            }
+        }
+    }
+
+    private func endVoice() {
+        recTask?.cancel()
+        recTask = nil
+        if let e = engine, e.isRunning { e.stop() }
+        engine?.inputNode.removeTap(onBus: 0)
+        engine = nil
+        recReq?.endAudio()
+        recReq = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func beginRecog() {
+        endVoice()
+        guard let rec = recognizer, rec.isAvailable else {
+            js("window.voiceCb&&window.voiceCb('','这台机器语音识别不可用')")
+            return
+        }
+        do {
+            let sess = AVAudioSession.sharedInstance()
+            try sess.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try sess.setActive(true, options: .notifyOthersOnDeactivation)
+            let req = SFSpeechAudioBufferRecognitionRequest()
+            req.shouldReportPartialResults = true
+            recReq = req
+            let e = AVAudioEngine()
+            engine = e
+            let input = e.inputNode
+            input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buf, _ in
+                req.append(buf)
+            }
+            e.prepare()
+            try e.start()
+            var sent = false
+            recTask = rec.recognitionTask(with: req) { [weak self] result, err in
+                guard let self = self else { return }
+                if let r = result, !sent {
+                    let t = r.bestTranscription.formattedString
+                    if !t.isEmpty {
+                        sent = true
+                        self.js("window.voiceCb&&window.voiceCb(" + WebVC.jsLiteral(t) + ",'')")
+                        DispatchQueue.main.async { self.endVoice() }
+                    }
+                }
+                if err != nil && !sent {
+                    self.js("window.voiceCb&&window.voiceCb(''," + WebVC.jsLiteral("没听清") + ")")
+                    DispatchQueue.main.async { self.endVoice() }
+                }
+            }
+        } catch {
+            js("window.voiceCb&&window.voiceCb(''," + WebVC.jsLiteral("麦克风启动失败") + ")")
+        }
+    }
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
+        if message.name == "voice" { startVoice(); return }
         guard message.name == "clip" else { return }
         let s = UIPasteboard.general.string ?? ""
         js("window.__clip && window.__clip(" + WebVC.jsLiteral(s) + ")")

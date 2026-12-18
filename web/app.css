@@ -648,3 +648,9 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   border:.5px solid var(--card-line);background:var(--card);color:var(--ink);
   font-size:13px;text-align:left;-webkit-tap-highlight-color:transparent}
 .asst-act:active{opacity:.65}
+.asst-mic{display:block;width:100%;padding:15px 12px;border:0;border-radius:16px;
+  background:linear-gradient(180deg,#f0c95a,#e0a72f);color:#3a2506;
+  font-size:16px;font-weight:600;letter-spacing:.5px;margin-bottom:10px;
+  -webkit-tap-highlight-color:transparent;box-shadow:0 6px 18px rgba(224,167,47,.28)}
+.asst-mic.on{background:linear-gradient(180deg,#ff8a5b,#e85c2c);color:#fff;box-shadow:0 6px 20px rgba(232,92,44,.4)}
+.asst-mic:active{opacity:.8}
