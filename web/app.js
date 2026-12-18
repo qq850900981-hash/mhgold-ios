@@ -5,7 +5,7 @@ var LS = {
   host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
   theme: 'mg_theme', cache: 'mg_cache', adh: 'mg_adh', adt: 'mg_adt',
   filter: 'mg_filter', cols: 'mg_cols', eyes: 'mg_eyes', pick: 'mg_pick',
-  rcvT: 'mg_rcvt', rcvW: 'mg_rcvw'
+  rcvT: 'mg_rcvt', rcvW: 'mg_rcvw', rcvR: 'mg_rcvr'
 };
 
 var S = {
@@ -54,6 +54,7 @@ var S = {
   devLogs: {},
   recvText: localStorage.getItem(LS.rcvT) || '',
   recvWho: localStorage.getItem(LS.rcvW) || '',
+  recvRatio: localStorage.getItem(LS.rcvR) || '',
   _recv: null
 };
 
@@ -1189,6 +1190,7 @@ function rcvTextOut(res) {
   var L = [], head = '可出货 ' + res.hits.length + ' 条';
   if (res.who) head += ' · ' + res.who;
   if (res.time) head += ' · ' + res.time;
+  if (res.ratio) head += ' · ' + res.ratio;
   L.push(head);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
@@ -1212,6 +1214,12 @@ function viewRecv() {
     '<input id="rcvWho" class="rcv-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
   h += '</div>';
   h += '<button class="btn" id="rcvRun">解析并比对</button>';
+  h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
+    '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
+  if (window.__hasOcr && window.__hasOcr()) {
+    h += '<button class="btn ghost" id="rcvShot" style="margin-top:10px">上传截图识别昵称 + 收货</button>';
+    h += '<input type="file" id="rcvFile" accept="image/*" style="display:none">';
+  }
   if (S._recv) {
     h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
     h += '<pre class="pre rcv-pre">' + esc(rcvTextOut(S._recv)) + '</pre>';
@@ -1702,19 +1710,22 @@ function bindEvents() {
     if (st) { S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
 
     if (t.id === 'rcvRun') {
-      var rta = $('rcvText'), rwb = $('rcvWho');
+      var rta = $('rcvText'), rwb = $('rcvWho'), rrt = $('rcvRatio');
       S.recvText = rta ? rta.value : '';
       S.recvWho = rwb ? rwb.value : '';
+      S.recvRatio = rrt ? rrt.value : '';
       localStorage.setItem(LS.rcvT, S.recvText);
       localStorage.setItem(LS.rcvW, S.recvWho);
+      localStorage.setItem(LS.rcvR, S.recvRatio);
       var pr = rcvParse(S.recvText);
       if (!pr.items.length) { toast('没解析到收货条目'); return; }
       var _hit = rcvMatch(pr.items), _zn = {}, _zc = 0; for (var _i = 0; _i < pr.items.length; _i++) { var _s = String(pr.items[_i].srv || ''); if (!_zn[_s]) { _zn[_s] = 1; _zc++; } }
-      S._recv = { items: pr.items, zones: _zc, hits: _hit, who: S.recvWho, time: pr.time || nowHM() };
+      S._recv = { items: pr.items, zones: _zc, hits: _hit, who: S.recvWho, time: pr.time || nowHM(), ratio: S.recvRatio };
       render();
       toast('解析 ' + _zc + ' 个区 · 可出 ' + S._recv.hits.length + ' 条');
       return;
     }
+    if (t.id === 'rcvShot') { var _f = $('rcvFile'); if (_f) _f.click(); return; }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
@@ -1796,6 +1807,7 @@ function bindEvents() {
     var t = ev.target;
     if (t.id === 'rcvText') { S.recvText = t.value; localStorage.setItem(LS.rcvT, t.value); return; }
     if (t.id === 'rcvWho') { S.recvWho = t.value; localStorage.setItem(LS.rcvW, t.value); return; }
+    if (t.id === 'rcvRatio') { S.recvRatio = t.value; localStorage.setItem(LS.rcvR, t.value); return; }
     if (t.id === 'search') {
       clearTimeout(inputTimer);
       inputTimer = setTimeout(function () {
@@ -1851,6 +1863,23 @@ function bindEvents() {
 
   // 广告实时预览
   view.addEventListener('change', function (ev) {
+    if (ev.target.id === 'rcvFile') {
+      var f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!f) return;
+      var rd = new FileReader();
+      rd.onload = function () {
+        var url = String(rd.result || '');
+        var p = url.indexOf(',');
+        var b64 = p >= 0 ? url.slice(p + 1) : url;
+        try {
+          window.webkit.messageHandlers.ocr.postMessage(b64);
+          toast('识别中…');
+        } catch (e) { toast('识别失败'); }
+      };
+      rd.readAsDataURL(f);
+      return;
+    }
     if (ev.target.id === 'adHead' || ev.target.id === 'adTail') {
       var pv = $('adPreview');
       if (pv) pv.textContent = adText();
@@ -1864,6 +1893,28 @@ function bindEvents() {
     else if (mq.addListener) mq.addListener(fn);
   }
 }
+
+/* 截图 OCR */
+window.__hasOcr = function () {
+  return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ocr);
+};
+window.__ocr = function (text) {
+  text = String(text || '');
+  if (!text.replace(/\s/g, '')) { toast('没识别到文字'); return; }
+  var lines = text.split(/\r?\n/), nick = '';
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i].replace(/^\s+|\s+$/g, '');
+    var m = ln.match(/^([一-龥A-Za-z0-9_]{1,14})\s*(?:收购|收货|收)/);
+    if (m) { nick = m[1]; break; }
+  }
+  S.recvText = text;
+  if (nick) S.recvWho = nick;
+  localStorage.setItem(LS.rcvT, S.recvText);
+  localStorage.setItem(LS.rcvW, S.recvWho);
+  render();
+  toast(nick ? ('已识别 · ' + nick + ' · 点解析并比对') : '已识别 · 点解析并比对');
+};
+window.__ocrErr = function (m) { toast('识别失败：' + (m || '')); };
 
 /* 返回键 */
 window.__onBack = function () {

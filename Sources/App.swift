@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import Network
+import Vision
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -15,7 +16,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
-final class WebVC: UIViewController {
+final class WebVC: UIViewController, WKScriptMessageHandler {
     private var server: LocalServer?
     private var web: WKWebView!
     private let port: UInt16 = 18080
@@ -34,6 +35,7 @@ final class WebVC: UIViewController {
         ucc.addUserScript(WKUserScript(source: prep,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
+        ucc.add(self, name: "ocr")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -57,6 +59,54 @@ final class WebVC: UIViewController {
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
     override var prefersHomeIndicatorAutoHidden: Bool { false }
+
+    // MARK: - 截图 OCR（Vision）
+
+    private func js(_ code: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.web?.evaluateJavaScript(code, completionHandler: nil)
+        }
+    }
+
+    private static func jsLiteral(_ s: String) -> String {
+        let data = (try? JSONSerialization.data(withJSONObject: [s], options: [])) ?? Data()
+        let arr = String(data: data, encoding: .utf8) ?? "[\"\"]"
+        return String(arr.dropFirst().dropLast())
+    }
+
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.name == "ocr" else { return }
+        guard let b64 = message.body as? String,
+              let raw = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+              let img = UIImage(data: raw),
+              let cg = img.cgImage else {
+            js("window.__ocrErr && window.__ocrErr('图片解码失败')")
+            return
+        }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.usesLanguageCorrection = true
+        if #available(iOS 15.0, *) {
+            req.recognitionLanguages = ["zh-Hans", "en-US"]
+        } else {
+            req.recognitionLanguages = ["zh-Hans"]
+        }
+        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            do {
+                try handler.perform([req])
+                let obs = req.results ?? []
+                let sorted = obs.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+                let lines = sorted.compactMap { $0.topCandidates(1).first?.string }
+                let text = lines.joined(separator: "\n")
+                self.js("window.__ocr && window.__ocr(" + WebVC.jsLiteral(text) + ")")
+            } catch {
+                self.js("window.__ocrErr && window.__ocrErr('识别出错')")
+            }
+        }
+    }
 }
 
 // MARK: - 本机 HTTP 服务（静态页面 + 同步代理）

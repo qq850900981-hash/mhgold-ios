@@ -29,6 +29,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>需要访问局域网内的群控后台来读取金币数据</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选择聊天截图，用于识别收购人昵称与收货内容</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
