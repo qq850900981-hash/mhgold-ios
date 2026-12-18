@@ -641,3 +641,10 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
   border-radius:9px;padding:3px 9px;-webkit-tap-highlight-color:transparent}
 .samp-del:active{opacity:.6}
 .samp-txt{font-size:12.5px;color:var(--ink);line-height:1.45;word-break:break-all}
+/* 豆包助手 */
+.asst-out{background:var(--field);border:.5px solid var(--card-line);border-radius:14px;padding:12px 14px;min-height:64px}
+.asst-tx{font-size:13px;line-height:1.55;color:var(--ink);white-space:pre-wrap;word-break:break-all}
+.asst-act{display:block;width:100%;margin-top:8px;padding:9px 12px;border-radius:11px;
+  border:.5px solid var(--card-line);background:var(--card);color:var(--ink);
+  font-size:13px;text-align:left;-webkit-tap-highlight-color:transparent}
+.asst-act:active{opacity:.65}

@@ -55,6 +55,7 @@ var S = {
   recvText: localStorage.getItem(LS.rcvT) || '',
   recvWho: localStorage.getItem(LS.rcvW) || '',
   recvRatio: localStorage.getItem(LS.rcvR) || '',
+  asstQ: '', asstText: '', asstActs: [],
   _recv: null
 };
 
@@ -157,7 +158,6 @@ function copyText(txt) {
 
 /* ---------------- 网络（走原生 HTTP，避开 CORS） ---------------- */
 function postRaw(path, body, ctype) {
-  /* 网页/WKWebView：走同源代理的同步 XHR（浏览器里没有原生同步 HTTP） */
   if (window.proxyPost) return window.proxyPost(path, body, ctype);
   var raw = nat('post', S.host, path, body, S.token || '', ctype || 'application/json');
   if (raw == null) throw new Error('空响应');
@@ -289,12 +289,17 @@ function devNum(r) {
 }
 
 function filtered() {
-  var q = S.q.trim().toLowerCase();
+  var q0 = S.q.trim();
+  var qGold = 0;
+  var gm = q0.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
+  if (gm) { qGold = parseFloat(gm[1]); q0 = q0.replace(gm[0], ' ').trim(); }
+  var q = q0.toLowerCase();
   var isNum = /^\d+$/.test(q);
   var arr = S.rows.filter(function (r) {
     if (S.filter === '运行中' && String(r.status).indexOf('运行') < 0) return false;
     if (S.filter === '已完成' && String(r.status).indexOf('完成') < 0) return false;
     if (S.filter === '异常' && !isBad(r)) return false;
+    if (qGold > 0 && (r.gold || 0) < qGold * 10000) return false;
     return true;
   });
   if (q) {
@@ -1863,11 +1868,30 @@ function bindEvents() {
   });
 
   $('btnRefresh').addEventListener('click', function () { refresh(false); });
+  var _askBtn = document.getElementById('btnAsk'); if (_askBtn) _askBtn.addEventListener('click', openAsst);
   $('btnCols').addEventListener('click', openCols);
   $('sheetMask').addEventListener('click', closeSheet);
 
   $('sheet').addEventListener('click', function (ev) {
     var t = ev.target;
+    if (t.id === 'asstGo') {
+      var _ai0 = $('asstIn');
+      asstAsk(_ai0 ? _ai0.value : '');
+      return;
+    }
+    var _aq = t.closest ? t.closest('[data-asstq]') : null;
+    if (_aq) {
+      var _av = _aq.dataset.asstq;
+      var _ain = $('asstIn');
+      if (_ain) _ain.value = _av;
+      asstAsk(_av);
+      return;
+    }
+    var _aa = t.closest ? t.closest('[data-asstact]') : null;
+    if (_aa) {
+      asstAct(_aa.dataset.asstact);
+      return;
+    }
     if (t.id === 'ruleSave') {
       ev.stopPropagation();
       var ta0 = $('ruleTa');
@@ -2441,3 +2465,192 @@ window.__onBack = function () {
 })();
 
 
+
+
+/* ---------------- 豆包助手（全局接管：能查、能跳、能改） ---------------- */
+function asstZoneList() { return groupStat(); }
+function asstFindZone(q) {
+  var all = asstZoneList(), best = '';
+  for (var i = 0; i < all.length; i++) {
+    var nm = String(all[i].name || '');
+    if (!nm) continue;
+    if (q.indexOf(nm) >= 0 && nm.length > best.length) best = nm;
+  }
+  return best;
+}
+function asstRowsOf(zone) {
+  var out = [];
+  for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].srv || '') === zone) out.push(S.rows[i]);
+  out.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  return out;
+}
+function asstFmt(g) {
+  return g.name + '：金币 ' + w(g.gold) + 'w · ' + g.n + ' 个号 · 单号 ' + w(g.gold / (g.n || 1)) + 'w' +
+    (g.profit ? ' · 收益 ' + (g.profit < 0 ? '-' : '') + w(Math.abs(g.profit)) + 'w' : '') +
+    (g.bad ? ' · 异常 ' + g.bad : '');
+}
+function asstLocal(q) {
+  var t = String(q || '').replace(/\s+/g, '');
+  var all = asstZoneList(), zone = asstFindZone(t), R = { text: '', acts: [] };
+  var total = 0, i;
+  for (i = 0; i < all.length; i++) total += all[i].gold;
+  if (!zone && /总金币|全区|全服|一共|总量/.test(t)) {
+    R.text = '全服 ' + all.length + ' 个区 · ' + S.rows.length + ' 个号 · 总金币 ' + w(total) + 'w · 单号均值 ' +
+      w(total / (S.rows.length || 1)) + 'w';
+    R.acts = [{ t: '看统计', a: 'tab:stat' }];
+    return R;
+  }
+  if (!zone && /最多|最高|第一大|排名|前几|top/i.test(t)) {
+    var arr = all.slice().sort(function (a, b) { return b.gold - a.gold; }).slice(0, 5);
+    R.text = '金币最多 5 个区：\n' + arr.map(function (g, n) {
+      return (n + 1) + '. ' + g.name + ' ' + w(g.gold) + 'w（' + g.n + ' 号）';
+    }).join('\n');
+    R.acts = arr.slice(0, 3).map(function (g) { return { t: g.name, a: 'zone:' + g.name }; });
+    return R;
+  }
+  if (!zone && /异常/.test(t)) {
+    var bad = [];
+    for (i = 0; i < S.rows.length; i++) if (isBad(S.rows[i])) bad.push(S.rows[i]);
+    R.text = '异常 ' + bad.length + ' 个号' + (bad.length ? '：\n' + bad.slice(0, 8).map(function (r) {
+      return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + (r.srv || '未知区') + ' · ' + w(r.gold) + 'w';
+    }).join('\n') : '');
+    R.acts = [{ t: '看异常列表', a: 'filter:异常' }];
+    return R;
+  }
+  if (zone) {
+    var g = null;
+    for (i = 0; i < all.length; i++) if (all[i].name === zone) g = all[i];
+    var rs = asstRowsOf(zone);
+    /* 区名 + 金额：直接把这区够这个数的号列出来 */
+    var am = t.match(/(\d+(?:\.\d+)?)\s*(?:w|W|万)/);
+    if (am) {
+      var need = parseFloat(am[1]) * 10000;
+      var hit = rs.filter(function (r) { return (r.gold || 0) >= need; });
+      var lim = 10;
+      R.text = zone + ' 够 ' + am[1] + 'w 的号：' + hit.length + ' 个' +
+        (hit.length ? '\n' + hit.slice(0, lim).map(function (r) {
+          return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + w(r.gold) + 'w · ' + (r.nick || '—');
+        }).join('\n') + (hit.length > lim ? '\n…还有 ' + (hit.length - lim) + ' 个' : '') : '（一个都不够）');
+      R.acts = [{ t: '在金币页筛出来', a: 'query:' + zone + ' ' + am[1] + 'w' }];
+      if (hit.length) R.acts.push({ t: '打开最高的那个', a: 'acct:' + hit[0].id });
+      return R;
+    }
+    if (/改金币|修改|改成|调到/.test(t)) {
+      if (rs.length) {
+        R.text = zone + ' 金币最多的号：设备 ' + rs[0].dev + ' · ' + acctMask(rs[0].acct) + ' · ' + w(rs[0].gold) + 'w\n点下面直接打开改';
+        R.acts = [{ t: '打开这个号', a: 'acct:' + rs[0].id }];
+      } else R.text = zone + ' 没有号';
+      return R;
+    }
+    if (/几个号|多少个号|账号|哪些号|号数|号有/.test(t)) {
+      R.text = zone + '：' + rs.length + ' 个号\n' + rs.slice(0, 8).map(function (r) {
+        return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + w(r.gold) + 'w';
+      }).join('\n');
+      R.acts = [{ t: '在金币页看', a: 'zone:' + zone }];
+      return R;
+    }
+    R.text = g ? asstFmt(g) : ('没找到 ' + zone);
+    R.acts = [{ t: '在金币页看', a: 'zone:' + zone }];
+    return R;
+  }
+  if (/收货|收货比对/.test(t)) {
+    R.text = '收货比对在收货页，粘广告文本点「解析并比对」就行';
+    R.acts = [{ t: '去收货', a: 'tab:recv' }];
+    return R;
+  }
+  return R;
+}
+function asstCtx() {
+  var all = asstZoneList(), L = [];
+  for (var i = 0; i < all.length; i++) L.push(all[i].name + '=' + w(all[i].gold) + 'w/' + all[i].n + '号');
+  return '区服数据（区名=金币w/号数）：\n' + L.join('，') +
+    '\n账号总数 ' + S.rows.length + '\n异常号 ' + (function () {
+      var n = 0; for (var j = 0; j < S.rows.length; j++) if (isBad(S.rows[j])) n++;
+      return n;
+    })();
+}
+function asstAi(q) {
+  var c = aiCfg();
+  var sys = '你是《梦幻西游金币》App 的内置助手，拥有这个 App 的全局操作权。回答用简短中文，不要客套。\n' +
+    '只输出 JSON：{"answer":"中文回答","action":{"type":"none|open_zone|set_query|open_tab|open_account|filter","zone":"","tab":"gold|stat|dev|recv|me","q":"","id":""}}\n' +
+    'action 只在用户明确要「打开/切到/看/改」某个东西时才给；type=none 表示只回答。\n' +
+    '数字一律用万（w）为单位，别编造数据，只用给到的区服数据。';
+  var raw = aiPost(c.base + '/api/v3/chat/completions', c.key, {
+    model: c.model, temperature: 0,
+    messages: [{ role: 'system', content: sys },
+      { role: 'user', content: asstCtx() + '\n\n用户问：' + q }]
+  });
+  var o = JSON.parse(raw);
+  var txt = o && o.choices && o.choices[0] && o.choices[0].message && o.choices[0].message.content;
+  if (!txt) throw new Error((o && o.error && o.error.message) || '模型没返回内容');
+  var mm = String(txt).match(/\{[\s\S]*\}/);
+  if (!mm) throw new Error('返回不是 JSON');
+  var J = JSON.parse(mm[0]);
+  var R = { text: String(J.answer || '').trim(), acts: [] };
+  var ac = J.action || {};
+  if (ac.type === 'open_zone' && ac.zone) R.acts.push({ t: '在金币页看 ' + ac.zone, a: 'zone:' + ac.zone });
+  else if (ac.type === 'set_query' && ac.q) R.acts.push({ t: '搜 ' + ac.q, a: 'query:' + ac.q });
+  else if (ac.type === 'open_tab' && ac.tab) R.acts.push({ t: '切到' + ac.tab, a: 'tab:' + ac.tab });
+  else if (ac.type === 'open_account' && ac.id) R.acts.push({ t: '打开这个号', a: 'acct:' + ac.id });
+  else if (ac.type === 'filter' && ac.q) R.acts.push({ t: '筛选 ' + ac.q, a: 'filter:' + ac.q });
+  return R;
+}
+function paintAsst() {
+  var box = document.getElementById('asstOut');
+  if (!box) return;
+  var h = '<div class="asst-tx">' + esc(S.asstText || '') + '</div>';
+  var acts = S.asstActs || [];
+  for (var i = 0; i < acts.length; i++) {
+    h += '<button class="asst-act" data-asstact="' + esc(acts[i].a) + '">' + esc(acts[i].t) + ' ›</button>';
+  }
+  box.innerHTML = h;
+}
+function openAsst() {
+  var h = '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">豆包助手 <span>全局接管</span></div></div>';
+  h += '<div class="searchwrap"><input id="asstIn" placeholder="问：纵横四海有多少金币 / 金币最多的区" value="' + esc(S.asstQ || '') + '"></div>';
+  h += '<div class="chips" style="margin:8px 0">' + ['全区总金币', '金币最多5个区', '异常号', '收货比对'].map(function (x) {
+    return '<button class="chip" data-asstq="' + esc(x) + '">' + x + '</button>';
+  }).join('') + '</div>';
+  h += '<div id="asstOut" class="asst-out">' + '</div>';
+  h += '<button class="btn" id="asstGo" style="margin-top:10px">问</button>';
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+  paintAsst();
+}
+function asstAsk(q) {
+  q = String(q || '').replace(/^\s+|\s+$/g, '');
+  if (!q) return;
+  S.asstQ = q;
+  S.asstText = '想一下…';
+  S.asstActs = [];
+  paintAsst();
+  if (aiReady()) {
+    setTimeout(function () {
+      try { var r = asstAi(q); S.asstText = r.text || '（没答上来）'; S.asstActs = r.acts; }
+      catch (e) {
+        var l = asstLocal(q);
+        S.asstText = (l.text || '没听明白，换个说法。') + '\n（豆包没连上：' + e.message + '）';
+        S.asstActs = l.acts;
+      }
+      paintAsst();
+    }, 30);
+    return;
+  }
+  var L = asstLocal(q);
+  S.asstText = L.text || '本地只能答：某个区有多少金币/几个号、全区总金币、金币最多的区、异常号。设置里填豆包 Key 后可以随便问。';
+  S.asstActs = L.acts;
+  paintAsst();
+}
+function asstAct(a) {
+  a = String(a || '');
+  var i = a.indexOf(':');
+  var k = i > 0 ? a.slice(0, i) : a, v = i > 0 ? a.slice(i + 1) : '';
+  if (k === 'tab' && v) { S.tab = v; closeSheet(); render(); return; }
+  if (k === 'zone' && v) { S.q = v; S.tab = 'gold'; closeSheet(); render(); return; }
+  if (k === 'query' && v) { S.q = v; S.tab = 'gold'; closeSheet(); render(); return; }
+  if (k === 'filter' && v) { S.filter = v; S.tab = 'gold'; closeSheet(); render(); return; }
+  if (k === 'acct' && v) { closeSheet(); openSheet(v); return; }
+}
