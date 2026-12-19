@@ -1394,6 +1394,7 @@ function rcvRules() {
       if (!it || !it.k) continue;
       var k = it.k, v = String(it.v || '');
       if (!v) continue;
+      if (!R[k]) continue;   /* 云端新增的 zoneYear/zoneExact 等选项规则不参与前缀表，避免 R[k] undefined 报错 */
       if (R[k].indexOf(v) < 0) R[k].push(v);
     }
     return R;
