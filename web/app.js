@@ -1832,6 +1832,7 @@ function rcvMatch(items, who, at) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       if (String(r.note == null ? '' : r.note).indexOf('强制解锁') >= 0) continue;   /* 备注含强制解锁不参加筛选 */
+      if (/人脸|隔离|失效|被顶/.test(String(r.status == null ? '' : r.status) + String(r.iso == null ? '' : r.iso))) continue;   /* 异常账号不参加出货筛选 */
       var _sf0 = String(r.safe == null ? '' : r.safe);
       if (_sf0.indexOf('自己解锁') >= 0 || _sf0.indexOf('无锁非常用') >= 0) continue;   /* 安全锁 自己解锁/无锁非常用 不参加出货筛选 */
       var g = Number(r.gold) || 0;
@@ -2120,6 +2121,11 @@ function refresh(silent) {
       try { res = fetchAll(); }
       catch (e1) {
         if (/token|登录|401|403|失效/i.test(String(e1.message))) {
+          S.token = '';
+          login();
+          res = fetchAll();
+        } else if (/网络错误|空响应|请求超时/.test(String(e1.message || ''))) {
+          /* 偶发网络抖动：重新登录再拉一次 */
           S.token = '';
           login();
           res = fetchAll();

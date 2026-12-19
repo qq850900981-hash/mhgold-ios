@@ -299,7 +299,7 @@ final class LocalServer {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 25
+        req.timeoutInterval = 55
         req.httpBody = body
         req.setValue(headers["content-type"] ?? "application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
@@ -311,15 +311,21 @@ final class LocalServer {
         let sem = DispatchSemaphore(value: 0)
         var out = Data()
         var code = 200
-        let task = URLSession.shared.dataTask(with: req) { d, r, _ in
+        var netErr = ""
+        let task = URLSession.shared.dataTask(with: req) { d, r, err in
             if let d = d { out = d }
             if let h = r as? HTTPURLResponse { code = h.statusCode }
+            if let err = err, d == nil { netErr = err.localizedDescription }
             sem.signal()
         }
         task.resume()
-        let ok = sem.wait(timeout: .now() + 30) == .success
+        let ok = sem.wait(timeout: .now() + 60) == .success
         if !ok {
             self.reply(conn, code: 504, body: Data("##ERR##请求超时".utf8), type: "text/plain; charset=utf-8")
+            return
+        }
+        if !netErr.isEmpty && out.isEmpty {
+            self.reply(conn, code: 502, body: Data("##ERR##".utf8) + Data(netErr.utf8), type: "text/plain; charset=utf-8")
             return
         }
         self.reply(conn, code: 200, body: out, type: "application/json; charset=utf-8")
@@ -329,8 +335,13 @@ final class LocalServer {
         let head = "HTTP/1.1 \(code) OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
         var out = Data(head.utf8)
         out.append(body)
-        conn.send(content: out, isComplete: true, completion: .contentProcessed { _ in
-            conn.cancel()
+        /* 先发完正文，再用 finalMessage 半关闭，避免大响应被子线程 cancel 截断导致前端报网络错误 */
+        conn.send(content: out, contentContext: .defaultMessage, isComplete: false,
+                  completion: .contentProcessed { _ in
+            conn.send(content: nil, contentContext: .finalMessage, isComplete: true,
+                      completion: .contentProcessed { _ in
+                conn.cancel()
+            })
         })
     }
 
