@@ -1621,13 +1621,25 @@ function rcvZkey(n) {
   return x.replace(/([0-9]{1,2}|[一二三四五六七八九十]{1,2})(战区|区|线|服)$/, '');
 }
 /* 在整行里认区名，返回 { n: 表内全名, len: 该行占用的字符数 } */
+/* 区名边界校验：匹配到区名后，后面必须是分隔符 / 收货动作 / 区服番号（如 二区、三线、服），
+   否则像「盛世」会把「盛世华年 / 盛世丰年 / 盛世XX」截断误认成 盛世，必须判为不匹配 */
+function rcvZoneBoundary(rem) {
+  if (!rem) return true;
+  if (/^[\s，,。、;；:：|·•・\/\\\-—~～]/.test(rem)) return true;
+  if (/^(?:收购|收货|收)(?=$|[\s\d.．，,：:])/.test(rem)) return true;
+  if (/^(?:[0-9０-９]{1,3}|[一二三四五六七八九十]{1,2})?(?:战区|服务器|区|线|服)(?=$|[\s，,。、;；:：|]|(?:收购|收货|收)(?=$|[\s\d.．，,：:]))/.test(rem)) return true;
+  return false;
+}
 function rcvZonePick(s) {
   var rows = S.rows || [], hit = null, seen = {}, O = rcvOpts();
+  var exact = O.zoneExact !== false;
   for (var i = 0; i < rows.length; i++) {
     var n = String(rows[i].srv == null ? '' : rows[i].srv).trim();
     if (!n || n.length < 2 || seen[n]) continue;
     seen[n] = 1;
-    if (s.indexOf(n) === 0 && n.length > (hit ? hit.n.length : 0)) hit = { n: n, len: n.length };
+    if (s.indexOf(n) !== 0) continue;
+    if (exact && !rcvZoneBoundary(s.slice(n.length))) continue;
+    if (n.length > (hit ? hit.n.length : 0)) hit = { n: n, len: n.length };
   }
   if (hit) return hit;
   if (!O.zoneSuffix) return null;
@@ -1635,13 +1647,21 @@ function rcvZonePick(s) {
   if (head.length < 2) return null;
   var hk = rcvZkey(head);
   if (!hk) return null;
-  var best = '';
+  var cands = [];
   for (var j = 0; j < rows.length; j++) {
     var m = String(rows[j].srv == null ? '' : rows[j].srv).trim();
     if (!m || m.length < 2) continue;
     if (rcvZkey(m) !== hk) continue;
-    if (m.length > best.length) best = m;
+    if (cands.indexOf(m) < 0) cands.push(m);
   }
+  if (!cands.length) return null;
+  if (cands.indexOf(head) >= 0) return { n: head, len: head.length };
+  if (exact) {
+    /* 归一化后撞出多个不同区名（如 盛世一区 / 盛世二区）不猜，避免错配 */
+    if (cands.length > 1) return null;
+  }
+  var best = '';
+  for (var k = 0; k < cands.length; k++) if (cands[k].length > best.length) best = cands[k];
   return best ? { n: best, len: head.length } : null;
 }
 function rcvZoneHit(s) {
