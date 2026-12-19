@@ -449,6 +449,7 @@ function itemHTML(r) {
     (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
     '<div class="item-s">' + sub.join(' · ') + '</div>' +
     (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
+    (r.safe ? '<div class="item-safe">安全锁：' + esc(r.safe) + '</div>' : '') +
     (r.note ? '<div class="item-note">' + esc(r.note) + '</div>' : '') +
     '</div>' +
     '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
@@ -1831,6 +1832,8 @@ function rcvMatch(items, who, at) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       if (String(r.note == null ? '' : r.note).indexOf('强制解锁') >= 0) continue;   /* 备注含强制解锁不参加筛选 */
+      var _sf0 = String(r.safe == null ? '' : r.safe);
+      if (_sf0.indexOf('自己解锁') >= 0 || _sf0.indexOf('无锁非常用') >= 0) continue;   /* 安全锁 自己解锁/无锁非常用 不参加出货筛选 */
       var g = Number(r.gold) || 0;
       if (g <= 0) continue;
       pool.push({ r: r, g: g, used: false, sex: rcvSexOfLook(r.look) });

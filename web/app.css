@@ -750,3 +750,6 @@ body.recv-skin .rcvx{margin-top:0}
 
 .item-note{display:inline-block;margin-top:4px;padding:1px 7px;font-size:12px;font-weight:800;color:#E0342A;border:1px solid #E0342A;border-radius:6px;line-height:1.5;word-break:break-all;max-width:100%;box-sizing:border-box}
 html.dark .item-note{color:#FF6B61;border-color:#FF6B61}
+
+.item-safe{margin-top:4px;font-size:12.5px;font-weight:800;color:#E0342A;line-height:1.4;word-break:break-all}
+html.dark .item-safe{color:#FF6B61}
