@@ -1680,6 +1680,30 @@ function rcvZoneHit(s) {
   var h = rcvZonePick(s);
   return h ? h.n : '';
 }
+/* 梦幻西游手游官方角色性别（按形象判定） */
+var RCV_SEX_BY_LOOK = {
+  "剑侠客": "男", "逍遥生": "男", "漠少君": "男", "越星河": "男", "龙太子": "男", "神天兵": "男", "羽灵神": "男",
+  "杀破狼": "男", "巨魔王": "男", "虎头怪": "男",
+  "飞燕女": "女", "英女侠": "女", "巫蛮儿": "女", "长孙靖": "女", "玄彩娥": "女", "舞天姬": "女",
+  "梦灵珑": "女", "梦玲珑": "女", "狐美人": "女", "骨精灵": "女", "喵千岁": "女"
+};
+function rcvSexOfLook(look) {
+  var s = String(look == null ? '' : look).trim();
+  return RCV_SEX_BY_LOOK[s] || '';
+}
+/* 从一行收货信息里认性别：具体角色形象 → 对应性别；金额后带 男/女 → 该金额限定性别；单独写 精锐男/女 等 → 整行限定 */
+function rcvLineSexInfo(rest) {
+  var r = String(rest || ''), set = {};
+  for (var k in RCV_SEX_BY_LOOK) { if (r.indexOf(k) >= 0) set[RCV_SEX_BY_LOOK[k]] = 1; }
+  /* 数字后的 男/女 不算整行条件（由每个报价自己带） */
+  var r2 = r.replace(/(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*\d+)?\s*[男女]/g, ' ');
+  if (/男/.test(r2)) set['男'] = 1;
+  if (/女/.test(r2)) set['女'] = 1;
+  var keys = [];
+  for (var x in set) keys.push(x);
+  var sex = keys.length === 1 ? keys[0] : (keys.length > 1 ? '!' : '');
+  return { sex: sex, clean: r2.replace(/[男女]/g, '') };
+}
 function rcvParse(text) {
   var lines = String(text || '').split(/\r?\n/);
   var items = [], time = '', R = rcvRules(), pres = R.pre || [], O = rcvOpts();
@@ -1735,11 +1759,10 @@ function rcvParse(text) {
         else { name = m2[1]; rest = s.slice(name.length); }
       }
     }
-    /* 数字后面的男女只是标注，剔掉；还剩下男女/等级/门派的，说明是有条件的，整条不算 */
-    var _nosex = rest.replace(/(\d)\s*[男女]/g, '$1');
+    /* 性别条件：具体角色名 → 自动对应男女；单独写的 男/女（如 精锐男）→ 整行限定；金额后的 男/女 → 该金额限定 */
+    var _lsi = rcvLineSexInfo(rest), _lineSex = _lsi.sex;
     if (O.skipCond) {
-      if (/[男女]/.test(_nosex)) continue;
-      if (/要求|级|封系|神威|门派|飞升|转生/.test(_nosex)) continue;
+      if (/要求|级|封系|神威|门派|飞升|转生/.test(_lsi.clean)) continue;
     }
     /* 学过的数量写法：12*3 = 收 3 个 12（把价展开成 3 条同价） */
     var qsy = R.qty || [];
@@ -1756,8 +1779,8 @@ function rcvParse(text) {
       });
     }
     var nums = [], slots = [], mm;
-    var re = O.dotLead ? /(\d+(?:\.\d+)?|\.\d+)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g
-                       : /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?/g;
+    var re = O.dotLead ? /(\d+(?:\.\d+)?|\.\d+)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?\s*([男女])?/g
+                       : /(\d+(?:\.\d+)?)\s*([wW万mM亿千个])?\s*(?:[\*×xX]\s*(\d+))?\s*([男女])?/g;
     while ((mm = re.exec(rest))) {
       var v = parseFloat(mm[1]);
       var u = mm[2] || '';
@@ -1769,8 +1792,10 @@ function rcvParse(text) {
       if (O.maxPrice > 0 && v > O.maxPrice) continue;
       v = Math.round(v * 100) / 100;
       var qn = O.slotMode === 'all' ? 0 : (mm[3] ? Math.min(parseInt(mm[3], 10) || 1, 50) : 1);  /* slot=每价一个名额；2w*3 = 2万要 3 个 */
+      var _qs = mm[4] || (_lineSex && _lineSex !== '!' ? _lineSex : '!');
+      if (_qs !== '男' && _qs !== '女') _qs = '';
       nums.push(v);
-      slots.push({ p: v, q: qn });
+      slots.push({ p: v, q: qn, sex: _qs });
     }
     items.push({ srv: name, prices: nums, slots: slots, same: false });
   }
@@ -1787,7 +1812,7 @@ function rcvMatch(items, who, at) {
     if (!sl.length && items[i].prices) {
       for (var t = 0; t < items[i].prices.length; t++) sl.push({ p: items[i].prices[t], q: 0 });
     }
-    for (var q = 0; q < sl.length; q++) merged[_key].slots.push({ p: sl[q].p, q: sl[q].q || 0 });
+    for (var q = 0; q < sl.length; q++) merged[_key].slots.push({ p: sl[q].p, q: sl[q].q || 0, sex: sl[q].sex || '' });
     if (items[i].same) merged[_key].same = true;
   }
   for (var n = 0; n < order.length; n++) {
@@ -1795,8 +1820,8 @@ function rcvMatch(items, who, at) {
     if (!slots.length) continue;
     var quotes = [];
     for (var a = 0; a < slots.length; a++) {
-      if (slots[a].q > 0) { for (var c = 0; c < slots[a].q; c++) quotes.push({ p: slots[a].p, q: 1 }); }
-      else quotes.push({ p: slots[a].p, q: 0 });
+      if (slots[a].q > 0) { for (var c = 0; c < slots[a].q; c++) quotes.push({ p: slots[a].p, q: 1, sex: slots[a].sex || '' }); }
+      else quotes.push({ p: slots[a].p, q: 0, sex: slots[a].sex || '' });
     }
     quotes.sort(function (x, y) { return y.p - x.p; });
     var pool = [];
@@ -1805,7 +1830,7 @@ function rcvMatch(items, who, at) {
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       var g = Number(r.gold) || 0;
       if (g <= 0) continue;
-      pool.push({ r: r, g: g, used: false });
+      pool.push({ r: r, g: g, used: false, sex: rcvSexOfLook(r.look) });
     }
     if (!pool.length) continue;
     pool.sort(function (x, y) { return x.g - y.g; });
@@ -1819,26 +1844,30 @@ function rcvMatch(items, who, at) {
         if (_pl[m].used) continue;
         var _pass = O.strictPrice ? (_pl[m].g > need) : (_pl[m].g >= need);
         if (!_pass) continue;
+        if (quotes[k].sex && _pl[m].sex !== quotes[k].sex) continue;   /* 精准：指定男女只配对应性别 */
         pick = _pl[m]; break;                        /* min：够用就行，取最小的，把大号留给高价 */
       }
       if (!pick) continue;
       pick.used = true;
       hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
-      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, rn: (pick.r.nick || ''),
-        nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: !!it.same });
+      out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, sex: quotes[k].sex || '',
+        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: !!it.same });
     }
     /* slotMode=all：名额不限量，剩下达标的号全部出（老行为） */
     if (O.slotMode === 'all') {
       for (var z = 0; z < pool.length; z++) {
         if (pool[z].used) continue;
         var _best = 0;
+        var _bsex = '';
         for (var y = 0; y < quotes.length; y++) {
           var _need = quotes[y].p * 10000;
-          if (O.strictPrice ? (pool[z].g > _need) : (pool[z].g >= _need)) { _best = quotes[y].p; break; }
+          if (!(O.strictPrice ? (pool[z].g > _need) : (pool[z].g >= _need))) continue;
+          if (quotes[y].sex && pool[z].sex !== quotes[y].sex) continue;
+          _best = quotes[y].p; _bsex = quotes[y].sex || ''; break;
         }
         if (!_best) continue;
         pool[z].used = true;
-        out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: _best, rn: (pool[z].r.nick || ''),
+        out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: _best, sex: _bsex, rn: (pool[z].r.nick || ''),
           nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, at: at || '', need: quotes.length, same: !!it.same });
       }
     }
@@ -1891,7 +1920,7 @@ function rcvTextOut(res) {
   for (var i = 0; i < H.length; i++) {
     var h = H[i];
     var gw = Math.round((h.gold || 0) / 100) / 100;
-    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
+    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w' + ((h.sex === '男' || h.sex === '女') ? ' ' + h.sex : ''));
     L.push('   金币 ' + gw + 'w');
     if (i < H.length - 1) L.push('');
   }
@@ -1919,11 +1948,13 @@ function rcvHTML(res) {
     h += '<div class="rcv-it rcvx-hit">';
     h += '<span class="rcvx-idx">' + (i + 1) + '.</span>';
     h += '<span class="rcvx-srv">' + esc(o.srv) + '</span>';
-    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w</span>';
+    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w' + ((o.sex === '男' || o.sex === '女') ? ' ' + esc(o.sex) : '') + '</span>';
     h += '<span class="rcvx-dev">设备 ' + esc(o.dev == null ? '?' : o.dev) + '</span>';
     h += '<span class="rcvx-gold">金币 ' + esc(gw) + 'w</span>';
     h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';
     if (o.rn) h += '<span class="rcvx-nick">' + esc(o.rn) + '</span>';
+    var _gsex = goldGender(o.look);
+    if (_gsex) h += '<span class="rcvx-sex" style="color:#e11d48;font-weight:800"> ' + esc(_gsex) + '</span>';
     h += '</div>';
   }
   h += '</div>';
