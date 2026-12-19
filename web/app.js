@@ -2001,6 +2001,7 @@ function render() {
   else if (S.tab === 'recv') v.innerHTML = viewRecv();
   else v.innerHTML = viewMe();
 
+  document.body.classList.toggle('recv-skin', S.tab === 'recv');
   $('pageTitle').textContent = TAB_META[S.tab][0];
   $('btnCols').style.display = (S.tab === 'gold' || S.tab === 'stat') ? '' : 'none';
   var subs = {
