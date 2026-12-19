@@ -1150,7 +1150,7 @@ function updToken() {
 }
 function updAppVer() {
   try { if (window.Native && window.Native.getVersion) return String(window.Native.getVersion() || '1.0.0'); } catch (e) {}
-  return String(window.__IOS_VERSION || '1.0.89');
+  return String(window.__IOS_VERSION || '1.0.90');
 }
 function updCmp(a, b) {
   var x = String(a || '').replace(/^v/i, '').split(/[^0-9]+/), y = String(b || '').replace(/^v/i, '').split(/[^0-9]+/), i, n;
@@ -1289,20 +1289,7 @@ function updCheck() {
 function updDo() {
   var info = UPD_STATE.info;
   if (!info) { toast('请先检查更新'); return; }
-  var b = $('btnDoUpdate'), c = $('btnCheckUpdate');
-  if (b) b.disabled = true;
-  if (c) c.disabled = true;
-  updStatus('正在下载并更新到 v' + info.version + '…', '#1565c0');
-  updInstallNative(info.url).then(function () {
-    try { localStorage.setItem('mg_webver', info.version); } catch (e) {}
-    updStatus('更新完成，正在重启…', '#2e7d32');
-    if (b) b.textContent = '正在重启…';
-    setTimeout(function () { updReloadNative(); }, 500);
-  }).catch(function (e) {
-    if (b) b.disabled = false;
-    if (c) c.disabled = false;
-    updStatus('更新失败：' + (e && e.message ? e.message : e), '#c62828');
-  });
+  updInstallStart(info);
 }
 
 function updMask(title, msg, sub, buttons, extra) {
@@ -1360,13 +1347,25 @@ function updPrompt(info) {
     { text: '更新', act: 'update', primary: true, fn: function () { updNoRemindChecked(); updInstallStart(info); } }
   ], chk);
 }
+window.__updProgress = function (pct) {
+  pct = Number(pct);
+  if (!isFinite(pct)) return;
+  pct = Math.max(0, Math.min(100, pct));
+  var bar = document.getElementById('updProgBar');
+  if (bar) bar.style.width = pct.toFixed(0) + '%';
+  var txt = document.getElementById('updProgTxt');
+  if (txt) txt.textContent = pct >= 100 ? '下载完成，正在安装…' : ('下载进度 ' + pct.toFixed(0) + '%');
+};
 function updInstallStart(info) {
   if (!info || UPD_STATE.installing) return;
   UPD_STATE.installing = true;
   UPD_STATE.info = info;
-  updMask('软件更新', '正在下载并更新到 v' + info.version + '，请稍候…', '更新完成后会自动重启', []);
+  var prog = '<div style="margin-top:14px"><div style="height:8px;background:#ececef;border-radius:4px;overflow:hidden"><div id="updProgBar" style="height:100%;width:0%;background:#ff3b30;border-radius:4px;transition:width .12s linear"></div></div><div id="updProgTxt" style="font-size:12px;color:#888;margin-top:7px">下载进度 0%</div></div>';
+  updMask('软件更新', '正在下载并更新到 v' + info.version + '，请稍候…', '更新完成后会自动重启', [], prog);
+  window.__updProgress(0);
   updInstallNative(info.url).then(function () {
     try { localStorage.setItem('mg_webver', info.version); } catch (e) {}
+    window.__updProgress(100);
     UPD_STATE.installing = false;
     updMask('更新完成', '正在重启到 v' + info.version + '…', '', []);
     setTimeout(function () { updReloadNative(); }, 600);
