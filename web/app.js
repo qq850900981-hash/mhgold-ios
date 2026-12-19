@@ -73,7 +73,7 @@ var TAB_META = {
 var FIELD_LIST = [
   { k: '设备', g: 'dev' }, { k: '账号', g: 'acct' }, { k: '跨服', g: 'cross' },
   { k: '服务器', g: 'srv' }, { k: 'id', g: 'id' }, { k: '昵称', g: 'nick' },
-  { k: '形象', g: 'look' }, { k: '门派', g: 'school' }, { k: '等级', g: 'lv' },
+  { k: '形象', g: 'look' }, { k: '性别', g: 'gender' }, { k: '门派', g: 'school' }, { k: '等级', g: 'lv' },
   { k: '评分', g: 'score' }, { k: '金币', g: 'gold', kind: 'w' },
   { k: '被锁金币', g: 'locked', kind: 'w' }, { k: '银币', g: 'silver', kind: 'w' },
   { k: '活跃', g: 'active' }, { k: '收益', g: 'profit', kind: 'w' },
@@ -173,7 +173,7 @@ function copyText(txt) {
 }
 
 /* ---------------- 网络（走原生 HTTP，避开 CORS） ---------------- */
-function postRaw(path, body, ctype) { if (window.proxyPost) return window.proxyPost(path, body, ctype);
+function postRaw(path, body, ctype) {
   var raw = nat('post', S.host, path, body, S.token || '', ctype || 'application/json');
   if (raw == null) throw new Error('空响应');
   if (raw.indexOf('##ERR##') === 0) throw new Error(raw.slice(7) || '网络错误');
@@ -243,7 +243,7 @@ function norm(row) {
   return {
     id: row._id || v('id'),
     dev: dev, acct: v('账号'), srv: v('服务器'), cross: v('跨服'),
-    nick: v('昵称'), look: v('形象'), school: v('门派'),
+    nick: v('昵称'), look: v('形象'), gender: goldGender(v('形象')), school: v('门派'),
     lv: v('等级'), score: v('评分'), gold: num(v('金币')), locked: num(v('被锁金币')),
     silver: num(v('银币')), active: v('活跃'), profit: num(v('收益')),
     status: v('状态'), safe: v('安全锁'), cfg: v('配置'), ip: v('ip'),
@@ -262,12 +262,23 @@ function isBad(r) {
   return /人脸|隔离|失效|被顶/.test(s);
 }
 
+/* 梦幻西游手游官方角色性别（按形象角色判定） */
+var GENDER_M = {
+  '剑侠客': '男', '逍遥生': '男', '漠少君': '男', '越星河': '男',
+  '龙太子': '男', '神天兵': '男', '羽灵神': '男',
+  '杀破狼': '男', '巨魔王': '男', '虎头怪': '男',
+  '飞燕女': '女', '英女侠': '女', '巫蛮儿': '女', '长孙靖': '女',
+  '玄彩娥': '女', '舞天姬': '女', '梦灵珑': '女', '梦玲珑': '女',
+  '狐美人': '女', '骨精灵': '女', '喵千岁': '女'
+};
+function goldGender(look) { return GENDER_M[String(look || '').trim()] || ''; }
+
 /* ---------------- 缓存 ---------------- */
 function saveCache() {
   try {
     var slim = S.rows.map(function (r) {
       return { id: r.id, dev: r.dev, acct: r.acct, srv: r.srv, cross: r.cross, nick: r.nick,
-        look: r.look, school: r.school, lv: r.lv, score: r.score, gold: r.gold,
+        look: r.look, gender: r.gender, school: r.school, lv: r.lv, score: r.score, gold: r.gold,
         locked: r.locked, silver: r.silver, active: r.active, profit: r.profit,
         status: r.status, safe: r.safe, cfg: r.cfg, ip: r.ip, iso: r.iso, note: r.note,
         upd: r.upd, nb: (r.bag && r.bag.length) ? 1 : 0 };
@@ -422,6 +433,7 @@ function itemHTML(r) {
   var srv = r.srv || r.cross || '未知区';
   var sub = [];
   if (r.look) sub.push('<span class="tag">' + esc(r.look) + '</span>');
+  if (r.gender) sub.push('<span class="tag">' + esc(r.gender) + '</span>');
   if (r.school) sub.push(esc(r.school));
   if (r.lv) sub.push('Lv' + esc(r.lv));
   var stc = 'st';
@@ -3206,7 +3218,7 @@ function vListHTML() {
   for (var i = 0; i < VQ.rows.length; i++) {
     var r = VQ.rows[i];
     h += '<div class="vrow" data-vrow="' + esc(r.id) + '"><span class="vgold" data-vgold="' + esc(r.id) + '">' + w(r.gold) + 'w</span><b>设备 ' + esc(r.dev == null ? '?' : r.dev) + '</b>' +
-      '<i>' + esc(r.srv || '未知区') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i>' + ((r.look || r.lv) ? '<br><i>形象 ' + esc(r.look || '-') + ' · 等级 ' + esc(r.lv || '-') + '</i>' : '') + '</div>';
+      '<i>' + esc(r.srv || '未知区') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i>' + ((r.look || r.lv) ? '<br><i>形象 ' + esc(r.look || '-') + (r.gender ? '（' + esc(r.gender) + '）' : '') + ' · 等级 ' + esc(r.lv || '-') + '</i>' : '') + '</div>';
   }
   return h;
 }
