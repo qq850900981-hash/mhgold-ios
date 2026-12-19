@@ -1892,7 +1892,7 @@ function rcvTextOut(res) {
     var h = H[i];
     var gw = Math.round((h.gold || 0) / 100) / 100;
     L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
-    L.push('   库存 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + gw + 'w');
+    L.push('   金币 ' + gw + 'w');
     if (i < H.length - 1) L.push('');
   }
   return L.join('\n');
