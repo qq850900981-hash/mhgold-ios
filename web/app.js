@@ -1863,15 +1863,20 @@ function rcvTextOut(res) {
   return L.join('\n');
 }
 function rcvHTML(res) {
-  var H = res.hits || [];
+  var H = (res.hits || []).slice();
   var tot = 0, i;
   for (i = 0; i < H.length; i++) tot += (H[i].gold || 0);
+  var sm = S._rcvSort || '';
+  if (sm === 'desc') H.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  else if (sm === 'asc') H.sort(function (a, b) { return (a.gold || 0) - (b.gold || 0); });
+  var st = sm === 'desc' ? '合计金额：从高到低 ↓' : (sm === 'asc' ? '合计金额：从低到高 ↑' : '合计金额排序');
   var h = '<div class="rcv-res rcvx-card">';
   h += '<div class="rcvx-head">';
   h += '<span class="rcvx-name">' + esc(res.who || '收货比对') + '</span>';
   if (res.time) h += '<span class="rcvx-time">' + esc(res.time) + '</span>';
   h += '<span class="rcvx-tot">可出 ' + H.length + ' 条·<b>合计 ' + esc(Math.round(tot / 10000 * 100) / 100) + 'w</b></span>';
   h += '</div>';
+  h += '<div class="rcvx-sortrow"><span class="rcvx-sort" data-rcvsort="1">' + st + '</span></div>';
   if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
   for (i = 0; i < H.length; i++) {
     var o = H[i];
@@ -1956,8 +1961,8 @@ function saveGold(id, wan) {
 
 function viewRecv() {
   var h = '<div class="rcvx">';
-  h += '<div class="rcvx-banner"><span class="j1">八</span><span class="j2">方</span>' +
-       '<span class="rcvx-god">财神</span><span class="j3">来</span><span class="j4">财</span></div>';
+  h += '<div class="rcvx-banner"><img class="rcvx-caishen" src="caishen.png" alt="">' +
+       '<span class="j1">八</span><span class="j2">方</span><span class="j3">来</span><span class="j4">财</span></div>';
   h += '<div class="rcvx-box">';
   h += '<div class="rcv-bar"><span class="rcvx-title">出货助手</span>' +
     '<span class="rcv-tools"><button class="mini-btn rcvx-mini" id="rcvLearn">学习</button>' +
@@ -2622,6 +2627,8 @@ function bindEvents() {
       showSampSheet();
       return;
     }
+    var rso = t.closest ? t.closest('[data-rcvsort]') : null;
+    if (rso) { S._rcvSort = (S._rcvSort === 'desc') ? 'asc' : 'desc'; render(); return; }
     var rsp = t.closest ? t.closest('[data-rcvsamp]') : null;
     if (rsp) { showSampSheet(); return; }
     if (t.id === 'rcvCopy') {

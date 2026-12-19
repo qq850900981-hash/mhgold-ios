@@ -689,15 +689,13 @@ html.dark .x-btn{background:rgba(255,255,255,.10);color:var(--ink-2)}
 
 /* ================= 出货助手：梦幻暖色风（与电脑端一致） ================= */
 .rcvx{background:#e6cfa3;margin:-10px -16px -112px;padding:10px 14px 122px;min-height:100%;box-sizing:border-box}
-.rcvx-banner{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 10px}
-.rcvx-banner span{font-family:'Microsoft YaHei','PingFang SC',sans-serif;font-weight:900}
-.rcvx-banner .j1,.rcvx-banner .j2,.rcvx-banner .j3,.rcvx-banner .j4{color:#e60012;font-size:30px;line-height:1;text-shadow:0 1px 0 #ffd9a0;animation:rcvxjump 1.05s infinite}
-.rcvx-banner .j2{animation-delay:.16s}.rcvx-banner .j3{animation-delay:.36s}.rcvx-banner .j4{animation-delay:.52s}
-.rcvx-banner .rcvx-god{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#ffe9b8,#f0a12a 70%,#c25a12);color:#8a1c05;font-size:13px;font-weight:900;
-  border:2px solid #7a3a10;box-shadow:0 2px 6px rgba(122,58,16,.35);animation:rcvxfloat 1.6s ease-in-out infinite}
-@keyframes rcvxjump{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-8px)}}
-@keyframes rcvxfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.rcvx-banner{position:relative;height:132px;margin:0 0 4px;overflow:hidden}
+.rcvx-banner .rcvx-caishen{position:absolute;left:50%;top:6px;width:116px;height:116px;margin-left:-58px;object-fit:contain;pointer-events:none;animation:rcvxfloat 1.6s ease-in-out infinite;filter:drop-shadow(0 3px 5px rgba(122,58,16,.28))}
+.rcvx-banner span{position:absolute;top:26px;font-family:'Microsoft YaHei','PingFang SC',sans-serif;font-weight:900;color:#e60012;font-size:46px;line-height:1;text-shadow:0 2px 0 #ffd9a0;transform:translateX(-50%);animation:rcvxjump 1.05s infinite}
+.rcvx-banner .j1{left:15%}.rcvx-banner .j2{left:32%;animation-delay:.16s}
+.rcvx-banner .j3{left:68%;animation-delay:.36s}.rcvx-banner .j4{left:85%;animation-delay:.52s}
+@keyframes rcvxjump{0%,60%,100%{transform:translate(-50%,0)}30%{transform:translate(-50%,-14px)}}
+@keyframes rcvxfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
 .rcvx-box{background:#f9ecd2;border:1px solid #d2a76c;border-radius:14px;padding:9px 10px;margin-bottom:8px;box-shadow:0 2px 6px rgba(122,58,16,.10)}
 .rcvx-line{display:flex;align-items:center;gap:8px;padding:7px 10px}
 .rcvx-k{color:#4a2d12;font-weight:800;font-size:13px;flex:0 0 auto}
@@ -727,3 +725,7 @@ html.dark .x-btn{background:rgba(255,255,255,.10);color:var(--ink-2)}
 .rcvx-nick{color:#c2185b;font-size:15px;font-weight:900}
 .rcvx-copy{width:100%;height:40px;border:0;border-radius:12px;background:linear-gradient(180deg,#8ed05a,#4e9c3d);color:#fff;font-size:14px;font-weight:800;box-shadow:0 3px 10px rgba(78,156,61,.3);margin-top:4px}
 .rcvx .rcv-empty{color:#9a7848}
+
+.rcvx-sortrow{text-align:right;margin:-2px 0 5px}
+.rcvx-sort{color:#c25a12;font-size:12.5px;font-weight:800;border-bottom:1px dashed #c25a12;padding-bottom:1px;-webkit-tap-highlight-color:transparent}
+.rcvx-sort:active{opacity:.6}
