@@ -11,7 +11,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 生成工程
+        env:
+          UPDATE_TOKEN: ${{ secrets.MOBILE_UPDATE_TOKEN }}
         run: |
+          python3 - <<'PY'
+          import os
+          p = 'Sources/UpdateConfig.swift'
+          s = open(p, encoding='utf-8').read()
+          s = s.replace('__MOBILE_UPDATE_TOKEN__', os.environ.get('UPDATE_TOKEN', ''))
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
           brew install xcodegen || true
           if command -v xcodegen >/dev/null 2>&1; then
             echo "use xcodegen"
