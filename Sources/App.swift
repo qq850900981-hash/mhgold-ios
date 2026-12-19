@@ -32,7 +32,11 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         cfg.websiteDataStore = .default()
 
         let ucc = WKUserContentController()
-        let prep = "window.__IOS_PROXY = 'http://127.0.0.1:\(port)';"
+        let ver = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        let tok = UpdateConfig.token == "__MOBILE_UPDATE_TOKEN__" ? "" : UpdateConfig.token
+        let prep = "window.__IOS_PROXY = 'http://127.0.0.1:\(port)';" +
+                   "window.__IOS_VERSION = " + WebVC.jsLiteral(ver) + ";" +
+                   "window.__IOS_UPDATE_TOKEN = " + WebVC.jsLiteral(tok) + ";"
         ucc.addUserScript(WKUserScript(source: prep,
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
@@ -40,6 +44,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         ucc.add(self, name: "voice")
         ucc.add(self, name: "voiceStart")
         ucc.add(self, name: "voiceStop")
+        ucc.add(self, name: "upd")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -192,9 +197,119 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         if message.name == "voiceStart" { holdStart(); return }
         if message.name == "voiceStop" { holdStop(); return }
         if message.name == "voice" { holdStart(); return }
+        if message.name == "upd" { handleUpd(message.body); return }
         guard message.name == "clip" else { return }
         let s = UIPasteboard.general.string ?? ""
         js("window.__clip && window.__clip(" + WebVC.jsLiteral(s) + ")")
+    }
+
+    // MARK: - 在线更新（私有仓库 web 热更新）
+
+    private func updReply(_ id: String, _ ok: Bool, _ data: String) {
+        js("window.__updRes&&window.__updRes(" + WebVC.jsLiteral(id) + "," + (ok ? "true" : "false") + "," + WebVC.jsLiteral(data) + ")")
+    }
+
+    private func handleUpd(_ body: Any) {
+        guard let d = body as? [String: Any], let op = d["op"] as? String else { return }
+        let id = (d["id"] as? String) ?? ""
+        if op == "reload" {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self,
+                      let u = URL(string: "http://127.0.0.1:\(self.port)/index.html?t=\(Int(Date().timeIntervalSince1970))") else { return }
+                self.web.load(URLRequest(url: u))
+            }
+            return
+        }
+        let url = (d["url"] as? String) ?? ""
+        var token = (d["token"] as? String) ?? ""
+        if token.isEmpty {
+            token = UpdateConfig.token == "__MOBILE_UPDATE_TOKEN__" ? "" : UpdateConfig.token
+        }
+        if op == "httpGet" { updHttpGet(id, url, token) }
+        else if op == "install" { updInstall(id, url, token) }
+    }
+
+    private func updHttpGet(_ id: String, _ urlStr: String, _ token: String) {
+        guard let u = URL(string: urlStr) else { updReply(id, false, "地址无效"); return }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 30
+        req.setValue("MHGoldMobileUpdater/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            if let err = err {
+                self.updReply(id, false, err.localizedDescription)
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            if code >= 400 {
+                self.updReply(id, false, "HTTP \(code) " + String(text.prefix(200)))
+                return
+            }
+            self.updReply(id, true, text)
+        }.resume()
+    }
+
+    private func updInstall(_ id: String, _ urlStr: String, _ token: String) {
+        guard let u = URL(string: urlStr) else { updReply(id, false, "地址无效"); return }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 120
+        req.setValue("MHGoldMobileUpdater/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+            guard let self = self else { return }
+            if let err = err {
+                self.updReply(id, false, err.localizedDescription)
+                return
+            }
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code < 400, let data = data else {
+                let t = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                self.updReply(id, false, "HTTP \(code) " + String(t.prefix(200)))
+                return
+            }
+            do {
+                guard let root = try JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+                      let files = root["files"] as? [String: String] else {
+                    throw NSError(domain: "upd", code: 1, userInfo: [NSLocalizedDescriptionKey: "更新包格式错误"])
+                }
+                let ver = (root["version"] as? String) ?? ""
+                let fm = FileManager.default
+                guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else {
+                    throw NSError(domain: "upd", code: 2, userInfo: [NSLocalizedDescriptionKey: "目录不可用"])
+                }
+                let tmp = docs.appendingPathComponent("web_update_tmp")
+                let cur = docs.appendingPathComponent("web_update")
+                let old = docs.appendingPathComponent("web_update_old")
+                try? fm.removeItem(at: tmp)
+                try fm.createDirectory(at: tmp, withIntermediateDirectories: true, attributes: nil)
+                var count = 0
+                for (name, b64) in files {
+                    if name.isEmpty || name.contains("/") || name.contains("\\") || name.hasPrefix(".") { continue }
+                    guard let b = Data(base64Encoded: b64) else { continue }
+                    try b.write(to: tmp.appendingPathComponent(name), options: .atomic)
+                    count += 1
+                }
+                let idx = tmp.appendingPathComponent("index.html")
+                guard count > 0, fm.fileExists(atPath: idx.path) else {
+                    throw NSError(domain: "upd", code: 3, userInfo: [NSLocalizedDescriptionKey: "更新包不完整"])
+                }
+                try? fm.removeItem(at: old)
+                if fm.fileExists(atPath: cur.path) {
+                    try? fm.moveItem(at: cur, to: old)
+                }
+                try fm.moveItem(at: tmp, to: cur)
+                try? ver.write(to: cur.appendingPathComponent("version.txt"), atomically: true, encoding: .utf8)
+                try? fm.removeItem(at: old)
+                self.updReply(id, true, "OK")
+            } catch {
+                try? FileManager.default.removeItem(at: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.appendingPathComponent("web_update_tmp"))
+                self.updReply(id, false, error.localizedDescription)
+            }
+        }.resume()
     }
 }
 
@@ -203,12 +318,22 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
 final class LocalServer {
     private let port: UInt16
     private var listener: NWListener?
-    private let webRoot: URL
+    private let bundleRoot: URL
+    private var webRoot: URL {
+        let fm = FileManager.default
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let up = docs.appendingPathComponent("web_update")
+            if fm.fileExists(atPath: up.appendingPathComponent("index.html").path) {
+                return up
+            }
+        }
+        return bundleRoot
+    }
     private let queue = DispatchQueue(label: "local.server", qos: .userInitiated, attributes: .concurrent)
 
     init(port: UInt16) {
         self.port = port
-        self.webRoot = Bundle.main.url(forResource: "web", withExtension: nil) ?? Bundle.main.bundleURL
+        self.bundleRoot = Bundle.main.url(forResource: "web", withExtension: nil) ?? Bundle.main.bundleURL
     }
 
     func start() {
@@ -363,3 +488,4 @@ final class LocalServer {
         return "application/octet-stream"
     }
 }
+
