@@ -20,6 +20,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class WebVC: UIViewController, WKScriptMessageHandler {
     private var server: LocalServer?
     private var web: WKWebView!
+    private var updInstaller: UpdInstallTask?
     private let port: UInt16 = 18080
 
     override func viewDidLoad() {
@@ -259,15 +260,19 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         req.setValue("MHGoldMobileUpdater/1.0", forHTTPHeaderField: "User-Agent")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+        let task = UpdInstallTask()
+        task.onProgress = { [weak self] pct in
+            self?.js("window.__updProgress&&window.__updProgress(\(pct))")
+        }
+        task.onDone = { [weak self] data, code, err in
+            self?.updInstaller = nil
             guard let self = self else { return }
             if let err = err {
                 self.updReply(id, false, err.localizedDescription)
                 return
             }
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            guard code < 400, let data = data else {
-                let t = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            guard code < 400 else {
+                let t = String(data: data, encoding: .utf8) ?? ""
                 self.updReply(id, false, "HTTP \(code) " + String(t.prefix(200)))
                 return
             }
@@ -309,7 +314,9 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                 try? FileManager.default.removeItem(at: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.appendingPathComponent("web_update_tmp"))
                 self.updReply(id, false, error.localizedDescription)
             }
-        }.resume()
+        }
+        self.updInstaller = task
+        task.start(req)
     }
 }
 
@@ -489,3 +496,38 @@ final class LocalServer {
     }
 }
 
+
+
+final class UpdInstallTask: NSObject, URLSessionDataDelegate {
+    var onProgress: ((Int) -> Void)?
+    var onDone: ((Data, Int, Error?) -> Void)?
+    private var buf = Data()
+    private var session: URLSession?
+    private var lastPct = -1
+
+    func start(_ req: URLRequest) {
+        let cfg = URLSessionConfiguration.default
+        let sess = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        session = sess
+        sess.dataTask(with: req).resume()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        buf.append(data)
+        let total = dataTask.countOfBytesExpectedToReceive
+        if total > 0 {
+            let pct = min(99, Int(Double(dataTask.countOfBytesReceived) * 100.0 / Double(total)))
+            if pct >= lastPct + 3 {
+                lastPct = pct
+                DispatchQueue.main.async { [weak self] in self?.onProgress?(pct) }
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let code = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let d = buf
+        session.finishTasksAndInvalidate()
+        DispatchQueue.main.async { [weak self] in self?.onDone?(d, code, error) }
+    }
+}
