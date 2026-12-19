@@ -1241,7 +1241,7 @@ function updSetBtn(id, show, text) {
   if (text != null) b.textContent = text;
 }
 function updPickRelease(list) {
-  var i, j, rel, tag, ver, asset;
+  var i, j, rel, tag, ver, asset, best = null;
   if (!list || !list.length) return null;
   for (i = 0; i < list.length; i++) {
     rel = list[i] || {};
@@ -1255,9 +1255,11 @@ function updPickRelease(list) {
       if (String(a.name || '') === UPD_ASSET) { asset = a; break; }
     }
     if (!asset) continue;
-    return { version: ver, notes: String(rel.body || '').trim(), url: String(asset.url || asset.browser_download_url || '') };
+    if (!best || updCmp(ver, best.version) > 0) {
+      best = { version: ver, notes: String(rel.body || '').trim(), url: String(asset.url || asset.browser_download_url || '') };
+    }
   }
-  return null;
+  return best;
 }
 function updCheck() {
   if (UPD_STATE.checking) return;
@@ -1392,6 +1394,7 @@ function updAutoCheck() {
   }).catch(function () { UPD_STATE.autoChecking = false; });
 }
 setTimeout(function () { try { updAutoCheck(); } catch (e) {} }, 900);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(function () { try { updAutoCheck(); } catch (e) {} }, 500); });
 
 /* ---------------- 页面：设置 ---------------- */
 function viewMe() {
