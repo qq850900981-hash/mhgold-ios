@@ -1641,6 +1641,7 @@ function rcvZkey(n) {
 function rcvZoneBoundary(rem) {
   if (!rem) return true;
   if (/^[\s，,。、;；:：|·•・\/\\\-—~～]/.test(rem)) return true;
+  if (/^\d{2,3}\s*级/.test(rem)) return true;
   if (/^(?:收购|收货|收)(?=$|[\s\d.．，,：:])/.test(rem)) return true;
   if (/^(?:[0-9０-９]{1,3}|[一二三四五六七八九十]{1,2})?(?:战区|服务器|区|线|服)(?=$|[\s，,。、;；:：|]|(?:收购|收货|收)(?=$|[\s\d.．，,：:]))/.test(rem)) return true;
   return false;
@@ -1734,10 +1735,14 @@ function rcvParse(text) {
       else if (_tail) s = _tail;
     }
     if (!s) continue;
-    /* 学过的前缀（比如「大量收」「高价收」前面那截）一并剥掉 */
+    /* 等级要求：如 69级（位置不限）；超过69级整行无视不参与匹配 */
+    var _lvReq = 0, _lm = s.match(/(\d{2,3})\s*(?:级|(?=[男女]|法系|物理|封系|辅助|神威|精锐|勇武))/);
+    if (_lm) _lvReq = parseInt(_lm[1], 10) || 0;
+    if (_lvReq > 69) continue;
+    /* 学过的前缀（比如「大量收」「高价收」前面那截）一并剥掉；等级词不当前缀剥 */
     for (var _p = 0; _p < pres.length; _p++) {
       var _tk = String(pres[_p] || '');
-      if (!_tk) continue;
+      if (!_tk || /^\d+\s*级$/.test(_tk)) continue;
       var _at = s.indexOf(_tk);
       if (_at === 0) { s = rcvClean(s.slice(_tk.length)); }
       else if (_at > 0) { s = rcvClean(s.slice(_at + _tk.length)); }
@@ -1754,18 +1759,21 @@ function rcvParse(text) {
       name = mc[1]; rest = mc[2];
     }
     else {
+      var mz = s.match(/^(\d{1,4}区)/);
       var m = s.match(/^([一-龥]{2,10})/);
-      if (m) { name = m[1]; rest = s.slice(name.length); }
+      if (mz) { name = mz[1]; rest = s.slice(name.length); }
+      else if (m) { name = m[1]; rest = s.slice(name.length); }
       else {
         var m2 = s.match(/^(\d{4})(?=[\s，,。、;；]|$)/);
         if (!m2) { var m3 = s.match(/^([^，,。、;；\s]{1,12})/); if (!m3) continue; name = m3[1]; rest = s.slice(name.length); }
         else { name = m2[1]; rest = s.slice(name.length); }
       }
     }
+    rest = rest.replace(/\d{2,3}\s*(?:级|(?=[男女]|法系|物理|封系|辅助|神威|精锐|勇武))/g, ' ');
     /* 性别条件：具体角色名 → 自动对应男女；单独写的 男/女（如 精锐男）→ 整行限定；金额后的 男/女 → 该金额限定 */
     var _lsi = rcvLineSexInfo(rest), _lineSex = _lsi.sex;
     if (O.skipCond) {
-      if (/要求|级|封系|神威|门派|飞升|转生/.test(_lsi.clean)) continue;
+      if (/要求|封系|神威|门派|飞升|转生/.test(_lsi.clean)) continue;
     }
     /* 学过的数量写法：12*3 = 收 3 个 12（把价展开成 3 条同价） */
     var qsy = R.qty || [];
@@ -1800,8 +1808,8 @@ function rcvParse(text) {
       nums.push(v);
       slots.push({ p: v, q: qn, sex: _qs });
     }
-    var _same = /(?:可)?(?:一|同|单)[号個个]多秒|可多秒|一号多出|一号多单/.test(String(raw));
-    items.push({ srv: name, prices: nums, slots: slots, same: _same });
+    var _same = false;   /* 「可一号多秒」是口头要求，直接忽略，仍按一价配一个号 */
+    items.push({ srv: name, prices: nums, slots: slots, same: _same, lv: _lvReq });
   }
   return { items: items, time: time };
 }
@@ -1818,9 +1826,12 @@ function rcvMatch(items, who, at) {
     }
     for (var q = 0; q < sl.length; q++) merged[_key].slots.push({ p: sl[q].p, q: sl[q].q || 0, sex: sl[q].sex || '' });
     if (items[i].same) merged[_key].same = true;
+    if (items[i].lv > 69) { merged[_key].skip = true; continue; }
+    if (items[i].lv > 0) merged[_key].lv = Math.max(merged[_key].lv || 0, items[i].lv);
   }
   for (var n = 0; n < order.length; n++) {
     var it = merged[order[n]], srv = it.srv, slots = it.slots.filter(function (_x) { return _x.p > 0; });
+    if (it.skip || (it.lv || 0) > 69) continue;
     if (!slots.length) continue;
     var quotes = [];
     for (var a = 0; a < slots.length; a++) {
@@ -1834,6 +1845,7 @@ function rcvMatch(items, who, at) {
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
       if (String(r.note == null ? '' : r.note).indexOf('强制解锁') >= 0) continue;   /* 备注含强制解锁不参加筛选 */
       if (/人脸|隔离|失效|被顶/.test(String(r.status == null ? '' : r.status) + String(r.iso == null ? '' : r.iso))) continue;   /* 异常账号不参加出货筛选 */
+      if (it.lv > 0) { var _alv = parseInt(r.lv, 10); if (!isFinite(_alv)) _alv = 69; if (_alv > it.lv) continue; }   /* 等级要求：超过要求不匹配，无等级按69级算 */
       var _sf0 = String(r.safe == null ? '' : r.safe);
       if (_sf0.indexOf('自己解锁') >= 0 || _sf0.indexOf('无锁非常用') >= 0) continue;   /* 安全锁 自己解锁/无锁非常用 不参加出货筛选 */
       var g = Number(r.gold) || 0;
@@ -1864,7 +1876,7 @@ function rcvMatch(items, who, at) {
       else pick.used = true;
       hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
       out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, sex: quotes[k].sex || '',
-        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: _sameMode });
+        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: _sameMode });
     }
     /* slotMode=all：名额不限量，剩下达标的号全部出（老行为） */
     if (O.slotMode === 'all') {
@@ -1881,7 +1893,7 @@ function rcvMatch(items, who, at) {
         if (!_best) continue;
         pool[z].used = true;
         out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: _best, sex: _bsex, rn: (pool[z].r.nick || ''),
-          nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, at: at || '', need: quotes.length, same: !!it.same });
+          nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: !!it.same });
       }
     }
     /* slot 模式：每个价都是一个名额（qn 默认 1），上面已一价配一个号；没配到的名额不出，其余号不再补出 */
@@ -1933,7 +1945,7 @@ function rcvTextOut(res) {
   for (var i = 0; i < H.length; i++) {
     var h = H[i];
     var gw = Math.round((h.gold || 0) / 10000 * 100) / 100;
-    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w' + ((h.sex === '男' || h.sex === '女') ? ' ' + h.sex : ''));
+    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w' + ((h.sex === '男' || h.sex === '女') ? ' ' + h.sex : '') + (h.reqLv > 0 ? ' ' + h.reqLv + '级' : ''));
     L.push('   金币库存 ' + gw + 'w');
     if (i < H.length - 1) L.push('');
   }
@@ -1961,7 +1973,7 @@ function rcvHTML(res) {
     h += '<div class="rcv-it rcvx-hit">';
     h += '<span class="rcvx-idx">' + (i + 1) + '.</span>';
     h += '<span class="rcvx-srv">' + esc(o.srv) + '</span>';
-    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w' + ((o.sex === '男' || o.sex === '女') ? ' ' + esc(o.sex) : '') + '</span>';
+    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w' + ((o.sex === '男' || o.sex === '女') ? ' ' + esc(o.sex) : '') + (o.reqLv > 0 ? ' ' + esc(o.reqLv) + '级' : '') + '</span>';
     h += '<span class="rcvx-dev">设备 ' + esc(o.dev == null ? '?' : o.dev) + '</span>';
     h += '<span class="rcvx-gold">金币 ' + esc(gw) + 'w</span>';
     h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';

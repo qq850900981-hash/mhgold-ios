@@ -53,7 +53,7 @@
     setLight: function () {},
     copy: function () { return false; },
     exitApp: function () {},
-    ver: function () { return '1.0.83'; },
+    ver: function () { return '1.0.84'; },
     statusBarHeight: function () { return 0; }
   };
 })();
