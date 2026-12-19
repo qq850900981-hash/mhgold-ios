@@ -1,6 +1,8 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
 
+var IS_ANDROID_APP = !!(window.Native && window.Native.ver);
+
 var LS = {
   host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
   theme: 'mg_theme', cache: 'mg_cache', adh: 'mg_adh', adt: 'mg_adt',
@@ -1161,11 +1163,13 @@ function viewMe() {
   h += '<div class="row"><span class="k">收货规则</span><span class="v" id="cfgRuleInfo">' + esc(ruleInfo()) + '</span></div>';
   h += '</div>';
   h += '<button class="btn ghost" id="cfgSyncRules">立即同步收货规则</button>';
+  if (!IS_ANDROID_APP) {
   h += '<div class="group">';
   h += '<div class="row"><span class="k">语音规则地址</span><input id="cfgVRuleUrl" class="rcv-in" placeholder="voice_rules.json 地址" value="' + esc(vRuleUrl()) + '"></div>';
   h += '<div class="row"><span class="k">语音规则</span><span class="v" id="cfgVRuleInfo">' + esc(vRuleInfo()) + '</span></div>';
   h += '</div>';
   h += '<button class="btn ghost" id="cfgSyncVRules">立即同步语音规则</button>';
+  }
   h += '<button class="btn" id="cfgSave">保存并连接</button>';
   h += '<button class="btn ghost" id="cfgClear">清除缓存</button>';
   h += adBlock();
@@ -1379,7 +1383,8 @@ function rcvOpts() {
     mergeDup: true,     /* 同区多行合并名额 */
     hashStrip: false,   /* #18 去掉 # 再匹配区名 */
     zoneSuffix: true,   /* 区名带·三线/二区这类后缀时，按主名统一匹配 */
-    minPrice: 0, maxPrice: 0
+    minPrice: 0, maxPrice: 0,
+    blockNotes: ['强制解锁', '非常用']   /* 备注含这些词的账号所在设备整台不参加对比 */
   };
   try {
     var c = JSON.parse(localStorage.getItem(LSROPT) || 'null');
@@ -1815,6 +1820,13 @@ function rcvParse(text) {
 }
 function rcvMatch(items, who, at) {
   var rows = S.rows || [], out = [], merged = {}, order = [], O = rcvOpts();
+  var _blockNotes = (O.blockNotes && O.blockNotes.length) ? O.blockNotes : ['强制解锁', '非常用'];
+  var _blockedDevs = {};
+  for (var _bj = 0; _bj < rows.length; _bj++) {
+    var _br = rows[_bj], _bn = String(_br.note == null ? '' : _br.note), _bhit = false;
+    for (var _bk = 0; _bk < _blockNotes.length; _bk++) if (_bn.indexOf(_blockNotes[_bk]) >= 0) { _bhit = true; break; }
+    if (_bhit) { var _bd = String(_br.dev == null ? '' : _br.dev).trim(); if (_bd) _blockedDevs[_bd] = 1; }
+  }
   for (var i = 0; i < items.length; i++) {
     var s0 = String(items[i].srv || '').trim();
     if (!s0) continue;
@@ -1843,7 +1855,10 @@ function rcvMatch(items, who, at) {
     for (var j = 0; j < rows.length; j++) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
-      if (String(r.note == null ? '' : r.note).indexOf('强制解锁') >= 0) continue;   /* 备注含强制解锁不参加筛选 */
+      if (_blockedDevs[String(r.dev == null ? '' : r.dev).trim()]) continue;   /* 备注含强制解锁/非常用的设备整台不参加对比 */
+      var _note0 = String(r.note == null ? '' : r.note), _nb0 = false;
+      for (var _nk = 0; _nk < _blockNotes.length; _nk++) if (_note0.indexOf(_blockNotes[_nk]) >= 0) { _nb0 = true; break; }
+      if (_nb0) continue;   /* 备注含强制解锁/非常用不参加筛选 */
       if (/人脸|隔离|失效|被顶/.test(String(r.status == null ? '' : r.status) + String(r.iso == null ? '' : r.iso))) continue;   /* 异常账号不参加出货筛选 */
       if (it.lv > 0) { var _alv = parseInt(r.lv, 10); if (!isFinite(_alv)) _alv = 69; if (_alv > it.lv) continue; }   /* 等级要求：超过要求不匹配，无等级按69级算 */
       var _sf0 = String(r.safe == null ? '' : r.safe);
@@ -2953,11 +2968,11 @@ window.__onBack = function () {
   var hadCache = loadCache();
   bindEvents();
   render();
-  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }, 3500);
+  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 3500);
   /* 规则自动同步：每 30 秒拉一次 + 每次回到前台再拉一次（和电脑端实时同步） */
-  setInterval(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }, 30000);
+  setInterval(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 30000);
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }
+    if (!document.hidden) { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }
   });
   window.addEventListener('focus', function () { try { rcvSyncRules(true); } catch (e) {} });
   try { vFabInit(); } catch (e) {}
@@ -3115,6 +3130,7 @@ window.voiceCb = function (t, e) {
 /* ---------------- 语音助手：独立搜索，按住说话，不碰左上搜索框 ---------------- */
 var VQ = { txt: '', rows: [], cond: '' };
 function vFabInit() {
+  if (IS_ANDROID_APP) return;
   if (document.getElementById('vFab')) return;
   var b = document.createElement('button');
   b.id = 'vFab';
@@ -3125,6 +3141,7 @@ function vFabInit() {
   document.body.appendChild(b);
 }
 function vOpen() {
+  if (IS_ANDROID_APP) return;
   var _ex = document.getElementById('vPanel'); if (_ex) { if (_ex.getAttribute('data-keep')) { _ex.removeAttribute('data-keep'); _ex.style.display = ''; } var _ei = document.getElementById('vIn'); if (_ei) _ei.focus(); return; }
   var h = '<div class="vpanel" id="vPanel"><div class="vcard">';
   h += '<div class="vhd">语音助手 <span>按住说话</span><button class="vx" id="vClose">×</button></div>';
