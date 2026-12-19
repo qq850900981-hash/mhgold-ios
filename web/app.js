@@ -1250,9 +1250,14 @@ function rcvApplyCloud(arr) {
 }
 function rcvSyncRules(silent) {
   var urls = ruleUrls(), idx = 0;
-  function done(n) {
-    if (n > 0) { toast('规则已同步 ' + n + ' 条'); if (S.tab === 'me') render(); }
-    else if (!silent) toast('同步失败，继续用本地规则');
+  function done(n, ver) {
+    if (n > 0) {
+      var nv = String(ver || ''), ov = '';
+      try { ov = localStorage.getItem('mg_rcv_cloud_v') || ''; } catch (e) {}
+      if (nv) { try { localStorage.setItem('mg_rcv_cloud_v', nv); } catch (e) {} }
+      if (!silent || (nv && nv !== ov)) toast('规则已自动同步 ' + n + ' 条' + (nv ? ' · ' + nv : ''));
+      if (S.tab === 'me') render();
+    } else if (!silent) toast('同步失败，继续用本地规则');
   }
   function next() {
     if (idx >= urls.length) { done(0); return; }
@@ -1269,7 +1274,7 @@ function rcvSyncRules(silent) {
         }
         var n = rcvApplyCloud(arr);
         if (!n) throw new Error('empty');
-        done(n);
+        done(n, (j && j.v) || '');
       }).catch(function () { next(); });
     } catch (e) { next(); }
   }
@@ -1610,6 +1615,9 @@ function rcvClean(s) {
 /* 区名主名：去掉 ·/・ 与尾部「三线/二区/一服」这类番号，2026·三线 → 2026 */
 function rcvZkey(n) {
   var x = String(n == null ? '' : n).replace(/[\s·•・]/g, '');
+  /* 2026 这类年度数字区：无论后面带什么后缀（2026区/2026三线/2026服…），统一认作「2026服务器」 */
+  var ym = x.match(/^(20\d{2})(?!\d)/);
+  if (ym) return ym[1] + '服务器';
   return x.replace(/([0-9]{1,2}|[一二三四五六七八九十]{1,2})(战区|区|线|服)$/, '');
 }
 /* 在整行里认区名，返回 { n: 表内全名, len: 该行占用的字符数 } */
@@ -1855,16 +1863,27 @@ function rcvTextOut(res) {
   return L.join('\n');
 }
 function rcvHTML(res) {
-  var h = '<div class="rcv-res">';
-  h += '<div class="rcv-h">' + esc(rcvHeadLine(res)) + '</div>';
-  var H = res.hits;
+  var H = res.hits || [];
+  var tot = 0, i;
+  for (i = 0; i < H.length; i++) tot += (H[i].gold || 0);
+  var h = '<div class="rcv-res rcvx-card">';
+  h += '<div class="rcvx-head">';
+  h += '<span class="rcvx-name">' + esc(res.who || '收货比对') + '</span>';
+  if (res.time) h += '<span class="rcvx-time">' + esc(res.time) + '</span>';
+  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条·<b>合计 ' + esc(Math.round(tot / 10000 * 100) / 100) + 'w</b></span>';
+  h += '</div>';
   if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
-  for (var i = 0; i < H.length; i++) {
+  for (i = 0; i < H.length; i++) {
     var o = H[i];
-    h += '<div class="rcv-it">';
-    h += '<div class="rcv-l1">' + (i + 1) + '. ' + esc(o.srv) + '　收货' + esc(o.best) + 'w</div>';
-    h += '<div class="rcv-l">设备 ' + esc(o.dev == null ? '?' : o.dev) + '　服务器 ' + esc(o.srv) + '　金币 ' + esc(Math.round((o.gold || 0) / 10000 * 100) / 100) + 'w</div>';
-    h += '<div class="rcv-l"><button class="rcv-a" data-recvopen="' + esc(o.id) + '">账号 ' + esc(acctMask(o.acct)) + '</button>' + (o.rn ? '<span class="rcv-nick">昵称 ' + esc(o.rn) + '</span>' : '') + '</div>';
+    var gw = Math.round((o.gold || 0) / 10000 * 100) / 100;
+    h += '<div class="rcv-it rcvx-hit">';
+    h += '<span class="rcvx-idx">' + (i + 1) + '.</span>';
+    h += '<span class="rcvx-srv">' + esc(o.srv) + '</span>';
+    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w</span>';
+    h += '<span class="rcvx-dev">设备 ' + esc(o.dev == null ? '?' : o.dev) + '</span>';
+    h += '<span class="rcvx-gold">金币 ' + esc(gw) + 'w</span>';
+    h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';
+    if (o.rn) h += '<span class="rcvx-nick">' + esc(o.rn) + '</span>';
     h += '</div>';
   }
   h += '</div>';
@@ -1936,30 +1955,35 @@ function saveGold(id, wan) {
 }
 
 function viewRecv() {
-  var h = '';
-  h += '<div class="group">';
-  h += '<div class="row" style="display:block;padding:12px"><div class="rcv-bar"><span class="k">收货广告文本</span>' +
-    '<span class="rcv-tools"><button class="mini-btn" id="rcvLearn">学习</button><button class="mini-btn" id="rcvPaste">粘贴</button><button class="mini-btn red" id="rcvClear">清空</button></span></div>' +
-    '<textarea id="rcvText" class="rcv-ta" placeholder="把群里的收货消息整段粘进来">' + esc(S.recvText || '') + '</textarea></div>';
-  h += '<div class="row"><span class="k">收购人</span>' +
-    '<input id="rcvWho" class="rcv-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
+  var h = '<div class="rcvx">';
+  h += '<div class="rcvx-banner"><span class="j1">八</span><span class="j2">方</span>' +
+       '<span class="rcvx-god">财神</span><span class="j3">来</span><span class="j4">财</span></div>';
+  h += '<div class="rcvx-box">';
+  h += '<div class="rcv-bar"><span class="rcvx-title">出货助手</span>' +
+    '<span class="rcv-tools"><button class="mini-btn rcvx-mini" id="rcvLearn">学习</button>' +
+    '<button class="mini-btn rcvx-mini" id="rcvPaste">粘贴</button>' +
+    '<button class="mini-btn rcvx-mini red" id="rcvClear">清空</button></span></div>';
+  h += '<textarea id="rcvText" class="rcv-ta" placeholder="把群里的收货消息整段粘进来">' + esc(S.recvText || '') + '</textarea>';
   h += '</div>';
-  h += '<button class="btn" id="rcvRun">解析并比对</button>';
-  h += '<div class="group" style="margin-top:10px"><div class="row"><span class="k">比例</span>' +
-    '<input id="rcvRatio" class="rcv-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div></div>';
+  h += '<div class="rcvx-box rcvx-line"><span class="rcvx-k">收购人</span>' +
+    '<input id="rcvWho" class="rcv-in rcvx-in" placeholder="昵称（选填）" value="' + esc(S.recvWho || '') + '"></div>';
+  h += '<button class="btn rcvx-go" id="rcvRun">解析并比对</button>';
+  h += '<div class="rcvx-box rcvx-line"><span class="rcvx-k">比例</span>' +
+    '<input id="rcvRatio" class="rcv-in rcvx-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div>';
   var _rr = rcvRules(), _rl = [];
   if ((_rr.pre || []).length) _rl.push('前缀 ' + (_rr.pre || []).length);
   if ((_rr.sep || []).length) _rl.push('分隔符 ' + (_rr.sep || []).length);
   if ((_rr.unit || []).length) _rl.push('单位 ' + (_rr.unit || []).length);
   if ((_rr.qty || []).length) _rl.push('数量 ' + (_rr.qty || []).length);
   if ((_rr.skip || []).length) _rl.push('忽略 ' + (_rr.skip || []).length);
-  h += '<div class="rcv-samp" data-rcvsamp="1">已记住规则 ' + _rl.length + ' 类' +
+  h += '<div class="rcv-samp rcvx-samp" data-rcvsamp="1">已记住规则 ' + _rl.length + ' 类' +
     (_rl.length ? ' · ' + _rl.join(' · ') : ' · 点这教我') + ' ›</div>';
   if (S._recv) {
-    h += '<div class="sec-title">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
+    h += '<div class="rcvx-sec">解析 ' + (S._recv.zones || S._recv.items.length) + ' 个区 · 可出 ' + S._recv.hits.length + ' 条</div>';
     h += rcvHTML(S._recv);
-    h += '<button class="btn ghost" id="rcvCopy">复制结果</button>';
+    h += '<button class="btn rcvx-copy" id="rcvCopy">复制结果</button>';
   }
+  h += '</div>';
   return h;
 }
 /* ---------------- 渲染 ---------------- */
@@ -2822,6 +2846,12 @@ window.__onBack = function () {
   bindEvents();
   render();
   setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }, 3500);
+  /* 规则自动同步：每 30 秒拉一次 + 每次回到前台再拉一次（和电脑端实时同步） */
+  setInterval(function () { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }, 30000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { try { rcvSyncRules(true); } catch (e) {} try { vSyncRules(true); } catch (e) {} }
+  });
+  window.addEventListener('focus', function () { try { rcvSyncRules(true); } catch (e) {} });
   try { vFabInit(); } catch (e) {}
   if (hadCache) {
     setTimeout(function () { refresh(true); }, 400);

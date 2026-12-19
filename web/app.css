@@ -686,3 +686,44 @@ html.dark .btn.go{background:linear-gradient(160deg,#3ED26A,#21A34A);color:#fff}
 }
 .x-btn:active{transform:scale(.9)}
 html.dark .x-btn{background:rgba(255,255,255,.10);color:var(--ink-2)}
+
+/* ================= 出货助手：梦幻暖色风（与电脑端一致） ================= */
+.rcvx{background:#e6cfa3;margin:-10px -16px -112px;padding:10px 14px 122px;min-height:100%;box-sizing:border-box}
+.rcvx-banner{display:flex;align-items:center;justify-content:center;gap:10px;padding:6px 0 10px}
+.rcvx-banner span{font-family:'Microsoft YaHei','PingFang SC',sans-serif;font-weight:900}
+.rcvx-banner .j1,.rcvx-banner .j2,.rcvx-banner .j3,.rcvx-banner .j4{color:#e60012;font-size:30px;line-height:1;text-shadow:0 1px 0 #ffd9a0;animation:rcvxjump 1.05s infinite}
+.rcvx-banner .j2{animation-delay:.16s}.rcvx-banner .j3{animation-delay:.36s}.rcvx-banner .j4{animation-delay:.52s}
+.rcvx-banner .rcvx-god{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:50%;
+  background:radial-gradient(circle at 35% 30%,#ffe9b8,#f0a12a 70%,#c25a12);color:#8a1c05;font-size:13px;font-weight:900;
+  border:2px solid #7a3a10;box-shadow:0 2px 6px rgba(122,58,16,.35);animation:rcvxfloat 1.6s ease-in-out infinite}
+@keyframes rcvxjump{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-8px)}}
+@keyframes rcvxfloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.rcvx-box{background:#f9ecd2;border:1px solid #d2a76c;border-radius:14px;padding:9px 10px;margin-bottom:8px;box-shadow:0 2px 6px rgba(122,58,16,.10)}
+.rcvx-line{display:flex;align-items:center;gap:8px;padding:7px 10px}
+.rcvx-k{color:#4a2d12;font-weight:800;font-size:13px;flex:0 0 auto}
+.rcvx-title{color:#ffe9b8;background:#5a3a1c;font-size:14px;font-weight:900;padding:3px 12px;border-radius:8px;border:1px solid #3f280f}
+.rcvx .rcv-bar{margin-bottom:8px}
+.rcvx-mini{height:28px;border:1px solid #b98f5c!important;border-radius:10px!important;background:#f6e4c0!important;color:#5c3814!important;font-weight:800!important;font-size:12px!important}
+.rcvx-mini.red{background:#ffe1d6!important;border-color:#d99a86!important;color:#c22a1c!important}
+.rcvx .rcv-ta{background:#fff9ea;border:1px solid #b98f5c;border-radius:12px;color:#3d2410;min-height:140px}
+.rcvx-in{background:#fff9ea!important;border:1px solid #b98f5c!important;border-radius:10px!important;color:#3d2410!important}
+.rcvx-go{width:100%;height:42px;border:0;border-radius:12px;background:linear-gradient(180deg,#ffb04d,#f07a1a);color:#fff;font-size:15px;font-weight:900;letter-spacing:2px;box-shadow:0 3px 10px rgba(240,122,26,.35);margin-bottom:8px}
+.rcvx-samp{background:#f9ecd2;border:1px solid #d2a76c;border-radius:12px;color:#7a5a34;font-weight:600}
+.rcvx-sec{color:#87643a;font-size:12.5px;font-weight:700;margin:8px 2px 6px}
+.rcvx-card{padding:9px;border:1px solid #d2a76c;border-radius:14px;background:#f9ecd2;color:#4a2d12;margin-bottom:8px}
+.rcvx-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.rcvx-name{background:#5a3a1c;color:#ffe9b8;font-size:15px;font-weight:900;padding:2px 9px;border-radius:6px;max-width:100%;word-break:break-all}
+.rcvx-time{border:1px solid #d7a052;background:#fff7e0;color:#a35a13;font-size:14px;font-weight:800;padding:1px 7px;border-radius:4px}
+.rcvx-tot{margin-left:auto;color:#7a5a34;font-size:12px;font-weight:600}
+.rcvx-tot b{color:#2f7d32;font-size:15.5px;font-weight:900}
+.rcvx-hit{display:flex;flex-wrap:wrap;align-items:center;gap:5px 7px;background:#fff6e3;border:1px solid #e4bd8a;border-radius:10px;padding:6px 7px;margin-top:5px;font-size:12.5px}
+.rcvx-idx{color:#b98a4e;font-size:12px}
+.rcvx-srv{color:#3a2410;font-size:13.5px;font-weight:900}
+.rcvx-amt{color:#e0491f;font-size:13.5px;font-weight:900}
+.rcvx-dev{color:#1f6fb2;font-weight:700}
+.rcvx-gold{color:#2f8f3a;font-weight:800}
+.rcvx-acct{background:#ffe6dc!important;border:1px solid #e15a3a!important;color:#b32012!important;font-weight:800!important;border-radius:6px!important;padding:2px 7px!important;font-size:12.5px!important}
+.rcvx-acct::after{content:""!important}
+.rcvx-nick{color:#c2185b;font-size:15px;font-weight:900}
+.rcvx-copy{width:100%;height:40px;border:0;border-radius:12px;background:linear-gradient(180deg,#8ed05a,#4e9c3d);color:#fff;font-size:14px;font-weight:800;box-shadow:0 3px 10px rgba(78,156,61,.3);margin-top:4px}
+.rcvx .rcv-empty{color:#9a7848}
