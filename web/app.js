@@ -1954,7 +1954,7 @@ function rcvTextOut(res) {
 function rcvHTML(res) {
   var H = (res.hits || []).slice();
   var tot = 0, i;
-  for (i = 0; i < H.length; i++) tot += (H[i].gold || 0);
+  for (i = 0; i < H.length; i++) tot += (H[i].best || 0);   /* 合计按别人收货金额算 */
   var sm = S._rcvSort || '';
   if (sm === 'desc') H.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
   else if (sm === 'asc') H.sort(function (a, b) { return (a.gold || 0) - (b.gold || 0); });
@@ -1963,7 +1963,7 @@ function rcvHTML(res) {
   h += '<div class="rcvx-head">';
   h += '<span class="rcvx-name">' + esc(res.who || '收货比对') + '</span>';
   if (res.time) h += '<span class="rcvx-time">' + esc(res.time) + '</span>';
-  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条</span>';
+  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条 · 合计 ' + (Math.round(tot * 100) / 100) + 'w</span>';
   h += '</div>';
   h += '<div class="rcvx-sortrow"><span class="rcvx-sort" data-rcvsort="1">' + st + '</span></div>';
   if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
@@ -2067,9 +2067,9 @@ function viewRecv() {
   h += '<div class="rcvx-box rcvx-line"><span class="rcvx-k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in rcvx-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div>';
   var _totw = 0;
-  if (S._recv && S._recv.hits) for (var _ti = 0; _ti < S._recv.hits.length; _ti++) _totw += (S._recv.hits[_ti].gold || 0);
+  if (S._recv && S._recv.hits) for (var _ti = 0; _ti < S._recv.hits.length; _ti++) _totw += (S._recv.hits[_ti].best || 0);
   h += '<div class="rcvx-box rcvx-line rcvx-totrow"><span class="rcvx-k">可出货总额</span>' +
-    '<b class="rcvx-total">' + (S._recv ? (Math.round(_totw / 10000 * 100) / 100) + 'w' : '') + '</b></div>';
+    '<b class="rcvx-total">' + (S._recv ? (Math.round(_totw * 100) / 100) + 'w' : '') + '</b></div>';
   var _rr = rcvRules(), _rl = [];
   if ((_rr.pre || []).length) _rl.push('前缀 ' + (_rr.pre || []).length);
   if ((_rr.sep || []).length) _rl.push('分隔符 ' + (_rr.sep || []).length);

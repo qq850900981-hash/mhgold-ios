@@ -50,7 +50,7 @@
     setLight: function () {},
     copy: function () { return false; },
     exitApp: function () {},
-    ver: function () { return '1.0.85'; },
+    ver: function () { return '1.0.86'; },
     statusBarHeight: function () { return 0; }
   };
 })();
