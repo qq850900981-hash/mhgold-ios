@@ -80,8 +80,8 @@ var FIELD_LIST = [
   { k: '被锁金币', g: 'locked', kind: 'w' }, { k: '银币', g: 'silver', kind: 'w' },
   { k: '活跃', g: 'active' }, { k: '收益', g: 'profit', kind: 'w' },
   { k: '仓库', g: 'bag', kind: 'bag' }, { k: '宠物', g: 'pet' },
-  { k: '安全锁', g: 'safe' }, { k: '状态', g: 'status' },
-  { k: '隔离时间', g: 'iso' }, { k: '备注', g: 'note' },
+  { k: '备注', g: 'note' }, { k: '状态', g: 'status' },
+  { k: '隔离时间', g: 'iso' },
   { k: '配置', g: 'cfg' }, { k: 'ip', g: 'ip' }, { k: '更新时间', g: 'upd' }
 ];
 var DEFAULT_OFF = ['id', '银币'];
@@ -451,8 +451,7 @@ function itemHTML(r) {
     (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
     '<div class="item-s">' + sub.join(' · ') + '</div>' +
     (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
-    (r.safe ? '<div class="item-safe">安全锁：' + esc(r.safe) + '</div>' : '') +
-    (r.note ? '<div class="item-note">' + esc(r.note) + '</div>' : '') +
+    (r.note ? '<div class="item-safe">备注：' + esc(r.note) + '</div>' : '') +
     '</div>' +
     '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
     '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
