@@ -1305,7 +1305,7 @@ function updDo() {
   });
 }
 
-function updMask(title, msg, sub, buttons) {
+function updMask(title, msg, sub, buttons, extra) {
   var m = document.getElementById('updMask');
   if (!m) {
     m = document.createElement('div');
@@ -1318,6 +1318,7 @@ function updMask(title, msg, sub, buttons) {
   h += '<div style="font-size:17px;font-weight:700;margin-bottom:10px">' + esc(title || '软件更新') + '</div>';
   h += '<div style="font-size:14px;line-height:1.65;color:#333;word-break:break-word">' + esc(msg || '') + '</div>';
   if (sub) h += '<div style="font-size:12px;color:#888;margin-top:8px">' + esc(sub) + '</div>';
+  if (extra) h += extra;
   h += '<div style="display:flex;gap:10px;margin-top:18px">';
   for (var i = 0; i < buttons.length; i++) {
     var b = buttons[i] || {};
@@ -1343,12 +1344,21 @@ function updMaskClose() {
   var m = document.getElementById('updMask');
   if (m && m.parentNode) m.parentNode.removeChild(m);
 }
+function updNoRemindChecked() {
+  var cb = document.getElementById('updNoRemind');
+  if (cb && cb.checked) {
+    try { localStorage.setItem('mg_upd_no_prompt', '1'); } catch (e) {}
+    return true;
+  }
+  return false;
+}
 function updPrompt(info) {
   var notes = info.notes ? '\n' + info.notes.slice(0, 160) : '';
+  var chk = '<label style="display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;font-size:13px;color:#666;user-select:none"><input id="updNoRemind" type="checkbox" style="width:16px;height:16px;accent-color:#ff3b30">以后不再提醒</label>';
   updMask('发现新版本 v' + info.version, '当前版本 v' + updLocalVer() + notes, '是否现在更新？', [
-    { text: '忽略', act: 'ignore', fn: function () { UPD_STATE.dismissed = true; updMaskClose(); } },
-    { text: '更新', act: 'update', primary: true, fn: function () { updInstallStart(info); } }
-  ]);
+    { text: '忽略', act: 'ignore', fn: function () { updNoRemindChecked(); UPD_STATE.dismissed = true; updMaskClose(); } },
+    { text: '更新', act: 'update', primary: true, fn: function () { updNoRemindChecked(); updInstallStart(info); } }
+  ], chk);
 }
 function updInstallStart(info) {
   if (!info || UPD_STATE.installing) return;
@@ -1370,6 +1380,7 @@ function updInstallStart(info) {
 }
 function updAutoCheck() {
   if (UPD_STATE.autoChecking || UPD_STATE.installing || UPD_STATE.dismissed) return;
+  try { if (localStorage.getItem('mg_upd_no_prompt') === '1') return; } catch (e) {}
   if (!updNativeAvailable()) return;
   UPD_STATE.autoChecking = true;
   updHttpGet(UPD_API).then(function (txt) {
