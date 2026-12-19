@@ -1800,7 +1800,8 @@ function rcvParse(text) {
       nums.push(v);
       slots.push({ p: v, q: qn, sex: _qs });
     }
-    items.push({ srv: name, prices: nums, slots: slots, same: false });
+    var _same = /(?:可)?(?:一|同|单)[号個个]多秒|可多秒|一号多出|一号多单/.test(String(raw));
+    items.push({ srv: name, prices: nums, slots: slots, same: _same });
   }
   return { items: items, time: time };
 }
@@ -1837,28 +1838,33 @@ function rcvMatch(items, who, at) {
       if (_sf0.indexOf('自己解锁') >= 0 || _sf0.indexOf('无锁非常用') >= 0) continue;   /* 安全锁 自己解锁/无锁非常用 不参加出货筛选 */
       var g = Number(r.gold) || 0;
       if (g <= 0) continue;
-      pool.push({ r: r, g: g, used: false, sex: rcvSexOfLook(r.look) });
+      pool.push({ r: r, g: g, rem: g, used: false, sex: rcvSexOfLook(r.look) });
     }
     if (!pool.length) continue;
     pool.sort(function (x, y) { return x.g - y.g; });
     var hit = {};
     /* 第一步：写了数量的报价，按价从高到低各配够个数，一个号只配一次 */
+    var _sameMode = !!it.same;
     for (var k = 0; k < quotes.length; k++) {
       if (quotes[k].q <= 0) continue;
       var need = quotes[k].p * 10000, pick = null;
-      var _pl = O.pickMode === 'max' ? pool.slice().reverse() : pool;   /* max=先配最大的号 */
+      var _pl = pool.slice();
+      _pl.sort(function (x, y) { return _sameMode ? ((x.rem || 0) - (y.rem || 0)) : (x.g - y.g); });
+      if (O.pickMode === 'max') _pl.reverse();   /* max=先配最大的号 */
       for (var m = 0; m < _pl.length; m++) {
-        if (_pl[m].used) continue;
-        var _pass = O.strictPrice ? (_pl[m].g > need) : (_pl[m].g >= need);
+        var _av = _sameMode ? (_pl[m].rem || 0) : _pl[m].g;
+        if (!_sameMode && _pl[m].used) continue;
+        var _pass = O.strictPrice ? (_av > need) : (_av >= need);
         if (!_pass) continue;
         if (quotes[k].sex && _pl[m].sex !== quotes[k].sex) continue;   /* 精准：指定男女只配对应性别 */
         pick = _pl[m]; break;                        /* min：够用就行，取最小的，把大号留给高价 */
       }
       if (!pick) continue;
-      pick.used = true;
+      if (_sameMode) pick.rem = (pick.rem || 0) - need;   /* 一号多秒：同一号可接多单，金币按名额累扣 */
+      else pick.used = true;
       hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
       out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, sex: quotes[k].sex || '',
-        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: !!it.same });
+        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, at: at || '', need: quotes.length, same: _sameMode });
     }
     /* slotMode=all：名额不限量，剩下达标的号全部出（老行为） */
     if (O.slotMode === 'all') {
