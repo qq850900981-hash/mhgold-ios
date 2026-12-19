@@ -15,7 +15,8 @@
     for (var attempt = 0; attempt < 3; attempt++) {
       x = new XMLHttpRequest();
       try {
-        x.open('POST', window.__IOS_PROXY + path, false);
+        var _base = (window.location && /^https?:$/.test(window.location.protocol)) ? '' : (window.__IOS_PROXY || 'http://127.0.0.1:18080');
+        x.open('POST', _base + path, false);
       } catch (e) {
         lastErr = e;
         continue;
@@ -45,14 +46,14 @@
     return t;
   };
 
-  /* 原生能力占位，避免 nat() 抛错 */
-  window.proxyPost = window.iosPost;
+  /* 原生能力占位，避免 nat() 抛错（旧签名 proxyPost(base, path, body)） */
+  window.proxyPost = function (base, path, body) { return window.iosPost(path, body, 'application/json', base); };
   window.Native = {
     post: function (base, path, body, token, ctype) { return window.iosPost(path, body, ctype, base, token); },
     setLight: function () {},
     copy: function () { return false; },
     exitApp: function () {},
-    ver: function () { return '1.0.81'; },
+    ver: function () { return '1.0.82'; },
     statusBarHeight: function () { return 0; }
   };
 })();

@@ -256,7 +256,9 @@ final class LocalServer {
                     return
                 }
                 let body = clen > 0 ? b.subdata(in: start..<need) : Data()
-                self.route(conn, request: lines.first ?? "", headers: headers, body: body)
+                let rest = b.count > need ? b.subdata(in: need..<b.count) : Data()
+                let close = (headers["connection"] ?? "").lowercased().contains("close")
+                self.route(conn, request: lines.first ?? "", headers: headers, body: body, rest: rest, close: close)
                 return
             }
             if done || err != nil { conn.cancel(); return }
@@ -264,17 +266,17 @@ final class LocalServer {
         }
     }
 
-    private func route(_ conn: NWConnection, request: String, headers: [String: String], body: Data) {
+    private func route(_ conn: NWConnection, request: String, headers: [String: String], body: Data, rest: Data, close: Bool) {
         let parts = request.split(separator: " ")
-        guard parts.count >= 2 else { self.reply(conn, code: 400, body: Data(), type: "text/plain"); return }
+        guard parts.count >= 2 else { self.reply(conn, code: 400, body: Data(), type: "text/plain", rest: rest, close: close); return }
         let method = String(parts[0])
         var path = String(parts[1])
         if path.hasPrefix("/__ping") {
-            self.reply(conn, code: 200, body: Data("ok".utf8), type: "text/plain")
+            self.reply(conn, code: 200, body: Data("ok".utf8), type: "text/plain", rest: rest, close: close)
             return
         }
         if method == "POST" {
-            self.proxy(conn, path: path, headers: headers, body: body)
+            self.proxy(conn, path: path, headers: headers, body: body, rest: rest, close: close)
             return
         }
         if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
@@ -282,19 +284,19 @@ final class LocalServer {
         let name = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let file = webRoot.appendingPathComponent(name)
         guard let data = try? Data(contentsOf: file) else {
-            self.reply(conn, code: 404, body: Data("404".utf8), type: "text/plain; charset=utf-8")
+            self.reply(conn, code: 404, body: Data("404".utf8), type: "text/plain; charset=utf-8", rest: rest, close: close)
             return
         }
-        self.reply(conn, code: 200, body: data, type: LocalServer.mime(name))
+        self.reply(conn, code: 200, body: data, type: LocalServer.mime(name), rest: rest, close: close)
     }
 
-    private func proxy(_ conn: NWConnection, path: String, headers: [String: String], body: Data) {
+    private func proxy(_ conn: NWConnection, path: String, headers: [String: String], body: Data, rest: Data, close: Bool) {
         var target = headers["x-target"] ?? ""
         if target.isEmpty { target = "http://192.25.102.45:9090" }
         if !target.hasPrefix("http://") && !target.hasPrefix("https://") { target = "http://" + target }
         guard let base = URL(string: target),
               let url = URL(string: path, relativeTo: base)?.absoluteURL else {
-            self.reply(conn, code: 502, body: Data("##ERR##目标地址无效".utf8), type: "text/plain; charset=utf-8")
+            self.reply(conn, code: 502, body: Data("##ERR##目标地址无效".utf8), type: "text/plain; charset=utf-8", rest: rest, close: close)
             return
         }
         var req = URLRequest(url: url)
@@ -321,27 +323,30 @@ final class LocalServer {
         task.resume()
         let ok = sem.wait(timeout: .now() + 60) == .success
         if !ok {
-            self.reply(conn, code: 504, body: Data("##ERR##请求超时".utf8), type: "text/plain; charset=utf-8")
+            self.reply(conn, code: 504, body: Data("##ERR##请求超时".utf8), type: "text/plain; charset=utf-8", rest: rest, close: close)
             return
         }
         if !netErr.isEmpty && out.isEmpty {
-            self.reply(conn, code: 502, body: Data("##ERR##".utf8) + Data(netErr.utf8), type: "text/plain; charset=utf-8")
+            self.reply(conn, code: 502, body: Data("##ERR##".utf8) + Data(netErr.utf8), type: "text/plain; charset=utf-8", rest: rest, close: close)
             return
         }
-        self.reply(conn, code: 200, body: out, type: "application/json; charset=utf-8")
+        self.reply(conn, code: 200, body: out, type: "application/json; charset=utf-8", rest: rest, close: close)
     }
 
-    private func reply(_ conn: NWConnection, code: Int, body: Data, type: String) {
-        let head = "HTTP/1.1 \(code) OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+    private func reply(_ conn: NWConnection, code: Int, body: Data, type: String, rest: Data, close: Bool) {
+        let connHdr = close ? "close" : "keep-alive"
+        let head = "HTTP/1.1 \(code) OK\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: \(connHdr)\r\n\r\n"
         var out = Data(head.utf8)
         out.append(body)
-        /* 先发完正文，再用 finalMessage 半关闭，避免大响应被子线程 cancel 截断导致前端报网络错误 */
         conn.send(content: out, contentContext: .defaultMessage, isComplete: false,
-                  completion: .contentProcessed { _ in
-            conn.send(content: nil, contentContext: .finalMessage, isComplete: true,
-                      completion: .contentProcessed { _ in
+                  completion: .contentProcessed { [weak self] _ in
+            guard let self = self else { conn.cancel(); return }
+            if close {
                 conn.cancel()
-            })
+            } else {
+                /* 保持长连接继续读下一个请求，避免 WebKit 复用已关闭连接时报网络错误 */
+                self.read(conn, buf: rest)
+            }
         })
     }
 
