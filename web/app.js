@@ -1868,8 +1868,11 @@ function rcvHeadLine(res) {
   return head;
 }
 function rcvTextOut(res) {
-  var L = [], head = rcvHeadLine(res);
+  var L = [], head = '以下区有货 ' + res.hits.length + ' 条';
+  if (res.who) head += ' · ' + res.who;
   L.push(head);
+  if (res.time) L.push('时间：' + res.time);
+  if (res.ratio) L.push('比例：' + res.ratio);
   L.push('');
   if (!res.hits.length) { L.push('没有达标的账号'); return L.join('\n'); }
   var H = res.hits;
@@ -1877,7 +1880,7 @@ function rcvTextOut(res) {
     var h = H[i];
     var gw = Math.round((h.gold || 0) / 100) / 100;
     L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w');
-    L.push('   设备 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + gw + 'w');
+    L.push('   库存 ' + (h.dev == null ? '?' : h.dev) + ' · 金币 ' + gw + 'w');
     if (i < H.length - 1) L.push('');
   }
   return L.join('\n');
