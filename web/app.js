@@ -1829,6 +1829,7 @@ function rcvMatch(items, who, at) {
     for (var j = 0; j < rows.length; j++) {
       var r = rows[j];
       if (String(r.srv == null ? '' : r.srv).trim() !== srv) continue;
+      if (String(r.note == null ? '' : r.note).indexOf('强制解锁') >= 0) continue;   /* 备注含强制解锁不参加筛选 */
       var g = Number(r.gold) || 0;
       if (g <= 0) continue;
       pool.push({ r: r, g: g, used: false, sex: rcvSexOfLook(r.look) });
