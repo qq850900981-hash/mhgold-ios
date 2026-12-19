@@ -747,3 +747,6 @@ body.recv-skin .rcvx{margin-top:0}
 .rcvx-tot{font-size:12px;font-weight:700;color:#7a5a34}
 .rcvx-totrow{min-height:40px}
 .rcvx-total{color:#e11d48;font-size:19px;font-weight:900;line-height:1.1;letter-spacing:.2px;font-variant-numeric:tabular-nums}
+
+.item-note{display:inline-block;margin-top:4px;padding:1px 7px;font-size:12px;font-weight:800;color:#E0342A;border:1px solid #E0342A;border-radius:6px;line-height:1.5;word-break:break-all;max-width:100%;box-sizing:border-box}
+html.dark .item-note{color:#FF6B61;border-color:#FF6B61}

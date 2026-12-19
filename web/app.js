@@ -449,6 +449,7 @@ function itemHTML(r) {
     (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
     '<div class="item-s">' + sub.join(' · ') + '</div>' +
     (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
+    (r.note ? '<div class="item-note">' + esc(r.note) + '</div>' : '') +
     '</div>' +
     '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
     '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
