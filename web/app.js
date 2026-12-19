@@ -1138,7 +1138,7 @@ function cipher(id, val, ph) {
 var UPD_REPO = 'qq850900981-hash/mhgold-mobile';
 var UPD_API = 'https://api.github.com/repos/' + UPD_REPO + '/releases?per_page=30';
 var UPD_ASSET = 'mobile-web-bundle.json';
-var UPD_STATE = { checking: false, info: null };
+var UPD_STATE = { checking: false, info: null, installing: false, autoChecking: false, dismissed: false };
 
 function updNativeAvailable() {
   return !!(window.Native && window.Native.httpGet && window.Native.installWebBundle) ||
@@ -1150,7 +1150,7 @@ function updToken() {
 }
 function updAppVer() {
   try { if (window.Native && window.Native.getVersion) return String(window.Native.getVersion() || '1.0.0'); } catch (e) {}
-  return String(window.__IOS_VERSION || '1.0.88');
+  return String(window.__IOS_VERSION || '1.0.89');
 }
 function updCmp(a, b) {
   var x = String(a || '').replace(/^v/i, '').split(/[^0-9]+/), y = String(b || '').replace(/^v/i, '').split(/[^0-9]+/), i, n;
@@ -1304,6 +1304,85 @@ function updDo() {
     updStatus('更新失败：' + (e && e.message ? e.message : e), '#c62828');
   });
 }
+
+function updMask(title, msg, sub, buttons) {
+  var m = document.getElementById('updMask');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'updMask';
+    m.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;padding:24px;';
+    document.body.appendChild(m);
+  }
+  m.style.display = 'flex';
+  var h = '<div style="width:100%;max-width:330px;background:#fff;color:#111;border-radius:18px;padding:22px 20px 18px;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.35);font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif">';
+  h += '<div style="font-size:17px;font-weight:700;margin-bottom:10px">' + esc(title || '软件更新') + '</div>';
+  h += '<div style="font-size:14px;line-height:1.65;color:#333;word-break:break-word">' + esc(msg || '') + '</div>';
+  if (sub) h += '<div style="font-size:12px;color:#888;margin-top:8px">' + esc(sub) + '</div>';
+  h += '<div style="display:flex;gap:10px;margin-top:18px">';
+  for (var i = 0; i < buttons.length; i++) {
+    var b = buttons[i] || {};
+    var bg = b.primary ? '#ff3b30' : '#f1f1f3', col = b.primary ? '#fff' : '#333';
+    h += '<button data-updact="' + esc(String(b.act || '')) + '" style="flex:1;border:0;border-radius:12px;padding:11px 10px;background:' + bg + ';color:' + col + ';font-size:15px;font-weight:600">' + esc(b.text || '') + '</button>';
+  }
+  h += '</div></div>';
+  m.innerHTML = h;
+  var bs = m.querySelectorAll('[data-updact]');
+  for (var j = 0; j < bs.length; j++) {
+    (function (el) {
+      el.onclick = function () {
+        var act = el.getAttribute('data-updact');
+        for (var k = 0; k < buttons.length; k++) {
+          if (String(buttons[k].act || '') === act && buttons[k].fn) { buttons[k].fn(); return; }
+        }
+      };
+    })(bs[j]);
+  }
+  return m;
+}
+function updMaskClose() {
+  var m = document.getElementById('updMask');
+  if (m && m.parentNode) m.parentNode.removeChild(m);
+}
+function updPrompt(info) {
+  var notes = info.notes ? '\n' + info.notes.slice(0, 160) : '';
+  updMask('发现新版本 v' + info.version, '当前版本 v' + updLocalVer() + notes, '是否现在更新？', [
+    { text: '忽略', act: 'ignore', fn: function () { UPD_STATE.dismissed = true; updMaskClose(); } },
+    { text: '更新', act: 'update', primary: true, fn: function () { updInstallStart(info); } }
+  ]);
+}
+function updInstallStart(info) {
+  if (!info || UPD_STATE.installing) return;
+  UPD_STATE.installing = true;
+  UPD_STATE.info = info;
+  updMask('软件更新', '正在下载并更新到 v' + info.version + '，请稍候…', '更新完成后会自动重启', []);
+  updInstallNative(info.url).then(function () {
+    try { localStorage.setItem('mg_webver', info.version); } catch (e) {}
+    UPD_STATE.installing = false;
+    updMask('更新完成', '正在重启到 v' + info.version + '…', '', []);
+    setTimeout(function () { updReloadNative(); }, 600);
+  }).catch(function (e) {
+    UPD_STATE.installing = false;
+    updMask('更新失败', '更新到 v' + info.version + ' 失败：' + (e && e.message ? e.message : e), '请检查网络后重试', [
+      { text: '忽略', act: 'ignore', fn: function () { updMaskClose(); } },
+      { text: '重试', act: 'retry', primary: true, fn: function () { updInstallStart(info); } }
+    ]);
+  });
+}
+function updAutoCheck() {
+  if (UPD_STATE.autoChecking || UPD_STATE.installing || UPD_STATE.dismissed) return;
+  if (!updNativeAvailable()) return;
+  UPD_STATE.autoChecking = true;
+  updHttpGet(UPD_API).then(function (txt) {
+    UPD_STATE.autoChecking = false;
+    if (UPD_STATE.installing || UPD_STATE.dismissed) return;
+    var list = JSON.parse(txt || '[]');
+    var info = updPickRelease(list);
+    if (!info) return;
+    var lv = updLocalVer();
+    if (updCmp(info.version, lv) > 0) updPrompt(info);
+  }).catch(function () { UPD_STATE.autoChecking = false; });
+}
+setTimeout(function () { try { updAutoCheck(); } catch (e) {} }, 900);
 
 /* ---------------- 页面：设置 ---------------- */
 function viewMe() {
