@@ -45,15 +45,12 @@
     if (t.indexOf('##ERR##') === 0) throw new Error(t.slice(7) || '网络错误');
     return t;
   };
-
-  /* 原生能力占位，避免 nat() 抛错（旧签名 proxyPost(base, path, body)） */
-  window.proxyPost = function (base, path, body) { return window.iosPost(path, body, 'application/json', base); };
   window.Native = {
     post: function (base, path, body, token, ctype) { return window.iosPost(path, body, ctype, base, token); },
     setLight: function () {},
     copy: function () { return false; },
     exitApp: function () {},
-    ver: function () { return '1.0.84'; },
+    ver: function () { return '1.0.85'; },
     statusBarHeight: function () { return 0; }
   };
 })();

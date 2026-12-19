@@ -134,8 +134,8 @@ function loading(on, txt) {
 function nat(method, a, b, c, d, e) {
   /* 网络一律走原生或 iOS 代理，别让 WebView 的 CORS 拦住 */
   if (method === 'post') {
-    if (window.proxyPost) return window.proxyPost(a, b, c);
     if (window.iosPost) return window.iosPost(b, c, e, a, d);
+    if (window.proxyPost) return window.proxyPost(a, b, c);
   }
   try {
     if (typeof Native !== 'undefined' && Native && Native[method]) return Native[method](a, b, c, d, e);
