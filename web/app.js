@@ -433,7 +433,7 @@ function itemHTML(r) {
   var srv = r.srv || r.cross || '未知区';
   var sub = [];
   if (r.look) sub.push('<span class="tag">' + esc(r.look) + '</span>');
-  if (r.gender) sub.push('<span class="tag">' + esc(r.gender) + '</span>');
+  if (r.gender) sub.push('<span class="tag gsex">' + esc(r.gender) + '</span>');
   if (r.school) sub.push(esc(r.school));
   if (r.lv) sub.push('Lv' + esc(r.lv));
   var stc = 'st';
@@ -1919,7 +1919,7 @@ function rcvTextOut(res) {
   var H = res.hits;
   for (var i = 0; i < H.length; i++) {
     var h = H[i];
-    var gw = Math.round((h.gold || 0) / 100) / 100;
+    var gw = Math.round((h.gold || 0) / 10000 * 100) / 100;
     L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w' + ((h.sex === '男' || h.sex === '女') ? ' ' + h.sex : ''));
     L.push('   金币库存 ' + gw + 'w');
     if (i < H.length - 1) L.push('');
@@ -1938,7 +1938,7 @@ function rcvHTML(res) {
   h += '<div class="rcvx-head">';
   h += '<span class="rcvx-name">' + esc(res.who || '收货比对') + '</span>';
   if (res.time) h += '<span class="rcvx-time">' + esc(res.time) + '</span>';
-  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条·<b>合计 ' + esc(Math.round(tot / 10000 * 100) / 100) + 'w</b></span>';
+  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条</span>';
   h += '</div>';
   h += '<div class="rcvx-sortrow"><span class="rcvx-sort" data-rcvsort="1">' + st + '</span></div>';
   if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
@@ -1954,7 +1954,7 @@ function rcvHTML(res) {
     h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';
     if (o.rn) h += '<span class="rcvx-nick">' + esc(o.rn) + '</span>';
     var _gsex = goldGender(o.look);
-    if (_gsex) h += '<span class="rcvx-sex" style="color:#e11d48;font-weight:800"> ' + esc(_gsex) + '</span>';
+    if (_gsex) h += '<span class="rcvx-sex">' + esc(_gsex) + '</span>';
     h += '</div>';
   }
   h += '</div>';
@@ -2041,6 +2041,10 @@ function viewRecv() {
   h += '<button class="btn rcvx-go" id="rcvRun">解析并比对</button>';
   h += '<div class="rcvx-box rcvx-line"><span class="rcvx-k">比例</span>' +
     '<input id="rcvRatio" class="rcv-in rcvx-in" placeholder="自定义，跟在时间后面" value="' + esc(S.recvRatio || '') + '"></div>';
+  var _totw = 0;
+  if (S._recv && S._recv.hits) for (var _ti = 0; _ti < S._recv.hits.length; _ti++) _totw += (S._recv.hits[_ti].gold || 0);
+  h += '<div class="rcvx-box rcvx-line rcvx-totrow"><span class="rcvx-k">可出货总额</span>' +
+    '<b class="rcvx-total">' + (S._recv ? (Math.round(_totw / 10000 * 100) / 100) + 'w' : '') + '</b></div>';
   var _rr = rcvRules(), _rl = [];
   if ((_rr.pre || []).length) _rl.push('前缀 ' + (_rr.pre || []).length);
   if ((_rr.sep || []).length) _rl.push('分隔符 ' + (_rr.sep || []).length);

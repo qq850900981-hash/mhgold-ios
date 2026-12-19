@@ -739,3 +739,11 @@ body.recv-skin .tb-left p{color:#87643a;font-weight:600}
 body.recv-skin .icon-btn{background:#f9ecd2;border:1px solid #d2a76c;color:#7a3a10;box-shadow:0 2px 6px rgba(122,58,16,.12)}
 body.recv-skin #view{padding-top:0}
 body.recv-skin .rcvx{margin-top:0}
+
+/* 同步电脑版：性别独立一列黑色放大，可出货总额红色加粗固定不跳动 */
+.tag.gsex{font-size:15px;font-weight:900;color:#000;margin-left:2px}
+.rcvx-sex{display:inline-block;min-width:22px;text-align:center;color:#000;font-size:16px;font-weight:900;line-height:1}
+.rcvx-hit{position:relative}
+.rcvx-tot{font-size:12px;font-weight:700;color:#7a5a34}
+.rcvx-totrow{min-height:40px}
+.rcvx-total{color:#e11d48;font-size:19px;font-weight:900;line-height:1.1;letter-spacing:.2px;font-variant-numeric:tabular-nums}
