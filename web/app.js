@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.17';
+var WEB_VER = '1.1.18';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -4365,11 +4365,17 @@ function ralVerify(list) {
       if (arr && arr.length === 1) row = arr[0];
     }
     if (!row) continue;
+    var zr = zoneOf(row);
+    var zs = String(it.srv || '').trim();
+    /* 后台区服和广告说的区服不一致 → 这条本来就不该算有货，丢掉 */
+    if (zr && zs && zr !== zs) continue;
     var c = {};
     for (k in it) c[k] = it[k];
+    /* 设备 / 账号 / 区服 / 金币 一律以后台这条为准，避免点过去找不到 */
     c.gold = row.gold || 0;
-    if (!c.srv) c.srv = zoneOf(row) || '';
-    if (!c.acct) c.acct = row.acct || '';
+    if (row.dev != null && String(row.dev).trim()) c.dev = String(row.dev).trim();
+    if (row.acct) c.acct = row.acct;
+    if (zr) c.srv = zr;
     out.push(c);
   }
   return out;
