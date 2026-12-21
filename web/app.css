@@ -1054,3 +1054,14 @@ html.dark .ral-sent.ral-sent-pc{color:#5BD983;background:rgba(30,142,62,.25);bor
 /* 手机已发送：红色实心元素（和电脑端绿胶囊区分） */
 .ral-grp-cp.has-n{background:#D9302A !important;color:#ffffff !important;
   border:1px solid #D9302A !important;font-weight:800}
+
+/* 设置页：通知开关（iOS 风格拨动开关） */
+.mh-sw{position:relative;flex:0 0 auto;width:50px;height:30px;padding:0;border:none;border-radius:15px;
+  background:#d1d1d6;cursor:pointer;outline:none;-webkit-appearance:none;appearance:none;
+  transition:background .2s ease;-webkit-tap-highlight-color:transparent}
+.mh-sw i{position:absolute;left:2px;top:2px;width:26px;height:26px;border-radius:50%;background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.22);transition:transform .2s cubic-bezier(.3,.9,.4,1)}
+.mh-sw.on{background:#34c759}
+.mh-sw.on i{transform:translateX(20px)}
+html.dark .mh-sw{background:#48484a}
+html.dark .mh-sw.on{background:#30d158}
