@@ -1027,3 +1027,20 @@ html.dark .rals-it{border-bottom-color:rgba(255,255,255,.06)}
 html.dark .rals-i-acct{color:#E5C9C4}
 html.dark .rals-i-st{color:#C79A94;background:rgba(255,255,255,.08)}
 html.dark .rals-cnt{color:#C79A94}
+/* 收货行里的「区 / 设备」做成框起来的按钮，加大点击区 */
+.ral-it{flex-wrap:wrap;row-gap:6px}
+.ral-it .ral-jump{display:inline-flex;align-items:center;justify-content:center;min-height:30px;padding:5px 10px;
+  border-radius:9px;border:1px solid rgba(217,48,42,.42);background:#FFF;font-size:12px;font-weight:700;
+  text-decoration:none;color:#B4342C;-webkit-tap-highlight-color:transparent;touch-action:manipulation;
+  box-shadow:0 1px 2px rgba(217,48,42,.08)}
+.ral-it .ral-srv.ral-jump{max-width:44vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ral-it .ral-dev.ral-jump{color:#7A574E;border-color:rgba(122,87,78,.38);background:#FFF9F7}
+.ral-it .ral-jump:active{background:#D9302A;border-color:#D9302A;color:#fff}
+html.dark .ral-it .ral-jump{background:#2A1B1E;border-color:rgba(255,91,76,.45);color:#FF9A90}
+html.dark .ral-it .ral-dev.ral-jump{background:#251A1C;border-color:rgba(255,255,255,.18);color:#E5C9C4}
+html.dark .ral-it .ral-jump:active{background:#FF5B4C;color:#fff}
+/* 「电脑已发」徽标：跟手机端自己的「已复制 N 次」区分开 */
+.ral-sent.ral-sent-pc{color:#C26A0A;background:rgba(255,152,0,.14);border-color:rgba(255,152,0,.42)}
+html.dark .ral-sent.ral-sent-pc{color:#FFC46B;background:rgba(255,152,0,.2);border-color:rgba(255,180,80,.45)}
+/* 复制按钮带次数时稍微拉宽，数字不换行 */
+.ral-grp-cp.has-n{padding-left:7px;padding-right:7px;font-variant-numeric:tabular-nums}
