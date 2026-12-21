@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.12';
+var WEB_VER = '1.1.13';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -450,6 +450,7 @@ function viewGold() {
 
   var h = '';
   h += '<section class="hero hero-gold">';
+  h += '<img class="hero-art" src="gd_hutou.jpg" alt="">';
   h += '<div class="h-head"><div><div class="h-cap">总金币' + eyeHtml('hp_total') + '</div>';
   h += '<div class="h-big">' + (masked('hp_total') ? '＊＊＊＊' : w(totalGold) + '<small>w</small>') + '</div></div>';
   h += '<div class="h-badge' + (profit < 0 ? ' neg' : '') + '">收益 ' + (profit >= 0 ? '+' : '-') + w(Math.abs(profit)) + 'w</div>';
@@ -560,7 +561,7 @@ function viewStat() {
   for (var mi = 0; mi < gs.length; mi++) { if (gs[mi].gold > max) max = gs[mi].gold; }
 
   var h = '';
-  h += '<section class="hero hero-stat"><div class="h-cap">全区总金币</div>';
+  h += '<section class="hero hero-stat"><img class="hero-art" src="gd_longtai.jpg" alt=""><div class="h-cap">全区总金币</div>';
   h += '<div class="h-big">' + w(total) + '<small>w</small></div>';
   h += '<div class="hero-row">';
   h += '<div class="hero-cell"><b>' + all.length + '</b><span>区服</span></div>';
@@ -940,7 +941,7 @@ function viewDev() {
   /* WS 没连上：尝试连 */
   if (!S.devs && S.token) setTimeout(devWsConnect, 30);
 
-  h += '<section class="hero hero-dev"><div class="h-head"><div><div class="h-cap">设备台账' +
+  h += '<section class="hero hero-dev"><img class="hero-art" src="gd_jianxia.jpg" alt=""><div class="h-head"><div><div class="h-cap">设备台账' +
     (WSC.ok ? '' : ' · <span style="color:var(--red)">未连接</span>') + '</div>';
   h += '<div class="h-big">' + st.n + '<small>台</small></div></div>';
   h += '<div class="h-badge">在线 ' + st.on + ' / ' + st.n + '</div></div>';
@@ -3422,6 +3423,8 @@ window.__onBack = function () {
   colInit();
   var tm = location.search.match(/tab=(\w+)/);
   if (tm && TAB_META[tm[1]]) S.tab = tm[1];
+  /* 没登录过（重装/首装）直接落在设置页，免得打开一片连不上 */
+  if (!tm && !S.user && !S.pass) S.tab = 'me';
   var hadCache = loadCache();
   bindEvents();
   render();

@@ -892,3 +892,10 @@ html.dark .rw-chip.on{background:#FF5B4C;border-color:#FF5B4C;color:#fff}
 .rcvx-grp-n{margin-left:auto;flex:0 0 auto}
 html.dark .rcvx-grp-name{color:#f3e6e3}
 html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:rgba(7,193,96,.3)}
+/* 页面英雄卡插画（虎头怪 / 龙太子 / 剑侠客） */
+.hero{position:relative;overflow:hidden}
+.hero-art{position:absolute;right:-10px;top:0;height:100%;width:auto;min-height:100%;object-fit:cover;object-position:right top;
+  opacity:.62;pointer-events:none;z-index:0;
+  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%);
+  mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%)}
+.hero>.h-head,.hero>.h-cap,.hero>.h-big,.hero>.hero-row,.hero>.h-badge{position:relative;z-index:1}
