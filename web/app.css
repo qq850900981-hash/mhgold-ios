@@ -874,3 +874,21 @@ html.dark .rcvx-grp-cp{background:transparent;color:#FF8A7E;border-color:rgba(25
 .rw-cap{vertical-align:middle}
 .ral-st{text-decoration:none}
 .ral-st.tap{color:#D9302A;border-bottom:1px dashed rgba(217,48,42,.45);padding-bottom:1px}
+/* 收货页时效选择条（页内，横向滚动） */
+.rw-bar{display:flex;gap:7px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:2px 2px 10px;margin:0 0 2px}
+.rw-bar::-webkit-scrollbar{display:none}
+.rw-chip{flex:0 0 auto;border:1px solid rgba(217,48,42,.22);background:#fff;color:#8a5a55;font-size:12.5px;font-weight:600;line-height:1;padding:9px 12px;border-radius:13px;white-space:nowrap;font-family:inherit;-webkit-tap-highlight-color:transparent}
+.rw-chip.on{background:#D9302A;border-color:#D9302A;color:#fff;box-shadow:0 3px 10px rgba(217,48,42,.28)}
+.rw-more{border-style:dashed}
+html.dark .rw-chip{background:#2a1f1f;color:#f0c9c4;border-color:rgba(255,91,76,.30)}
+html.dark .rw-chip.on{background:#FF5B4C;border-color:#FF5B4C;color:#fff}
+/* 单人卡片头部：昵称 + 微信号 + 复制 + 微信图标 */
+.rcvx-grp-hd{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.rcvx-grp-name{font-weight:700;font-size:13.5px;color:#3a2b28;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:33%;flex:0 1 auto}
+.rcvx-grp-wx{font-size:11.5px;color:#8f7d78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34%;flex:0 1 auto;background:rgba(7,193,96,.09);border:1px solid rgba(7,193,96,.22);border-radius:8px;padding:2px 6px}
+.rcvx-grp-cp{flex:0 0 auto}
+.rcvx-wxico{flex:0 0 auto;width:26px;height:26px;padding:0;border-radius:8px;border:1px solid rgba(7,193,96,.35);background:rgba(7,193,96,.12);color:#07C160;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+.rcvx-wxico:active{background:rgba(7,193,96,.24)}
+.rcvx-grp-n{margin-left:auto;flex:0 0 auto}
+html.dark .rcvx-grp-name{color:#f3e6e3}
+html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:rgba(7,193,96,.3)}

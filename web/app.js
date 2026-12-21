@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.08';
+var WEB_VER = '1.1.11';
 
 var IS_ANDROID_APP = !!(window.Native && window.Native.ver);
 
@@ -175,6 +175,21 @@ function copyText(txt) {
   try { ok = nat('copy', s) === true; } catch (e) { ok = false; }
   if (!ok) ok = fallbackCopy(s);
   return ok;
+}
+/* 唤起系统分享面板（iOS 原生 share / 安卓 Intent / 浏览器 navigator.share） */
+function shareText(txt) {
+  var s = String(txt == null ? '' : txt);
+  if (!s) return;
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.share) {
+      window.webkit.messageHandlers.share.postMessage(s);
+      return;
+    }
+  } catch (e) {}
+  try {
+    if (typeof Native !== 'undefined' && Native && Native.share) { Native.share(s); return; }
+  } catch (e) {}
+  try { if (navigator.share) { navigator.share({ text: s }).catch(function () {}); } } catch (e) {}
 }
 
 /* ---------------- 网络（走原生 HTTP，避开 CORS） ---------------- */
@@ -2147,7 +2162,7 @@ function rcvParse(text) {
       slots.push({ p: v, q: qn, sex: _qs });
     }
     var _same = false;   /* 「可一号多秒」是口头要求，直接忽略，仍按一价配一个号 */
-    items.push({ srv: name, prices: nums, slots: slots, same: _same, lv: _lvReq });
+    items.push({ srv: name, prices: nums, slots: slots, same: _same, lv: _lvReq, raw: raw });
   }
   return { items: items, time: time };
 }
@@ -2224,7 +2239,7 @@ function rcvMatch(items, who, at) {
       else pick.used = true;
       hit[String(pick.r.acct) + '|' + String(pick.r.dev)] = 1;
       out.push({ id: pick.r.id, dev: pick.r.dev, acct: pick.r.acct, srv: srv, gold: pick.g, best: quotes[k].p, sex: quotes[k].sex || '',
-        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: _sameMode });
+        rn: (pick.r.nick || ''), nick: (who || ''), look: pick.r.look, lv: pick.r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: _sameMode, raw: (it.raw || '') });
     }
     /* slotMode=all：名额不限量，剩下达标的号全部出（老行为） */
     if (O.slotMode === 'all') {
@@ -2241,7 +2256,7 @@ function rcvMatch(items, who, at) {
         if (!_best) continue;
         pool[z].used = true;
         out.push({ id: pool[z].r.id, dev: pool[z].r.dev, acct: pool[z].r.acct, srv: srv, gold: pool[z].g, best: _best, sex: _bsex, rn: (pool[z].r.nick || ''),
-          nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: !!it.same });
+          nick: (who || ''), look: pool[z].r.look, lv: pool[z].r.lv, reqLv: (it.lv || 0), at: at || '', need: quotes.length, same: !!it.same, raw: (it.raw || '') });
       }
     }
     /* slot 模式：每个价都是一个名额（qn 默认 1），上面已一价配一个号；没配到的名额不出，其余号不再补出 */
@@ -2300,14 +2315,26 @@ function rcvTextOut(res) {
   return L.join('\n');
 }
 /* 按收购人聚合：一个人一张卡，卡上有独立复制按钮 */
+var RCV_WX_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M9.1 3.6C5 3.6 1.7 6.4 1.7 9.8c0 1.9 1.1 3.6 2.9 4.7l-.8 2.5 2.9-1.4c.7.2 1.5.3 2.3.3h.5c-.15-.45-.23-.93-.23-1.43 0-3.02 2.98-5.47 6.66-5.47h.5C15.8 6.05 12.75 3.6 9.1 3.6zM6.5 6.4a1.05 1.05 0 110 2.1 1.05 1.05 0 010-2.1zm5.2 0a1.05 1.05 0 110 2.1 1.05 1.05 0 010-2.1z"/><path fill="currentColor" d="M16.1 8.9c-3.4 0-6.15 2.25-6.15 5.02 0 2.77 2.75 5.02 6.15 5.02.72 0 1.42-.1 2.05-.3l2.35 1.16-.65-2.1c1.55-.9 2.5-2.32 2.5-3.78 0-2.77-2.75-5.02-6.25-5.02zm-2.2 2.7a.95.95 0 110 1.9.95.95 0 010-1.9zm4.5 0a.95.95 0 110 1.9.95.95 0 010-1.9z"/></svg>';
+function rcvWxOf(s) {
+  s = String(s || '');
+  var m = s.match(/(?:微信号|微信|weixin|wx号|wx|vx|v信|薇信|威信)\s*[:：]?\s*([A-Za-z0-9_\-]{4,25})/i);
+  if (m) return m[1];
+  m = s.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+  if (m) return m[0];
+  m = s.match(/(?:^|[\s，,、:：|])([A-Za-z][A-Za-z0-9_\-]{4,19})(?=$|[\s，,。、;；|])/);
+  if (m && /[0-9_]/.test(m[1])) return m[1];
+  return '';
+}
 function rcvGroups(res) {
   var H = (res.hits || []).slice();
   var map = {}, order = [], i;
   for (i = 0; i < H.length; i++) {
     var k = String(H[i].nick || res.who || '未署名');
-    if (!map[k]) { map[k] = { who: k, items: [], tot: 0 }; order.push(k); }
+    if (!map[k]) { map[k] = { who: k, items: [], tot: 0, wx: '' }; order.push(k); }
     map[k].items.push(H[i]);
     map[k].tot += (H[i].best || 0);
+    if (!map[k].wx) map[k].wx = rcvWxOf(H[i].raw);
   }
   var arr = [];
   for (i = 0; i < order.length; i++) arr.push(map[order[i]]);
@@ -2322,7 +2349,7 @@ function rcvGroups(res) {
 }
 function rcvGroupText(res, g) {
   var L = [], i;
-  L.push(g.who + ' 可出 ' + g.n + ' 条 · 合计 ' + (Math.round(g.tot * 100) / 100) + 'w');
+  L.push(g.who + (g.wx ? ' 微信 ' + g.wx : '') + ' 可出 ' + g.n + ' 条 · 合计 ' + (Math.round(g.tot * 100) / 100) + 'w');
   if (res.time) L.push('时间：' + res.time);
   if (res.ratio) L.push('比例：' + res.ratio);
   L.push('');
@@ -2353,8 +2380,10 @@ function rcvHTML(res) {
     h += '<div class="rcvx-grp">';
     h += '<div class="rcvx-grp-hd">' +
       '<span class="rcvx-grp-name">' + esc(g.who) + '</span>' +
-      '<span class="rcvx-grp-n">' + g.n + ' 条 · ' + (Math.round(g.tot * 100) / 100) + 'w</span>' +
+      (g.wx ? '<span class="rcvx-grp-wx">' + esc(g.wx) + '</span>' : '') +
       '<button class="rcvx-grp-cp" data-rcvcopy="' + i + '" type="button">复制</button>' +
+      '<button class="rcvx-wxico" data-rcvwx="' + i + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>' +
+      '<span class="rcvx-grp-n">' + g.n + ' 条 · ' + (Math.round(g.tot * 100) / 100) + 'w</span>' +
       '</div>';
     for (j = 0; j < g.items.length; j++) {
       var o = g.items[j];
@@ -2442,6 +2471,7 @@ function saveGold(id, wan) {
 
 function viewRecv() {
   var h = '<div class="rcvx">';
+  h += rwBarHtml();
   h += ralBlock();
   h += '<div class="rcvx-banner"><img class="rcvx-caishen" src="caishen.png" alt="">' +
        '<span class="j1">八</span><span class="j2">方</span><span class="j3">来</span><span class="j4">财</span></div>';
@@ -2490,10 +2520,7 @@ function render() {
   document.body.classList.toggle('recv-skin', S.tab === 'recv');
   $('pageTitle').textContent = TAB_META[S.tab][0];
   var _rwEl = $('recvWin');
-  if (_rwEl) {
-    if (S.tab === 'recv') { _rwEl.innerHTML = recvWinHtml(); _rwEl.style.display = ''; }
-    else { _rwEl.innerHTML = ''; _rwEl.style.display = 'none'; }
-  }
+  if (_rwEl) { _rwEl.innerHTML = ''; _rwEl.style.display = 'none'; }
   $('btnCols').style.display = (S.tab === 'gold' || S.tab === 'stat') ? '' : 'none';
   var subs = {
     gold: S.rows.length ? (S.rows.length + ' 个账号 · ' + (S.stamp ? new Date(S.stamp).toLocaleTimeString() : '')) : '未连接',
@@ -3138,10 +3165,23 @@ function bindEvents() {
       var _gt = rcvGroupText(S._recv, _g);
       if (copyText(_gt)) toast('已复制 · ' + _g.who + ' ' + _g.n + ' 条');
       else showTextSheet('复制失败 · 手动复制', _gt);
+      shareText(_gt);
       return;
     }
-    var _rwb = t.closest ? t.closest('[data-recwin]') : null;
-    if (_rwb) { showRecvWinSheet(); return; }
+    var _rwb = t.closest ? t.closest('[data-rcvwx]') : null;
+    if (_rwb) {
+      if (!S._recv) return;
+      var _wi = parseInt(_rwb.dataset.rcvwx, 10) || 0;
+      var _WG = rcvGroups(S._recv), _wg = _WG[_wi];
+      if (!_wg) return;
+      var _wtxt = _wg.wx || _wg.who;
+      if (copyText(_wtxt)) toast(_wg.wx ? ('已复制微信号 · ' + _wg.wx) : '没收货人微信号，已复制昵称');
+      else showTextSheet('手动复制', _wtxt);
+      shareText(_wtxt);
+      return;
+    }
+    var _rwb2 = t.closest ? t.closest('[data-recwin]') : null;
+    if (_rwb2) { showRecvWinSheet(); return; }
     var _rws = t.closest ? t.closest('[data-recwset]') : null;
     if (_rws) {
       var _v1 = parseFloat(_rws.dataset.recwset) || 3;
@@ -3159,6 +3199,7 @@ function bindEvents() {
       var ro = rcvTextOut(S._recv);
       if (copyText(ro)) toast('已复制');
       else showTextSheet('复制失败 · 手动复制', ro);
+      shareText(ro);
       return;
     }
     if (t.id === 'adGen') {
@@ -4026,7 +4067,8 @@ function ralNorm(u) {
   if (!/\/rcv$/i.test(u) && !/\/live$/i.test(u)) u += '/rcv';
   return u;
 }
-var RAL_LAN = 'http://192.168.3.2:9098';
+var RAL_LAN = 'http://10.31.0.188:9098';
+var RAL_WAN = 'http://router.hgjc.site:9098';
 var RAL_TK = 'a0418cad98d4bc0868f70be10a5c770ec633815deb116b5e';
 function ralDev() {
   var d = '';
@@ -4041,9 +4083,12 @@ function ralDev() {
 }
 function ralCandidates() {
   var arr = String(RAL.url || '').split(/[\s,，]+/).filter(Boolean).map(ralNorm);
-  var fb = ralNorm(RAL_LAN);
-  if (!arr.length) arr = [fb];
-  else if (arr.indexOf(fb) < 0) arr.push(fb);
+  var fb = ralNorm(RAL_LAN), fw = ralNorm(RAL_WAN);
+  if (!arr.length) arr = [fw, fb];
+  else {
+    if (arr.indexOf(fw) < 0) arr.push(fw);
+    if (arr.indexOf(fb) < 0) arr.push(fb);
+  }
   return arr;
 }
 function ralTimeout(ms) {
@@ -4153,9 +4198,7 @@ function ralNotify(fresh) {
       if (copyText(txt)) {
         cp.textContent = '已复制';
         cp.classList.add('ok');
-        try {
-          if (navigator.share) navigator.share({ text: txt }).catch(function () {});
-        } catch (e) {}
+        shareText(txt);
       } else {
         showTextSheet('复制失败 · 手动复制', txt);
       }
@@ -4178,9 +4221,34 @@ function recvWinH() {
   var v = parseFloat(S.recvWin);
   return (v > 0) ? v : 3;
 }
+function recvWinOpts() {
+  return [
+    { v: 0.0833, t: '5 分钟' },
+    { v: 0.1667, t: '10 分钟' },
+    { v: 0.5, t: '30 分钟' },
+    { v: 1, t: '1 小时' },
+    { v: 2, t: '2 小时' },
+    { v: 3, t: '3 小时' },
+    { v: 6, t: '6 小时' },
+    { v: 12, t: '12 小时' },
+    { v: 24, t: '24 小时' }
+  ];
+}
 function recvWinLabel() {
   var v = recvWinH();
-  return '近 ' + (v === Math.floor(v) ? v : v) + ' 小时';
+  if (v < 1) return '近 ' + Math.round(v * 60) + ' 分钟';
+  return '近 ' + (v === Math.floor(v) ? v : (Math.round(v * 10) / 10)) + ' 小时';
+}
+function rwBarHtml() {
+  var cur = recvWinH(), o = recvWinOpts(), h = '<div class="rw-bar">', hit = false, i, on;
+  for (i = 0; i < o.length; i++) {
+    on = Math.abs(o[i].v - cur) < 0.0005;
+    if (on) hit = true;
+    h += '<button class="rw-chip' + (on ? ' on' : '') + '" data-recwset="' + o[i].v + '" type="button">' + o[i].t + '</button>';
+  }
+  h += '<button class="rw-chip rw-more' + (hit ? '' : ' on') + '" data-recwin="1" type="button">' + (hit ? '自定义 ▾' : esc(recvWinLabel()) + ' ▾') + '</button>';
+  h += '</div>';
+  return h;
 }
 function recvWinHtml() {
   return '<button class="rw-cap" data-recwin="1" type="button">' + esc(recvWinLabel()) + '<i>▾</i></button>';
@@ -4197,16 +4265,18 @@ function ralAtTs(at) {
   return ts;
 }
 function showRecvWinSheet() {
-  var cur = recvWinH(), opts = [1, 2, 3, 6, 12, 24], h = '', i;
+  var cur = recvWinH(), opts = recvWinOpts(), h = '', i, on, hit = false;
   h += '<div class="grab"></div><div class="sh-body">';
   h += '<div class="sh-bar"><div class="sh-title">只看多久内的收货</div></div>';
   h += '<div class="rw-opts">';
   for (i = 0; i < opts.length; i++) {
-    h += '<button class="rw-opt' + (opts[i] === cur ? ' on' : '') + '" data-recwset="' + opts[i] + '" type="button">' + opts[i] + ' 小时</button>';
+    on = Math.abs(opts[i].v - cur) < 0.0005;
+    if (on) hit = true;
+    h += '<button class="rw-opt' + (on ? ' on' : '') + '" data-recwset="' + opts[i].v + '" type="button">' + opts[i].t + '</button>';
   }
   h += '</div>';
   h += '<div class="rw-custom"><span>自定义</span>' +
-    '<input id="rwIn" class="rcv-in" type="number" min="0.5" step="0.5" placeholder="填小时数，比如 4" value="' + (opts.indexOf(cur) < 0 ? cur : '') + '">' +
+    '<input id="rwIn" class="rcv-in" type="number" min="1" step="1" placeholder="填小时数，比如 4" value="' + (hit ? '' : (Math.round(cur * 100) / 100)) + '">' +
     '<button class="mini-btn rw-ok" id="rwOk" type="button">确定</button></div>';
   h += '</div>';
   $('sheet').innerHTML = h;

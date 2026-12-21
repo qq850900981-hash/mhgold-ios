@@ -42,6 +42,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
         ucc.add(self, name: "clip")
+        ucc.add(self, name: "share")
         ucc.add(self, name: "voice")
         ucc.add(self, name: "voiceStart")
         ucc.add(self, name: "voiceStop")
@@ -199,6 +200,22 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         if message.name == "voiceStop" { holdStop(); return }
         if message.name == "voice" { holdStart(); return }
         if message.name == "upd" { handleUpd(message.body); return }
+        if message.name == "share" {
+            let t = (message.body as? String) ?? ""
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, !t.isEmpty else { return }
+                let av = UIActivityViewController(activityItems: [t], applicationActivities: nil)
+                if let pop = av.popoverPresentationController {
+                    pop.sourceView = self.view
+                    pop.sourceRect = CGRect(x: self.view.bounds.midX - 1,
+                                            y: self.view.bounds.maxY - 80,
+                                            width: 2, height: 2)
+                    pop.permittedArrowDirections = []
+                }
+                self.present(av, animated: true)
+            }
+            return
+        }
         guard message.name == "clip" else { return }
         let s = UIPasteboard.general.string ?? ""
         js("window.__clip && window.__clip(" + WebVC.jsLiteral(s) + ")")
