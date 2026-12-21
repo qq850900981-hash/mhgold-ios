@@ -24,7 +24,7 @@ var S = {
   devQ: '',
   statQ: '',
   filter: localStorage.getItem(LS.filter) || '全部',
-  limit: 60,
+  limit: 120,
   statSort: 'gold',
   statDesc: 1,
   pickSort: localStorage.getItem('mg_picksort') || 'name',
@@ -431,28 +431,24 @@ function goldListHTML(list, show) {
 
 function itemHTML(r) {
   var dev = String(r.dev || '?');
-  var init = /^\d+$/.test(dev) ? dev : dev.slice(0, 2);
   var srv = r.srv || r.cross || '未知区';
-  var sub = [];
-  if (r.look) sub.push('<span class="tag">' + esc(r.look) + '</span>');
-  if (r.gender) sub.push('<span class="tag gsex">' + esc(r.gender) + '</span>');
-  if (r.school) sub.push(esc(r.school));
-  if (r.lv) sub.push('Lv' + esc(r.lv));
+  var meta = [];
+  if (r.gender) meta.push(esc(r.gender));
+  if (r.lv) meta.push(esc(r.lv) + '级');
+  if (r.school) meta.push(esc(r.school));
   var stc = 'st';
   var stxt = r.status || '—';
-  if (isBad(r)) { var _bd = badDate(r); if (_bd) stxt += ' · ' + _bd; }
+  if (isBad(r)) { var _bd = badDate(r); if (_bd) stxt += ' ' + _bd; }
   if (/运行/.test(stxt)) stc += ' run';
   else if (/完成/.test(stxt)) stc += ' done';
   if (isBad(r)) stc += ' bad';
   return '<div class="item' + (isBad(r) ? ' bad' : '') + '" data-id="' + esc(r.id) + '">' +
-    '<div class="avatar"><b>' + esc(init) + '</b></div>' +
-    '<div class="item-main">' +
-    '<div class="item-t"><span class="devno">' + esc(dev) + '号</span>' +
-    '<span class="srv">' + esc(srv) + '</span>' +
-    (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
-    '<div class="item-s">' + sub.join(' · ') + '</div>' +
-    (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
-    (r.note ? '<div class="item-safe">备注：' + esc(r.note) + '</div>' : '') +
+    '<div class="g-dev">' + esc(dev) + '</div>' +
+    '<div class="g-mid">' +
+    '<div class="g-l1"><span class="g-srv">' + esc(srv) + '</span>' +
+    (r.nick ? '<span class="g-nick">' + esc(r.nick) + '</span>' : '') +
+    (meta.length ? '<span class="g-meta">' + meta.join(' ') + '</span>' : '') + '</div>' +
+    '<div class="g-l2">' + (r.acct ? esc(r.acct) : '—') + (r.note ? ' · ' + esc(r.note) : '') + '</div>' +
     '</div>' +
     '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
     '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
@@ -2929,14 +2925,14 @@ function bindEvents() {
         else { S.goldSort = k; S.goldDesc = (k === 'gold'); }
         localStorage.setItem('mg_gsort', S.goldSort);
         localStorage.setItem('mg_gdesc', S.goldDesc ? '1' : '0');
-        S.limit = 60;
+        S.limit = 120;
         render();
         return;
       }
       if (chip.dataset.filter) {
         S.filter = chip.dataset.filter;
         localStorage.setItem(LS.filter, S.filter);
-        S.limit = 60;
+        S.limit = 120;
         render();
       } else if (chip.dataset.sort) {
         var sk = chip.dataset.sort;
@@ -2967,13 +2963,13 @@ function bindEvents() {
       var f = gc.dataset.gofilter;
       S.filter = (S.filter === f) ? '全部' : f;
       localStorage.setItem(LS.filter, S.filter);
-      S.limit = 60;
+      S.limit = 120;
       render();
       if ($('view').scrollTop > 240) $('view').scrollTop = 240;
       return;
     }
     var more = t.closest ? t.closest('#more') : null;
-    if (more) { S.limit += 60; render(); return; }
+    if (more) { S.limit += 120; render(); return; }
 
     var st = t.closest ? t.closest('.stat-line') : null;
     if (st) { S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
@@ -3126,7 +3122,7 @@ function bindEvents() {
       clearTimeout(inputTimer);
       inputTimer = setTimeout(function () {
         S.q = t.value;
-        S.limit = 60;
+        S.limit = 120;
         var y = view.scrollTop;
         var ls = filtered();
         var lw = $('listWrap');
@@ -3168,7 +3164,7 @@ function bindEvents() {
     if (S.tab !== 'gold') return;
     var more = $('more');
     if (more && view.scrollTop + view.clientHeight > view.scrollHeight - 300) {
-      S.limit += 60;
+      S.limit += 120;
       var y = view.scrollTop;
       view.innerHTML = viewGold();
       view.scrollTop = y;

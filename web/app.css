@@ -208,13 +208,35 @@ html.dark .lsort .lsb.on{color:#FF6B61;border-color:rgba(255,107,97,.45);backgro
 .chip.active{background:var(--ink);color:var(--body);border-color:transparent}
 html.dark .chip.active{background:#fff;color:#111}
 
-/* 列表项 */
+/* 列表项（窄行，同电脑版排版） */
 .item{
-  display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:20px;margin-bottom:9px;
+  display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:10px;margin-bottom:4px;
   background:var(--card);border:.5px solid var(--card-line);
-  box-shadow:0 6px 18px rgba(23,26,40,.07);
+  box-shadow:0 1px 3px rgba(23,26,40,.05);
   transition:transform .14s ease,background .2s ease;
 }
+.g-dev{
+  flex:0 0 30px;min-width:30px;text-align:center;font-size:12px;font-weight:800;
+  color:var(--gold);font-variant-numeric:tabular-nums;letter-spacing:-.3px;
+}
+.g-mid{flex:1 1 0;min-width:0}
+.g-l1{display:flex;align-items:baseline;gap:5px;min-width:0}
+.g-l1 .g-srv{
+  flex:0 0 auto;font-size:12px;font-weight:800;color:var(--red);letter-spacing:-.3px;
+  max-width:42%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.g-l1 .g-nick{
+  flex:0 1 auto;min-width:0;font-size:12.5px;font-weight:700;color:var(--ink);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.g-l1 .g-meta{flex:0 0 auto;font-size:10.5px;font-weight:600;color:var(--ink-3);white-space:nowrap}
+.g-l2{
+  font-size:10.5px;font-weight:600;color:var(--ink-3);line-height:1.35;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.92;
+}
+.item .gold-num{font-size:14px;letter-spacing:-.4px}
+.item .gold-num i{font-size:9.5px}
+.item .st{font-size:9.5px;padding:1px 5px;border-radius:5px}
 .item:active{transform:scale(.985)}
 .dev-card{
   display:flex;align-items:center;gap:12px;padding:13px 14px;border-radius:20px;margin-bottom:9px;
