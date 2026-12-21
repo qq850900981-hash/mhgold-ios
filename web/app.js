@@ -1,6 +1,6 @@
 ﻿/* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.23';
+var WEB_VER = '1.1.26';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -188,7 +188,13 @@ function copyText(txt) {
   return ok;
 }
 /* 唤起系统分享面板（iOS 原生 share / 安卓 Intent / 浏览器 navigator.share） */
+/* iOS（WKWebView）里系统分享对纯文本会报「无法分享的类型」，所以 iOS 只走复制，不调分享 */
+var NO_SHARE = (function () {
+  try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.share) return true; } catch (e) { }
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+})();
 function shareText(txt) {
+  if (NO_SHARE) return;
   var s = String(txt == null ? '' : txt);
   if (!s) return;
   try {
@@ -419,7 +425,7 @@ function devNum(r) {
   return m ? parseInt(m[0], 10) : Number.MAX_SAFE_INTEGER;
 }
 
-/* 从收货卡片点「设备N」跳过来：直接显示电脑版推送的这条号（数字原样，不查后台） */
+/* 从收货卡片点「设备N」跳过来：跟电脑版一样，列出这台设备下的所有号（金币取后台实时值） */
 function snapRow(s) {
   var r = null, i;
   for (i = 0; i < S.rows.length; i++) {
@@ -432,12 +438,25 @@ function snapRow(s) {
   out.dev = s.dev;
   out.acct = s.acct;
   if (s.srv) out.srv = s.srv;
-  out.gold = s.gold;
+  /* 金币用后台实时值；后台还没拉到这个号就先用推送值顶着 */
+  out.gold = r ? (r.gold || 0) : (s.gold || 0);
+  out._live = !!r;
   return out;
+}
+function snapDevRows(d) {
+  var q = String(d == null ? '' : d).trim();
+  var qn = parseInt(q, 10);
+  var arr = S.rows.filter(function (r) {
+    var dv = String(r.dev == null ? '' : r.dev).trim();
+    if (dv === q) return true;
+    return isFinite(qn) && /^\d+$/.test(q) && devNum(r) === qn;
+  });
+  arr.sort(function (a, b) { return devNum(a) - devNum(b) || String(a.srv || '').localeCompare(String(b.srv || ''), 'zh'); });
+  return arr;
 }
 
 function filtered() {
-  if (S.snap) return [snapRow(S.snap)];
+  if (S.snap) return snapDevRows(S.snap.dev);
   var q0 = S.q.trim();
   var _gc = goldCmp(q0);
   var qGold = _gc.min, qGoldMax = _gc.max;
@@ -529,9 +548,15 @@ function viewGold() {
   h += '</div>';
 
   if (S.snap) {
-    h += '<div class="snapbar"><span class="snap-k">电脑版推送</span>' +
-      '<span class="snap-v">设备 ' + esc(String(S.snap.dev == null ? '?' : S.snap.dev)) + (S.snap.srv ? ' · ' + esc(S.snap.srv) : '') +
-      ' · ' + (Math.round((S.snap.gold || 0) / 100) / 100) + 'w</span>' +
+    var _dr = snapDevRows(S.snap.dev);
+    var _dg = 0, _lackN = 0;
+    for (var _di = 0; _di < _dr.length; _di++) {
+      _dg += _dr[_di].gold || 0;
+      if (S.snap.price != null && (_dr[_di].gold || 0) < Number(S.snap.price || 0) * 10000) _lackN++;
+    }
+    h += '<div class="snapbar"><span class="snap-k">设备 ' + esc(String(S.snap.dev == null ? '?' : S.snap.dev)) + '</span>' +
+      '<span class="snap-v">' + (_dr.length ? _dr.length + ' 个号 · 合计 <b>' + (Math.round(_dg / 100) / 100) + 'w</b>' + (_lackN ? ' <span class="snap-bad">' + _lackN + ' 个已低于收 ' + esc(String(S.snap.price)) + 'w</span>' : '') : '后台正拉这台设备…') +
+      '</span>' +
       '<button class="snap-x" data-snapclear="1" type="button">显示全部</button></div>';
   }
 
@@ -2608,6 +2633,7 @@ function render() {
   else if (S.tab === 'dev') v.innerHTML = viewDev();
   else if (S.tab === 'recv') v.innerHTML = viewRecv();
   else v.innerHTML = viewMe();
+  try { if (typeof drawSheet === 'function') drawSheet(); } catch (e) { }
 
   document.body.classList.toggle('recv-skin', S.tab === 'recv');
   /* 时效筛选层只属于收货页：切到别的页立刻收掉，并保证遮罩与弹层状态一致 */
@@ -3232,10 +3258,11 @@ function bindEvents() {
     if (st) { S.snap = null; S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
 
     /* 收货页卡片：点区服 / 设备 跳到金币列表筛选 */
-    var sa = t.closest ? t.closest('[data-gosrv]') : null;
-    if (sa) { S.snap = null; S.q = sa.getAttribute('data-gosrv'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render(); return; }
-    var sd = t.closest ? t.closest('[data-ralit]') : null;
-    if (sd) { ralJumpIt(sd.getAttribute('data-ralit')); return; }
+    var sa = t.closest ? t.closest('[data-ralzone]') : null;
+    if (sa) { ralOpenSheet('srv', sa.getAttribute('data-ralzone'), Number(sa.getAttribute('data-ralprice') || 0)); return; }
+    var sd = t.closest ? t.closest('[data-raldev]') : null;
+    if (sd) { ralOpenSheet('dev', sd.getAttribute('data-raldev'), Number(sd.getAttribute('data-ralprice') || 0)); return; }
+    if (t.closest ? t.closest('[data-ralclose]') : null) { ralCloseSheet(); return; }
     if (t.closest ? t.closest('[data-snapclear]') : null) { S.snap = null; S.q = ''; render(); return; }
 
     if (t.id === 'rcvRun') {
@@ -4582,9 +4609,9 @@ function ralBlock() {
       RALIT[_gi + '_' + _jj] = { it: it, who: _g.who, wx: _g.wx };
       h += '<div class="ral-it">' +
         '<span class="ral-idx">' + (_jj + 1) + '.</span>' +
-        '<button class="ral-srv ral-jump" data-gosrv="' + esc(it.srv || '') + '" type="button">' + esc(it.srv || '') + '</button>' +
+        '<button class="ral-srv ral-jump" data-ralzone="' + esc(it.srv || '') + '" data-ralprice="' + esc(String(it.price == null ? '' : it.price)) + '" type="button">' + esc(it.srv || '') + '</button>' +
         '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
-        '<button class="ral-dev ral-jump" data-ralit="' + _gi + '_' + _jj + '" type="button">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</button>' +
+        '<button class="ral-dev ral-jump" data-raldev="' + esc(String(it.dev == null ? '' : it.dev)) + '" data-ralprice="' + esc(String(it.price == null ? '' : it.price)) + '" type="button">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</button>' +
         '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
         '<span class="ral-at">' + esc(it.at || '') + '</span>' +
         '</div>';
@@ -4596,49 +4623,89 @@ function ralBlock() {
   RAL._g = GG;
   return h;
 }
-/* 点「设备 N」：直接把电脑端推送的这条号原样弹出（不查后台、不自己匹配） */
+/* 出货队列里点「设备 / 区」：当场弹二级卡片，列这台设备 / 这个区的所有库存（后台实时） */
 var RALIT = {};
-function ralOpenIt(uid) {
-  var o = RALIT[uid];
-  if (!o) return;
-  var it = o.it || {};
-  var old = document.getElementById('ralSheet');
-  if (old && old.parentNode) old.parentNode.removeChild(old);
-  var gold = (Math.round((it.gold || 0) / 100) / 100) + 'w';
-  var h = '<div class="rals-mask" data-ralsclose="1"></div>' +
-    '<div class="rals-body">' +
-    '<div class="rals-hd"><b>' + esc(it.srv || '') + ' · 设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</b>' +
-    '<button class="rals-x" data-ralsclose="1" type="button">✕</button></div>' +
-    '<div class="rals-row"><span>账号</span><b>' + esc(it.acct || '—') + '</b></div>' +
-    '<div class="rals-row"><span>金币</span><b class="rals-gold">' + gold + '</b></div>' +
-    '<div class="rals-row"><span>收货价</span><b>' + esc(String(it.price == null ? '' : it.price)) + 'w</b></div>' +
-    '<div class="rals-row"><span>收货人</span><b>' + esc(o.who || '') + (o.wx ? ' · ' + esc(o.wx) : '') + '</b></div>' +
-    '<div class="rals-row"><span>时间</span><b>' + esc(it.at || '') + '</b></div>' +
-    '<div class="rals-btns">' +
-    '<button class="rals-b1" data-ralscopy="' + esc(uid) + '" type="button">复制账号</button>' +
-    '<button class="rals-b2" data-ralsgo="' + esc(uid) + '" type="button">去金币列表找这个号</button>' +
-    '</div></div>';
-  var d = document.createElement('div');
-  d.className = 'rals-wrap';
-  d.id = 'ralSheet';
-  d.innerHTML = h;
-  document.body.appendChild(d);
-  setTimeout(function () { d.classList.add('on'); }, 16);
+var SHEET = null;   /* {kind:'dev'|'srv', key, price} */
+
+function sheetRows() {
+  if (!SHEET) return [];
+  var k = String(SHEET.key == null ? '' : SHEET.key).trim();
+  var arr;
+  if (SHEET.kind === 'dev') {
+    var qn = parseInt(k, 10);
+    arr = S.rows.filter(function (r) {
+      var dv = String(r.dev == null ? '' : r.dev).trim();
+      if (dv === k) return true;
+      return /^\d+$/.test(k) && isFinite(qn) && devNum(r) === qn;
+    });
+  } else {
+    arr = S.rows.filter(function (r) { return String(r.srv == null ? '' : r.srv).trim() === k; });
+  }
+  arr.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  return arr;
 }
-function ralJumpIt(uid) {
-  var o = RALIT[uid];
-  if (!o) return;
-  var it = o.it || {};
-  S.snap = { dev: it.dev, acct: it.acct, srv: it.srv, gold: it.gold };
-  S.q = ''; S.filter = '全部'; S.tab = 'gold'; S.limit = 200; S.goldSort = 'dev'; S.goldDesc = false;
-  render();
-  try { var v = document.getElementById('view'); if (v) v.scrollTop = 0; } catch (e) { }
+
+function sheetHtml() {
+  if (!SHEET) return '';
+  var rows = sheetRows();
+  var tot = 0, i;
+  for (i = 0; i < rows.length; i++) tot += rows[i].gold || 0;
+  var title = SHEET.kind === 'dev' ? ('设备 ' + esc(String(SHEET.key == null ? '?' : SHEET.key))) : esc(String(SHEET.key || ''));
+  var h = '<div class="rals-mask" data-ralsclose="1"></div><div class="rals-body">' +
+    '<div class="rals-hd"><b>' + title + '</b>' +
+    '<span class="rals-cnt">' + rows.length + ' 个号 · 合计 ' + (Math.round(tot / 100) / 100) + 'w</span>' +
+    '<button class="rals-x" data-ralsclose="1" type="button">✕</button></div>';
+  if (!rows.length) {
+    h += '<div class="rals-empty">' + (S.token || S.rows.length ? '后台里没有这台设备 / 这个区的号' : '正在拉后台数据…') + '</div>';
+  } else {
+    h += '<div class="rals-list">';
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i], g = Math.round((r.gold || 0) / 100) / 100;
+      var bad = isBad(r);
+      h += '<div class="rals-it' + (bad ? ' bad' : '') + '">' +
+        '<span class="rals-i-srv">' + esc(String(r.srv || r.cross || '—')) + '</span>' +
+        '<span class="rals-i-acct">' + esc(String(r.acct || '')) + '</span>' +
+        '<span class="rals-i-gold">' + g + 'w</span>' +
+        '<span class="rals-i-st">' + esc(String(r.status || '')) + '</span></div>';
+    }
+    h += '</div>';
+  }
+  h += '<div class="rals-btns"><button class="rals-b1" data-ralsclose="1" type="button">关闭</button></div>';
+  h += '</div>';
+  return h;
+}
+
+function drawSheet() {
+  var old = document.getElementById('ralSheet');
+  if (!SHEET) {
+    if (old) { old.classList.remove('on'); setTimeout(function () { if (old.parentNode) old.parentNode.removeChild(old); }, 190); }
+    return;
+  }
+  if (!old) {
+    var d = document.createElement('div');
+    d.className = 'rals-wrap';
+    d.id = 'ralSheet';
+    d.innerHTML = sheetHtml();
+    document.body.appendChild(d);
+    setTimeout(function () { d.classList.add('on'); }, 16);
+    return;
+  }
+  old.innerHTML = sheetHtml();
+}
+
+function ralOpenSheet(kind, key, price) {
+  SHEET = { kind: kind, key: key, price: price };
+  drawSheet();
+  ralRefreshSoon(0);
+}
+
+function ralRefreshSoon(n) {
+  if (busy) { if ((n || 0) < 10) setTimeout(function () { ralRefreshSoon((n || 0) + 1); }, 700); return; }
+  refresh(true);
 }
 function ralCloseSheet() {
-  var s = document.getElementById('ralSheet');
-  if (!s) return;
-  s.classList.remove('on');
-  setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 190);
+  SHEET = null;
+  drawSheet();
 }
 /* 卡片左右滑：左滑出「已出货」，右滑出「已发送」 */
 var _swp = { el: null, wrap: null, x0: 0, y0: 0, dx: 0, lock: 0 };
@@ -4710,23 +4777,6 @@ document.addEventListener('click', function (ev) {
   if (!t || !t.closest) return;
   if (t.closest('#ralBar .ral-x')) { var b = $('ralBar'); if (b) b.remove(); ev.stopPropagation(); return; }
   if (t.closest('[data-ralsclose]')) { ralCloseSheet(); ev.stopPropagation(); return; }
-  var _rsc = t.closest('[data-ralscopy]');
-  if (_rsc) {
-    var _o0 = RALIT[_rsc.getAttribute('data-ralscopy')];
-    if (_o0) { copyText((_o0.it && _o0.it.acct) || ''); toast('已复制账号'); }
-    ev.stopPropagation(); return;
-  }
-  var _rsg = t.closest('[data-ralsgo]');
-  if (_rsg) {
-    var _o1 = RALIT[_rsg.getAttribute('data-ralsgo')];
-    ralCloseSheet();
-    if (_o1 && _o1.it) {
-      S.q = String((_o1.it.acct && String(_o1.it.acct).trim()) || (_o1.it.dev == null ? '' : _o1.it.dev));
-      S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render();
-      if (!filtered().length) refresh(true);
-    }
-    ev.stopPropagation(); return;
-  }
   if (t.closest('#ralBar')) { ralOpenRecv(); return; }
   var _rnb = t.closest('[data-ralwho]');
   if (_rnb) {

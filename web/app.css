@@ -1003,3 +1003,27 @@ html.dark .rals-b1{background:transparent;color:#FF8A7E;border-color:rgba(255,91
 html.dark .snapbar{background:rgba(255,91,76,.12);border-color:rgba(255,91,76,.3)}
 html.dark .snap-v{color:#E5C9C4}
 html.dark .snap-x{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
+/* 跳过来后：实时/推送对照 */
+.snapbar.lack{background:rgba(217,48,42,.12);border-color:rgba(217,48,42,.42)}
+.snap-v b{color:#D9302A;font-weight:800;font-variant-numeric:tabular-nums}
+.snap-old{color:#A08B80}
+.snap-bad{color:#fff;background:#D9302A;border-radius:6px;padding:1px 5px;font-size:10.5px;white-space:nowrap}
+html.dark .snap-v b{color:#FF7A6E}
+html.dark .snap-old{color:#C79A94}
+/* 二级卡片：设备 / 区 的所有库存，可内部滑动 */
+.rals-cnt{margin-left:auto;font-size:11.5px;color:#A08B80;white-space:nowrap}
+.rals-empty{padding:18px 0;text-align:center;font-size:12.5px;color:#A08B80}
+.rals-list{max-height:56vh;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;
+  border-top:1px solid rgba(58,42,37,.07);margin-top:2px}
+.rals-it{display:flex;align-items:center;gap:8px;padding:9px 2px;border-bottom:1px solid rgba(58,42,37,.06)}
+.rals-i-srv{flex:0 0 84px;font-size:12px;font-weight:700;color:#B4342C;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rals-i-acct{flex:1;font-size:11.5px;color:#7A5B52;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rals-i-gold{flex:0 0 auto;font-size:13px;font-weight:800;color:#D9302A;font-variant-numeric:tabular-nums}
+.rals-i-st{flex:0 0 auto;font-size:10.5px;color:#8A6F63;background:rgba(58,42,37,.06);border-radius:6px;padding:2px 5px;white-space:nowrap}
+.rals-it.bad{background:rgba(217,48,42,.06)}
+.rals-it.bad .rals-i-st{color:#fff;background:#D9302A}
+html.dark .rals-list{border-top-color:rgba(255,255,255,.08)}
+html.dark .rals-it{border-bottom-color:rgba(255,255,255,.06)}
+html.dark .rals-i-acct{color:#E5C9C4}
+html.dark .rals-i-st{color:#C79A94;background:rgba(255,255,255,.08)}
+html.dark .rals-cnt{color:#C79A94}
