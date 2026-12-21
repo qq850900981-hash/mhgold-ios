@@ -901,7 +901,7 @@ html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:
 .hero>.h-head,.hero>.h-cap,.hero>.h-big,.hero>.hero-row,.hero>.h-badge{position:relative;z-index:1}
 /* 收货页：实时命中按人分卡（一人一张，卡头昵称+微信号+复制+微信） */
 .ral-glist{display:flex;flex-direction:column;gap:8px;padding-bottom:6px;max-height:58vh;overflow:auto;-webkit-overflow-scrolling:touch}
-.ral-grp{border:1px solid rgba(217,48,42,.18);border-radius:14px;background:rgba(255,255,255,.78);padding:8px 9px}
+.ral-grp{border:1px solid rgba(217,48,42,.18);border-radius:14px;background:#FFF;padding:8px 9px}
 .ral-grp-hd{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .ral-grp-name{font-size:13.5px;font-weight:700;color:#3A2A25;max-width:36%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ral-grp-wx{font-size:11.5px;color:#0B8F4D;background:rgba(7,193,96,.10);border:1px solid rgba(7,193,96,.24);border-radius:8px;padding:2px 6px;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -912,7 +912,7 @@ html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:
 .ral-grp-n{margin-left:auto;font-size:11px;color:#A08B80;white-space:nowrap;flex:0 0 auto}
 .ral-idx{opacity:.5;font-size:10.5px;flex:0 0 auto}
 .ral-grp .ral-it{background:rgba(217,48,42,.045)}
-html.dark .ral-grp{background:rgba(255,255,255,.05);border-color:rgba(255,91,76,.24)}
+html.dark .ral-grp{background:#22181A;border-color:rgba(255,91,76,.24)}
 html.dark .ral-grp-name{color:#F3E6E3}
 html.dark .ral-grp-wx{color:#A9D9BE;background:rgba(7,193,96,.16);border-color:rgba(7,193,96,.32)}
 html.dark .ral-grp-cp{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
@@ -951,14 +951,20 @@ html.dark .ral-sum-v{color:#C79A94}
 html.dark .ral-srv.ral-jump{color:#FF9A90}
 html.dark .ral-dev.ral-jump{color:#C79A94}
 /* 收货卡左右滑：左滑已出货 / 右滑已发送 */
-.ral-grpwrap{position:relative;border-radius:14px;overflow:hidden;background:#E9DED8}
+.ral-grpwrap{position:relative;border-radius:14px;overflow:hidden;background:#E9DED8;touch-action:pan-y}
 .ral-act{position:absolute;top:0;bottom:0;width:88px;border:0;padding:0;font-size:12.5px;font-weight:700;
   color:#fff;display:flex;align-items:center;justify-content:center;letter-spacing:.5px;z-index:1}
 .ral-act-sent{left:0;background:#07C160}
 .ral-act-del{right:0;background:#D9302A}
-.ral-grp{position:relative;z-index:2;transition:transform .22s cubic-bezier(.2,.8,.3,1);will-change:transform}
+.ral-grp{position:relative;z-index:2;background:#FFF;transition:transform .22s cubic-bezier(.2,.8,.3,1);touch-action:pan-y}
 .ral-grp.swiping{transition:none}
 .ral-sent{flex:0 0 auto;font-size:10.5px;font-weight:700;color:#07C160;background:rgba(7,193,96,.12);
   border:1px solid rgba(7,193,96,.4);border-radius:7px;padding:2px 6px;white-space:nowrap}
 html.dark .ral-grpwrap{background:#2A1B1E}
+html.dark .ral-grp{background:#22181A}
+.ral-act{opacity:0;transition:opacity .18s}
+.ral-sortb{flex:0 0 auto;border:1px solid rgba(217,48,42,.4);background:#FFF;color:#D9302A;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:9px;letter-spacing:.2px}
+.ral-grpwrap.open .ral-act{opacity:1}
+.ral-sortb i{font-style:normal;font-size:9px;margin-left:3px;opacity:.85}
+html.dark .ral-sortb{background:#2A1B1E;color:#FF7A6E;border-color:rgba(255,91,76,.35)}
 html.dark .ral-sent{color:#5FE39B;background:rgba(7,193,96,.18);border-color:rgba(7,193,96,.45)}

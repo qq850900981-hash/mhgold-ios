@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.15';
+var WEB_VER = '1.1.16';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -73,6 +73,7 @@ var S = {
   ralRatio: localStorage.getItem('ms_ral_ratio') || '11000',
   ralSold: (function () { try { return JSON.parse(localStorage.getItem('mg_ral_sold') || '{}') || {}; } catch (e) { return {}; } })(),
   ralSent: (function () { try { return JSON.parse(localStorage.getItem('mg_ral_sent') || '{}') || {}; } catch (e) { return {}; } })(),
+  ralDesc: (function () { return localStorage.getItem('mg_raldesc') === '0' ? 0 : 1; })(),
   recvWin: parseFloat(localStorage.getItem('mg_recvwin')) || 3,
   asstQ: '', asstText: '', asstActs: [],
   _recv: null
@@ -4464,8 +4465,11 @@ function ralGroups(its) {
   }
   var out = [];
   for (i = 0; i < order.length; i++) out.push(map[order[i]]);
-  /* 单卡金币从大到小 */
-  out.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+  /* 单卡金币排序（默认从大到小） */
+  out.sort(function (a, b) {
+    var d = (b.gold || 0) - (a.gold || 0);
+    return S.ralDesc ? d : -d;
+  });
   return out;
 }
 function ralW(n) {
@@ -4516,7 +4520,8 @@ function ralBlock() {
   var GG = ralGroups(its);
   var _tg = 0, _tn = 0;
   for (var _gi0 = 0; _gi0 < GG.length; _gi0++) { _tg += (GG[_gi0].gold || 0); _tn += GG[_gi0].items.length; }
-  h += '<div class="ral-sum"><span class="ral-sum-k">金币从大到小</span>' +
+  h += '<div class="ral-sum">' +
+    '<button class="ral-sortb tap" data-ralsort="1" type="button">金币<i>' + (S.ralDesc ? '▼' : '▲') + '</i></button>' +
     '<span class="ral-sum-v">' + _tn + ' 条 · ' + GG.length + ' 人 · 合计 ' + (Math.round(_tg / 100) / 100).toFixed(2) + 'w</span></div>';
   h += '<div class="ral-glist">';
   for (var _gi = 0; _gi < GG.length; _gi++) {
@@ -4554,7 +4559,7 @@ function ralBlock() {
   return h;
 }
 /* 卡片左右滑：左滑出「已出货」，右滑出「已发送」 */
-var _swp = { el: null, x0: 0, y0: 0, dx: 0, lock: 0 };
+var _swp = { el: null, wrap: null, x0: 0, y0: 0, dx: 0, lock: 0 };
 document.addEventListener('touchstart', function (ev) {
   var t = ev.target;
   if (!t || !t.closest) return;
@@ -4563,21 +4568,28 @@ document.addEventListener('touchstart', function (ev) {
   var g = w.querySelector('.ral-grp');
   if (!g) return;
   var p = ev.touches[0];
-  _swp.el = g; _swp.x0 = p.clientX; _swp.y0 = p.clientY; _swp.dx = 0; _swp.lock = 0;
+  _swp.el = g; _swp.wrap = w; _swp.x0 = p.clientX; _swp.y0 = p.clientY; _swp.dx = 0; _swp.lock = 0;
   g.classList.add('swiping');
   /* 其他已经滑开的卡复位 */
   try {
-    var others = document.querySelectorAll('.ral-grp');
-    for (var oi = 0; oi < others.length; oi++) if (others[oi] !== g) others[oi].style.transform = 'translateX(0)';
+    var wraps = document.querySelectorAll('.ral-grpwrap.open');
+    for (var oi = 0; oi < wraps.length; oi++) {
+      if (wraps[oi] === w) continue;
+      wraps[oi].classList.remove('open');
+      var og = wraps[oi].querySelector('.ral-grp');
+      if (og) og.style.transform = 'translateX(0)';
+    }
   } catch (e) {}
 }, { passive: true });
 document.addEventListener('touchmove', function (ev) {
   if (!_swp.el) return;
   var p = ev.touches[0];
   var dx = p.clientX - _swp.x0, dy = p.clientY - _swp.y0;
+  var ax = Math.abs(dx), ay = Math.abs(dy);
   if (!_swp.lock) {
-    if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
-    _swp.lock = Math.abs(dx) > Math.abs(dy) * 1.25 ? 1 : 2;
+    if (ax < 10 && ay < 10) return;
+    /* 只有明显横向才接管，纵向一律交给页面滚动 */
+    _swp.lock = (ax > 14 && ax > ay * 1.8) ? 1 : 2;
   }
   if (_swp.lock !== 1) return;
   if (ev.cancelable) ev.preventDefault();
@@ -4587,12 +4599,28 @@ document.addEventListener('touchmove', function (ev) {
 }, { passive: false });
 document.addEventListener('touchend', function () {
   if (!_swp.el) return;
-  var g = _swp.el, d = _swp.dx;
-  _swp.el = null;
+  var g = _swp.el, w = _swp.wrap, d = _swp.dx;
+  _swp.el = null; _swp.wrap = null;
   g.classList.remove('swiping');
-  if (d <= -46) g.style.transform = 'translateX(-88px)';
-  else if (d >= 46) g.style.transform = 'translateX(88px)';
-  else g.style.transform = 'translateX(0)';
+  if (d <= -46) { g.style.transform = 'translateX(-88px)'; if (w) w.classList.add('open'); }
+  else if (d >= 46) { g.style.transform = 'translateX(88px)'; if (w) w.classList.add('open'); }
+  else { g.style.transform = 'translateX(0)'; if (w) w.classList.remove('open'); }
+}, { passive: true });
+/* 点卡片其他位置把滑开的收回去 */
+document.addEventListener('touchstart', function (ev) {
+  var t = ev.target;
+  if (!t || !t.closest) return;
+  if (t.closest('.ral-act')) return;
+  try {
+    var wraps = document.querySelectorAll('.ral-grpwrap.open');
+    for (var oi = 0; oi < wraps.length; oi++) {
+      var w = wraps[oi];
+      if (w.contains(t)) continue;
+      w.classList.remove('open');
+      var og = w.querySelector('.ral-grp');
+      if (og) og.style.transform = 'translateX(0)';
+    }
+  } catch (e) {}
 }, { passive: true });
 
 document.addEventListener('click', function (ev) {
@@ -4607,7 +4635,13 @@ document.addEventListener('click', function (ev) {
     ev.stopPropagation();
     return;
   }
-  var _rxb = t.closest('[data-ralwxt]');
+    if (t.closest && t.closest('[data-ralsort]')) {
+      S.ralDesc = S.ralDesc ? 0 : 1;
+      try { localStorage.setItem('mg_raldesc', S.ralDesc ? '1' : '0'); } catch (e) {}
+      render();
+      return;
+    }
+    var _rxb = t.closest('[data-ralwxt]');
   if (_rxb) { ev.stopPropagation(); return; }
   var _del = t.closest('[data-raldel]');
   if (_del) {
