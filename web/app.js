@@ -1,5 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
+var WEB_VER = '1.1.08';
 
 var IS_ANDROID_APP = !!(window.Native && window.Native.ver);
 
@@ -18,6 +19,7 @@ var S = {
   theme: localStorage.getItem(LS.theme) || 'auto',
   token: '',
   rows: [],
+  zoneMap: {},
   stamp: 0,
   tab: 'gold',
   q: '',
@@ -62,6 +64,7 @@ var S = {
   recvText: localStorage.getItem(LS.rcvT) || '',
   recvWho: localStorage.getItem(LS.rcvW) || '',
   recvRatio: localStorage.getItem(LS.rcvR) || '',
+  recvWin: parseFloat(localStorage.getItem('mg_recvwin')) || 3,
   asstQ: '', asstText: '', asstActs: [],
   _recv: null
 };
@@ -215,8 +218,50 @@ function fetchAll() {
   return { rows: out, total: count || out.length };
 }
 
-function norm(row) {
-  var d = row.Data || {};
+/* 绑定数据里的「换号数据」历史：历史=账号=1=区名=1，用来给后台服务器字段为空的号补真实区名 */
+function fetchZoneMap() {
+  var known = {}, i0;
+  for (i0 = 0; i0 < S.rows.length; i0++) {
+    var s0 = String((S.rows[i0] || {}).srv || '').trim();
+    if (s0) known[s0] = 1;
+  }
+  var map = {}, page = 1;
+  while (page <= 10) {
+    var r = postJSON('/user/admin/operate/data/v2/getProjectData', {
+      ProjectName: '绑定数据', cdkeyIndex: -1, pageNo: page, pageSize: 1000,
+      sortType: 1, sortField: 'Data.设备名.value', queryOptionList: { '绑定数据': [] },
+      queryOptionList2: {}, queryOptions: [], statsList: []
+    });
+    if (r.code !== 200) break;
+    var lst = r.list || [];
+    for (var i = 0; i < lst.length; i++) {
+      var txt = String(((lst[i].Data || {})['换号数据'] || {}).value || '');
+      var lines = txt.split(/\r?\n/);
+      for (var j = 0; j < lines.length; j++) {
+        var p = String(lines[j]).trim().split('=');
+        if (p[0] !== '历史' || p.length < 4) continue;
+        var acct = String(p[1] || '').trim(), srv = String(p[3] || '').trim();
+        /* 只认真实区名（必须在已出现的区名里），「已有角色」这类页面文字直接丢弃 */
+        if (acct && srv && known[srv]) map[acct] = srv;
+      }
+    }
+    if (lst.length < 1000) break;
+    page++;
+  }
+  return map;
+}
+
+/* 真实区名：服务器字段 → 绑定数据换号历史；都没有就返回空，不编造 */
+function zoneOf(r) {
+  var s = String((r && r.srv) || '').trim();
+  if (s) return s;
+  var m = S.zoneMap || {};
+  var a = String((r && r.acct) || '').trim();
+  if (a && m[a]) return m[a];
+  return '';
+}
+
+function norm(row) {  var d = row.Data || {};
   function v(k) {
     var o = d[k];
     if (!o) return '';
@@ -383,7 +428,7 @@ function viewGold() {
   var show = list.slice(0, S.limit);
 
   var h = '';
-  h += '<section class="hero">';
+  h += '<section class="hero hero-gold">';
   h += '<div class="h-head"><div><div class="h-cap">总金币' + eyeHtml('hp_total') + '</div>';
   h += '<div class="h-big">' + (masked('hp_total') ? '＊＊＊＊' : w(totalGold) + '<small>w</small>') + '</div></div>';
   h += '<div class="h-badge' + (profit < 0 ? ' neg' : '') + '">收益 ' + (profit >= 0 ? '+' : '-') + w(Math.abs(profit)) + 'w</div>';
@@ -431,7 +476,7 @@ function goldListHTML(list, show) {
 
 function itemHTML(r) {
   var dev = String(r.dev || '?');
-  var srv = r.srv || r.cross || '未知区';
+  var srv = zoneOf(r);
   var meta = [];
   if (r.gender) meta.push(esc(r.gender));
   if (r.lv) meta.push(esc(r.lv) + '级');
@@ -448,7 +493,7 @@ function itemHTML(r) {
     '<div class="g-l1"><span class="g-srv">' + esc(srv) + '</span>' +
     (r.nick ? '<span class="g-nick">' + esc(r.nick) + '</span>' : '') +
     (meta.length ? '<span class="g-meta">' + meta.join(' ') + '</span>' : '') + '</div>' +
-    '<div class="g-l2">' + (r.acct ? esc(r.acct) : '—') + (r.note ? ' · ' + esc(r.note) : '') + '</div>' +
+    '<div class="g-l2">' + (r.acct ? esc(r.acct) : '—') + (r.note ? ' <span class="g-note">' + esc(r.note) + '</span>' : '') + '</div>' +
     '</div>' +
     '<div class="item-r"><div class="gold-num" data-goldrow="' + esc(r.id) + '">' + w(r.gold) + '<i>w</i></div>' +
     '<div class="' + stc + '">' + esc(stxt) + '</div></div>' +
@@ -460,7 +505,8 @@ function groupStat() {
   var m = {};
   for (var i = 0; i < S.rows.length; i++) {
     var r = S.rows[i];
-    var k = r.srv || '未知区';
+    var k = zoneOf(r);
+    if (!k) continue;   /* 没有真实区名的号不参与按区汇总，不生成「未知区」 */
     if (!m[k]) m[k] = { name: k, n: 0, gold: 0, profit: 0, run: 0, bad: 0, max: 0 };
     var g = m[k];
     g.n++;
@@ -485,7 +531,7 @@ function groupStat() {
 function viewStat() {
   var all = groupStat();
   var total = 0, n = S.rows.length;
-  for (var i = 0; i < all.length; i++) total += all[i].gold;
+  for (var i0 = 0; i0 < S.rows.length; i0++) total += S.rows[i0].gold || 0;
 
   var sq = (S.statQ || '').trim().toLowerCase();
   var gs = sq ? all.filter(function (g) { return String(g.name).toLowerCase().indexOf(sq) >= 0; }) : all;
@@ -493,7 +539,7 @@ function viewStat() {
   for (var mi = 0; mi < gs.length; mi++) { if (gs[mi].gold > max) max = gs[mi].gold; }
 
   var h = '';
-  h += '<section class="hero"><div class="h-cap">全区总金币</div>';
+  h += '<section class="hero hero-stat"><div class="h-cap">全区总金币</div>';
   h += '<div class="h-big">' + w(total) + '<small>w</small></div>';
   h += '<div class="hero-row">';
   h += '<div class="hero-cell"><b>' + all.length + '</b><span>区服</span></div>';
@@ -873,7 +919,7 @@ function viewDev() {
   /* WS 没连上：尝试连 */
   if (!S.devs && S.token) setTimeout(devWsConnect, 30);
 
-  h += '<section class="hero"><div class="h-head"><div><div class="h-cap">设备台账' +
+  h += '<section class="hero hero-dev"><div class="h-head"><div><div class="h-cap">设备台账' +
     (WSC.ok ? '' : ' · <span style="color:var(--red)">未连接</span>') + '</div>';
   h += '<div class="h-big">' + st.n + '<small>台</small></div></div>';
   h += '<div class="h-badge">在线 ' + st.on + ' / ' + st.n + '</div></div>';
@@ -984,7 +1030,7 @@ function openDevDetail(key) {
     for (var j = 0; j < rows.length; j++) {
       var r = rows[j];
       h += '<div class="kv drakv" data-id="' + esc(r.id) + '">' +
-        '<span class="kk">' + esc(r.srv || r.cross || '未知区') + ' · ' + esc(r.acct || '') + '</span>' +
+        '<span class="kk">' + (zoneOf(r) ? esc(zoneOf(r)) + ' · ' : '') + esc(r.acct || '') + '</span>' +
         '<span class="vv">' + w(r.gold) + 'w <em style="font-style:normal;color:var(--ink-3);font-weight:500">' + esc(r.status || '') + '</em></span></div>';
     }
   }
@@ -1111,7 +1157,7 @@ function openDevSheet(dev) {  var ds = devGroups();
   for (var j = 0; j < rows.length; j++) {
     var r = rows[j];
     h += '<div class="kv drakv" data-id="' + esc(r.id) + '">' +
-      '<span class="kk">' + esc(r.srv || r.cross || '未知区') + ' · ' + esc(r.acct || '') + '</span>' +
+      '<span class="kk">' + (zoneOf(r) ? esc(zoneOf(r)) + ' · ' : '') + esc(r.acct || '') + '</span>' +
       '<span class="vv">' + w(r.gold) + 'w <em style="font-style:normal;color:var(--ink-3);font-weight:500">' + esc(r.status || '') + '</em></span></div>';
   }
   h += '</div>';
@@ -1274,7 +1320,8 @@ function updCheck() {
     if (b) { b.disabled = false; b.textContent = '检查更新'; }
     if (!info) { updStatus('暂未发布更新包（当前 v' + updLocalVer() + '）'); return; }
     var lv = updLocalVer();
-    if (updCmp(info.version, lv) <= 0) { updStatus('当前已是最新版本 v' + lv, '#2e7d32'); return; }
+    var cur = updCmp(WEB_VER, lv) > 0 ? WEB_VER : lv;
+    if (updCmp(info.version, cur) <= 0) { updStatus('当前已是最新版本 v' + cur, '#2e7d32'); return; }
     UPD_STATE.info = info;
     updStatus('发现新版本 v' + info.version + (info.notes ? '：' + info.notes.slice(0, 120) : ''), '#1565c0');
     updSetBtn('btnDoUpdate', true, '立即更新到 v' + info.version);
@@ -1288,6 +1335,18 @@ function updDo() {
   var info = UPD_STATE.info;
   if (!info) { toast('请先检查更新'); return; }
   updInstallStart(info);
+}
+function updForce() {
+  if (!updNativeAvailable()) { toast('当前版本不支持在线更新'); return; }
+  if (UPD_STATE.installing) { toast('正在更新中'); return; }
+  updStatus('正在获取最新包…');
+  updHttpGet(UPD_API).then(function (txt) {
+    var info = updPickRelease(JSON.parse(txt || '[]'));
+    if (!info) { updStatus('没有可用更新包', '#c62828'); return; }
+    updInstallStart(info);
+  }).catch(function (e) {
+    updStatus('获取失败：' + (e && e.message ? e.message : e), '#c62828');
+  });
 }
 
 function updMask(title, msg, sub, buttons, extra) {
@@ -1414,6 +1473,7 @@ function viewMe() {
   h += '<div class="row"><span class="k">数据</span><span class="v" id="cfgData">' + (S.rows.length ? S.rows.length + ' 条' : '未加载') + '</span></div>';
   h += '<div class="row"><span class="k">更新</span><span class="v">' + (S.stamp ? new Date(S.stamp).toLocaleString() : '—') + '</span></div>';
   h += '<div class="row"><span class="k">版本</span><span class="v" id="updVer">' + esc(updLocalVer()) + '</span></div>';
+  h += '<div class="row"><span class="k">网页版本</span><span class="v" style="color:#D9302A;font-weight:700">' + esc(WEB_VER) + '</span></div>';
   h += '</div>';
 
   h += '<div class="group" id="updGroup">';
@@ -1421,6 +1481,7 @@ function viewMe() {
   h += '</div>';
   if (updNativeAvailable()) {
     h += '<button class="btn ghost" id="btnCheckUpdate">检查更新</button>';
+    h += '<button class="btn ghost" id="btnForceUpdate" style="margin-top:8px">强制重装网页</button>';
     h += '<button class="btn" id="btnDoUpdate" style="display:none;margin-top:8px">立即更新</button>';
   }
 
@@ -1429,6 +1490,11 @@ function viewMe() {
   h += '<div class="row"><span class="k">收货规则地址</span><input id="cfgRuleUrl" class="rcv-in" placeholder="rules.json 地址" value="' + esc(ruleUrl()) + '"></div>';
   h += '<div class="row"><span class="k">收货规则</span><span class="v" id="cfgRuleInfo">' + esc(ruleInfo()) + '</span></div>';
   h += '</div>';
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">提醒地址</span><input id="cfgRalUrl" class="rcv-in" placeholder="http://域名:9098" value="' + esc(RAL.url) + '"></div>';
+  h += '<div class="row"><span class="k">收货提醒</span><span class="v" id="cfgRalSt">' + esc(ralStatus()) + '</span></div>';
+  h += '</div>';
+  h += '<button class="btn ghost" id="cfgRalTest">测试提醒</button>';
   h += '<button class="btn ghost" id="cfgSyncRules">立即同步收货规则</button>';
   if (!IS_ANDROID_APP) {
   h += '<div class="group">';
@@ -2233,35 +2299,77 @@ function rcvTextOut(res) {
   }
   return L.join('\n');
 }
-function rcvHTML(res) {
+/* 按收购人聚合：一个人一张卡，卡上有独立复制按钮 */
+function rcvGroups(res) {
   var H = (res.hits || []).slice();
-  var tot = 0, i;
-  for (i = 0; i < H.length; i++) tot += (H[i].best || 0);   /* 合计按别人收货金额算 */
+  var map = {}, order = [], i;
+  for (i = 0; i < H.length; i++) {
+    var k = String(H[i].nick || res.who || '未署名');
+    if (!map[k]) { map[k] = { who: k, items: [], tot: 0 }; order.push(k); }
+    map[k].items.push(H[i]);
+    map[k].tot += (H[i].best || 0);
+  }
+  var arr = [];
+  for (i = 0; i < order.length; i++) arr.push(map[order[i]]);
   var sm = S._rcvSort || '';
-  if (sm === 'desc') H.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
-  else if (sm === 'asc') H.sort(function (a, b) { return (a.gold || 0) - (b.gold || 0); });
+  if (sm === 'desc') arr.sort(function (a, b) { return b.tot - a.tot; });
+  else if (sm === 'asc') arr.sort(function (a, b) { return a.tot - b.tot; });
+  for (i = 0; i < arr.length; i++) {
+    arr[i].items.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
+    arr[i].n = arr[i].items.length;
+  }
+  return arr;
+}
+function rcvGroupText(res, g) {
+  var L = [], i;
+  L.push(g.who + ' 可出 ' + g.n + ' 条 · 合计 ' + (Math.round(g.tot * 100) / 100) + 'w');
+  if (res.time) L.push('时间：' + res.time);
+  if (res.ratio) L.push('比例：' + res.ratio);
+  L.push('');
+  for (i = 0; i < g.items.length; i++) {
+    var h = g.items[i];
+    var gw = Math.round((h.gold || 0) / 10000 * 100) / 100;
+    L.push((i + 1) + '. ' + String(h.srv) + '　收货' + h.best + 'w' + ((h.sex === '男' || h.sex === '女') ? ' ' + h.sex : '') + (h.reqLv > 0 ? ' ' + h.reqLv + '级' : ''));
+    L.push('   金币库存 ' + gw + 'w');
+    if (i < g.items.length - 1) L.push('');
+  }
+  return L.join('\n');
+}
+function rcvHTML(res) {
+  var G = rcvGroups(res), tot = 0, cnt = 0, i, j;
+  for (i = 0; i < G.length; i++) { tot += G[i].tot; cnt += G[i].n; }
+  var sm = S._rcvSort || '';
   var st = sm === 'desc' ? '合计金额：从高到低 ↓' : (sm === 'asc' ? '合计金额：从低到高 ↑' : '合计金额排序');
   var h = '<div class="rcv-res rcvx-card">';
   h += '<div class="rcvx-head">';
   h += '<span class="rcvx-name">' + esc(res.who || '收货比对') + '</span>';
   if (res.time) h += '<span class="rcvx-time">' + esc(res.time) + '</span>';
-  h += '<span class="rcvx-tot">可出 ' + H.length + ' 条 · 合计 ' + (Math.round(tot * 100) / 100) + 'w</span>';
+  h += '<span class="rcvx-tot">可出 ' + cnt + ' 条 · ' + G.length + ' 人 · 合计 ' + (Math.round(tot * 100) / 100) + 'w</span>';
   h += '</div>';
   h += '<div class="rcvx-sortrow"><span class="rcvx-sort" data-rcvsort="1">' + st + '</span></div>';
-  if (!H.length) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
-  for (i = 0; i < H.length; i++) {
-    var o = H[i];
-    var gw = Math.round((o.gold || 0) / 10000 * 100) / 100;
-    h += '<div class="rcv-it rcvx-hit">';
-    h += '<span class="rcvx-idx">' + (i + 1) + '.</span>';
-    h += '<span class="rcvx-srv">' + esc(o.srv) + '</span>';
-    h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w' + ((o.sex === '男' || o.sex === '女') ? ' ' + esc(o.sex) : '') + (o.reqLv > 0 ? ' ' + esc(o.reqLv) + '级' : '') + '</span>';
-    h += '<span class="rcvx-dev">设备 ' + esc(o.dev == null ? '?' : o.dev) + '</span>';
-    h += '<span class="rcvx-gold">金币 ' + esc(gw) + 'w</span>';
-    h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';
-    if (o.rn) h += '<span class="rcvx-nick">' + esc(o.rn) + '</span>';
-    var _gsex = goldGender(o.look);
-    if (_gsex) h += '<span class="rcvx-sex">' + esc(_gsex) + '</span>';
+  if (!cnt) { h += '<div class="rcv-empty">没有达标的账号</div></div>'; return h; }
+  for (i = 0; i < G.length; i++) {
+    var g = G[i];
+    h += '<div class="rcvx-grp">';
+    h += '<div class="rcvx-grp-hd">' +
+      '<span class="rcvx-grp-name">' + esc(g.who) + '</span>' +
+      '<span class="rcvx-grp-n">' + g.n + ' 条 · ' + (Math.round(g.tot * 100) / 100) + 'w</span>' +
+      '<button class="rcvx-grp-cp" data-rcvcopy="' + i + '" type="button">复制</button>' +
+      '</div>';
+    for (j = 0; j < g.items.length; j++) {
+      var o = g.items[j];
+      var gw = Math.round((o.gold || 0) / 10000 * 100) / 100;
+      h += '<div class="rcv-it rcvx-hit">';
+      h += '<span class="rcvx-idx">' + (j + 1) + '.</span>';
+      h += '<span class="rcvx-srv">' + esc(o.srv) + '</span>';
+      h += '<span class="rcvx-amt">收货' + esc(o.best) + 'w' + ((o.sex === '男' || o.sex === '女') ? ' ' + esc(o.sex) : '') + (o.reqLv > 0 ? ' ' + esc(o.reqLv) + '级' : '') + '</span>';
+      h += '<span class="rcvx-dev">设备 ' + esc(o.dev == null ? '?' : o.dev) + '</span>';
+      h += '<span class="rcvx-gold">金币 ' + esc(gw) + 'w</span>';
+      h += '<button class="rcv-a rcvx-acct" data-recvopen="' + esc(o.id) + '">' + esc(acctMask(o.acct)) + '</button>';
+      var _gsex = goldGender(o.look);
+      if (_gsex) h += '<span class="rcvx-sex">' + esc(_gsex) + '</span>';
+      h += '</div>';
+    }
     h += '</div>';
   }
   h += '</div>';
@@ -2284,7 +2392,7 @@ function showGoldEdit(id) {
   d.className = 'cfm';
   d.innerHTML = '<div class="cfm-card">' +
     '<div class="cfm-t">修改金币</div>' +
-    '<div class="cfm-m">' + esc(r.srv || '未知区') + ' · #' + esc(r.dev) + '\n' + esc(r.acct || '') + '</div>' +
+    '<div class="cfm-m">' + (zoneOf(r) ? esc(zoneOf(r)) + ' · ' : '') + '#' + esc(r.dev) + '\n' + esc(r.acct || '') + '</div>' +
     '<div class="ged-row"><input id="gedIn" class="ged-in" type="number" step="0.01" inputmode="decimal" value="' + cur + '"><span class="ged-u">万</span></div>' +
     '<div class="cfm-btns"><button class="cfm-b cancel" id="gedNo">取消</button>' +
     '<button class="cfm-b" id="gedYes">保存</button></div></div>';
@@ -2334,6 +2442,7 @@ function saveGold(id, wan) {
 
 function viewRecv() {
   var h = '<div class="rcvx">';
+  h += ralBlock();
   h += '<div class="rcvx-banner"><img class="rcvx-caishen" src="caishen.png" alt="">' +
        '<span class="j1">八</span><span class="j2">方</span><span class="j3">来</span><span class="j4">财</span></div>';
   h += '<div class="rcvx-box">';
@@ -2380,6 +2489,11 @@ function render() {
 
   document.body.classList.toggle('recv-skin', S.tab === 'recv');
   $('pageTitle').textContent = TAB_META[S.tab][0];
+  var _rwEl = $('recvWin');
+  if (_rwEl) {
+    if (S.tab === 'recv') { _rwEl.innerHTML = recvWinHtml(); _rwEl.style.display = ''; }
+    else { _rwEl.innerHTML = ''; _rwEl.style.display = 'none'; }
+  }
   $('btnCols').style.display = (S.tab === 'gold' || S.tab === 'stat') ? '' : 'none';
   var subs = {
     gold: S.rows.length ? (S.rows.length + ' 个账号 · ' + (S.stamp ? new Date(S.stamp).toLocaleTimeString() : '')) : '未连接',
@@ -2432,6 +2546,7 @@ function refresh(silent) {
         } else { throw e1; }
       }
       S.rows = res.rows;
+      try { S.zoneMap = fetchZoneMap(); } catch (e) { }
       S.stamp = Date.now();
       saveCache();
       if (S.token) setTimeout(devWsConnect, 200);
@@ -2490,7 +2605,7 @@ function openSheet(id) {
   for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(id)) { r = S.rows[i]; break; }
   if (!r) return;
   var h = '<div class="grab"></div><div class="sh-body">';
-  h += '<div class="sh-bar"><div class="sh-title">' + esc(r.srv || r.cross || '未知区') + ' <span>#' + esc(r.dev) + '</span></div>' +
+  h += '<div class="sh-bar"><div class="sh-title">' + (zoneOf(r) ? esc(zoneOf(r)) + ' ' : '') + '<span>#' + esc(r.dev) + '</span></div>' +
     '<span class="sh-act">' +
     '<button class="x-btn" data-sheetclose="1" aria-label="关闭">' +
     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>' +
@@ -2726,7 +2841,7 @@ function bindEvents() {
       for (var i = 0; i < S.rows.length; i++) if (String(S.rows[i].id) === String(did)) { row = S.rows[i]; break; }
       if (!row) return;
       showConfirm('删除这条数据？',
-        (row.srv || row.cross || '未知区') + ' #' + row.dev + '\n' + (row.acct || '') +
+        (zoneOf(row) ? zoneOf(row) + ' ' : '') + '#' + row.dev + '\n' + (row.acct || '') +
         '\n\n会同时从云控后台删除，删掉就找不回来了', '删除', function () { doDelete(did); });
       return;
     }
@@ -3014,6 +3129,31 @@ function bindEvents() {
     if (rso) { S._rcvSort = (S._rcvSort === 'desc') ? 'asc' : 'desc'; render(); return; }
     var rsp = t.closest ? t.closest('[data-rcvsamp]') : null;
     if (rsp) { showSampSheet(); return; }
+    var gcp = t.closest ? t.closest('[data-rcvcopy]') : null;
+    if (gcp) {
+      if (!S._recv) return;
+      var _gi = parseInt(gcp.dataset.rcvcopy, 10) || 0;
+      var _G = rcvGroups(S._recv), _g = _G[_gi];
+      if (!_g) return;
+      var _gt = rcvGroupText(S._recv, _g);
+      if (copyText(_gt)) toast('已复制 · ' + _g.who + ' ' + _g.n + ' 条');
+      else showTextSheet('复制失败 · 手动复制', _gt);
+      return;
+    }
+    var _rwb = t.closest ? t.closest('[data-recwin]') : null;
+    if (_rwb) { showRecvWinSheet(); return; }
+    var _rws = t.closest ? t.closest('[data-recwset]') : null;
+    if (_rws) {
+      var _v1 = parseFloat(_rws.dataset.recwset) || 3;
+      S.recvWin = _v1;
+      try { localStorage.setItem('mg_recvwin', String(_v1)); } catch (e) {}
+      closeSheet(); render(); return;
+    }
+    if (t.id === 'rwOk') {
+      var _v2 = parseFloat(($('rwIn') || {}).value);
+      if (_v2 > 0) { S.recvWin = _v2; try { localStorage.setItem('mg_recvwin', String(_v2)); } catch (e) {} }
+      closeSheet(); render(); return;
+    }
     if (t.id === 'rcvCopy') {
       if (!S._recv) return;
       var ro = rcvTextOut(S._recv);
@@ -3095,6 +3235,7 @@ function bindEvents() {
     }
     if (t.id === 'btnCheckUpdate') { updCheck(); return; }
     if (t.id === 'btnDoUpdate') { updDo(); return; }
+    if (t.id === 'btnForceUpdate') { updForce(); return; }
     if (t.id === 'cfgClear') {
       localStorage.removeItem(LS.cache);
       S.rows = []; S.stamp = 0;
@@ -3569,7 +3710,7 @@ function vListHTML() {
   for (var i = 0; i < VQ.rows.length; i++) {
     var r = VQ.rows[i];
     h += '<div class="vrow" data-vrow="' + esc(r.id) + '"><span class="vgold" data-vgold="' + esc(r.id) + '">' + w(r.gold) + 'w</span><b>设备 ' + esc(r.dev == null ? '?' : r.dev) + '</b>' +
-      '<i>' + esc(r.srv || '未知区') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i>' + ((r.look || r.lv) ? '<br><i>形象 ' + esc(r.look || '-') + (r.gender ? '（' + esc(r.gender) + '）' : '') + ' · 等级 ' + esc(r.lv || '-') + '</i>' : '') + '</div>';
+      '<i>' + esc(zoneOf(r) || '—') + '</i><br><i>账号 ' + esc(acctMask(r.acct)) + (r.nick ? ' · ' + esc(r.nick) : '') + '</i>' + ((r.look || r.lv) ? '<br><i>形象 ' + esc(r.look || '-') + (r.gender ? '（' + esc(r.gender) + '）' : '') + ' · 等级 ' + esc(r.lv || '-') + '</i>' : '') + '</div>';
   }
   return h;
 }
@@ -3658,7 +3799,7 @@ function asstLocal(q) {
     var bad = [];
     for (i = 0; i < S.rows.length; i++) if (isBad(S.rows[i])) bad.push(S.rows[i]);
     R.text = '异常 ' + bad.length + ' 个号' + (bad.length ? '：\n' + bad.slice(0, 8).map(function (r) {
-      return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + ' · ' + (r.srv || '未知区') + ' · ' + w(r.gold) + 'w';
+      return '设备 ' + r.dev + ' · ' + acctMask(r.acct) + (zoneOf(r) ? ' · ' + zoneOf(r) : '') + ' · ' + w(r.gold) + 'w';
     }).join('\n') : '');
     R.acts = [{ t: '看异常列表', a: 'filter:异常' }];
     return R;
@@ -3836,3 +3977,309 @@ function asstAct(a) {
   if (k === 'filter' && v) { S.filter = v; S.tab = 'gold'; closeSheet(); render(); return; }
   if (k === 'acct' && v) { closeSheet(); openSheet(v); return; }
 }
+
+/* ===== RAL 收货实时提醒 =====
+   电脑端 wxwatch 抓微信群收货广告 → 命中（区服/价/设备/账号）
+   rcv_mobile_bridge.py 在 9098 端口对外提供 /rcv
+   本模块每 20 秒拉一次，新命中弹顶部通知条 + 收货页角标 + 提醒列表 */
+var RAL = {
+  url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
+  on: localStorage.getItem('mg_ralon') !== '0',
+  seen: {},
+  items: [],
+  ts: 0,
+  timer: 0,
+  unread: 0,
+  err: '',
+  first: true,
+  lastOk: 0
+};
+try { RAL.seen = JSON.parse(localStorage.getItem('mg_ralseen') || '{}') || {}; } catch (e) { RAL.seen = {}; }
+
+function ralKey(it) { return [it.who, it.at, it.srv, it.dev, it.acct].join('|'); }
+function ralSaveCfg() {
+  try {
+    localStorage.setItem('mg_ralurl', RAL.url || '');
+    localStorage.setItem('mg_ralon', RAL.on ? '1' : '0');
+  } catch (e) {}
+}
+function ralSeenSave() {
+  var ks = Object.keys(RAL.seen);
+  if (ks.length > 1200) {
+    var o = {};
+    ks.slice(-600).forEach(function (k) { o[k] = 1; });
+    RAL.seen = o;
+  }
+  try { localStorage.setItem('mg_ralseen', JSON.stringify(RAL.seen)); } catch (e) {}
+}
+function ralStatus() {
+  if (!RAL.url) return '未设置';
+  if (RAL.err) return '连接失败';
+  if (!RAL.lastOk) return '等待连接';
+  var s = Math.round((Date.now() - RAL.lastOk) / 1000);
+  return '已连接 · ' + s + '秒前';
+}
+function ralNorm(u) {
+  u = String(u || '').trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'http://' + u;
+  if (!/\/rcv$/i.test(u) && !/\/live$/i.test(u)) u += '/rcv';
+  return u;
+}
+var RAL_LAN = 'http://192.168.3.2:9098';
+var RAL_TK = 'a0418cad98d4bc0868f70be10a5c770ec633815deb116b5e';
+function ralDev() {
+  var d = '';
+  try { d = localStorage.getItem('mg_raldev') || ''; } catch (e) {}
+  if (!d || d.length < 12) {
+    var s = 'd';
+    for (var i = 0; i < 24; i++) s += 'abcdef0123456789'.charAt(Math.floor(Math.random() * 16));
+    d = s;
+    try { localStorage.setItem('mg_raldev', d); } catch (e) {}
+  }
+  return d;
+}
+function ralCandidates() {
+  var arr = String(RAL.url || '').split(/[\s,，]+/).filter(Boolean).map(ralNorm);
+  var fb = ralNorm(RAL_LAN);
+  if (!arr.length) arr = [fb];
+  else if (arr.indexOf(fb) < 0) arr.push(fb);
+  return arr;
+}
+function ralTimeout(ms) {
+  return new Promise(function (_, rej) { setTimeout(function () { rej(new Error('超时')); }, ms); });
+}
+function ralFetch(manual, idx) {
+  if (!RAL.on && !manual) return;
+  var list = ralCandidates();
+  idx = idx || 0;
+  if (idx >= list.length) {
+    if (manual) toast('连不上：' + (RAL.err || '全部地址不通'));
+    ralPaintCfg();
+    return;
+  }
+  var base = list[idx];
+  var u = base + (base.indexOf('?') < 0 ? '?' : '&') + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&t=' + Date.now();
+  Promise.race([fetch(u, { cache: 'no-store' }), ralTimeout(4500)])
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (j) {
+      RAL.err = '';
+      RAL.lastOk = Date.now();
+      var items = (j && j.items) || [];
+      RAL.items = items;
+      RAL.ts = (j && j.ts) || 0;
+      var fresh = [];
+      if (RAL.first) {
+        items.forEach(function (it) { RAL.seen[ralKey(it)] = 1; });
+        RAL.first = false;
+        ralSeenSave();
+      } else {
+        items.forEach(function (it) {
+          var k = ralKey(it);
+          if (!RAL.seen[k]) { RAL.seen[k] = 1; fresh.push(it); }
+        });
+        if (fresh.length) {
+          ralSeenSave();
+          RAL.unread += fresh.length;
+          ralNotify(fresh);
+          ralBadge();
+          if (S.tab === 'recv') render();
+        }
+      }
+      if (manual) toast('提醒已连接 · ' + items.length + ' 条命中');
+      ralPaintCfg();
+    })
+    .catch(function (e) {
+      RAL.err = String((e && e.message) || e);
+      if (idx + 1 < list.length) { ralFetch(manual, idx + 1); return; }
+      if (manual) toast('连不上：' + RAL.err);
+      ralPaintCfg();
+    });
+}
+function ralPaintCfg() {
+  var el = $('cfgRalSt');
+  if (el) el.textContent = ralStatus();
+}
+function ralStart() {
+  if (RAL.timer) clearInterval(RAL.timer);
+  RAL.timer = setInterval(function () { ralFetch(false); }, 20000);
+  setTimeout(function () { ralFetch(false); }, 2500);
+  ralBadge();
+}
+function ralBadge() {
+  var btn = document.querySelector('#tabbar [data-tab="recv"]');
+  if (!btn) return;
+  var b = btn.querySelector('.ral-badge');
+  if (!RAL.unread) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement('i'); b.className = 'ral-badge'; btn.appendChild(b); }
+  b.textContent = RAL.unread > 99 ? '99+' : String(RAL.unread);
+}
+function ralBarText(fresh) {
+  var L = [], i;
+  if (fresh.length > 1) L.push('新命中 ' + fresh.length + ' 条');
+  for (i = 0; i < fresh.length; i++) {
+    var it = fresh[i];
+    var gw = Math.round((it.gold || 0) / 100) / 100;
+    L.push((i + 1) + '. ' + String(it.srv || '') + ' 收' + String(it.price == null ? '' : it.price) + 'w' +
+      ' 设备' + String(it.dev == null ? '?' : it.dev) + ' 金币' + gw + 'w' +
+      ' · ' + String(it.who || '') + ' ' + String(it.at || ''));
+  }
+  return L.join('\n');
+}
+function ralNotify(fresh) {
+  var old = $('ralBar');
+  if (old) old.remove();
+  var f = fresh[0] || {};
+  var bar = document.createElement('div');
+  bar.id = 'ralBar';
+  bar.className = 'ral-bar';
+  var sub = (fresh.length > 1)
+    ? ('共 ' + fresh.length + ' 条新命中')
+    : ('设备 ' + (f.dev || '?') + ' · ' + (f.acct || '') + ' · ' + (Math.round((f.gold || 0) / 100) / 100) + 'w 金币');
+  bar.innerHTML = '<div class="ral-ic">收</div>' +
+    '<div class="ral-tx"><b>' + esc(f.srv || '新命中') + ' 收货 ' + esc(String(f.price == null ? '' : f.price)) + 'w</b>' +
+    '<span>' + esc(sub) + '</span></div>' +
+    '<button class="ral-cp" type="button">复制分享</button>' +
+    '<button class="ral-x" type="button">×</button>';
+  document.body.appendChild(bar);
+  var _t1 = setTimeout(function () { if (bar && bar.parentNode) bar.classList.add('ral-out'); }, 9000);
+  var _t2 = setTimeout(function () { if (bar && bar.parentNode) bar.remove(); }, 9600);
+  var cp = bar.querySelector('.ral-cp');
+  if (cp) {
+    cp.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      var txt = ralBarText(fresh);
+      if (copyText(txt)) {
+        cp.textContent = '已复制';
+        cp.classList.add('ok');
+        try {
+          if (navigator.share) navigator.share({ text: txt }).catch(function () {});
+        } catch (e) {}
+      } else {
+        showTextSheet('复制失败 · 手动复制', txt);
+      }
+      clearTimeout(_t1); clearTimeout(_t2);
+      setTimeout(function () { if (bar && bar.parentNode) bar.classList.add('ral-out'); }, 1600);
+      setTimeout(function () { if (bar && bar.parentNode) bar.remove(); }, 2200);
+    });
+  }
+  try { if (navigator.vibrate) navigator.vibrate([40, 60, 40]); } catch (e) {}
+}
+function ralOpenRecv() {
+  var b = $('ralBar');
+  if (b) b.remove();
+  RAL.unread = 0;
+  ralBadge();
+  S.tab = 'recv';
+  render();
+}
+function recvWinH() {
+  var v = parseFloat(S.recvWin);
+  return (v > 0) ? v : 3;
+}
+function recvWinLabel() {
+  var v = recvWinH();
+  return '近 ' + (v === Math.floor(v) ? v : v) + ' 小时';
+}
+function recvWinHtml() {
+  return '<button class="rw-cap" data-recwin="1" type="button">' + esc(recvWinLabel()) + '<i>▾</i></button>';
+}
+function ralAtTs(at) {
+  var s = String(at || '').trim();
+  var m = s.match(/^(?:(\d{1,2})-(\d{1,2})\s+)?(\d{1,2}):(\d{2})$/);
+  if (!m) return 0;
+  var now = new Date(), d = new Date();
+  if (m[1]) { d.setMonth(parseInt(m[1], 10) - 1); d.setDate(parseInt(m[2], 10)); }
+  d.setHours(parseInt(m[3], 10), parseInt(m[4], 10), 0, 0);
+  var ts = d.getTime();
+  if (!m[1] && ts > now.getTime() + 60000) ts -= 86400000;
+  return ts;
+}
+function showRecvWinSheet() {
+  var cur = recvWinH(), opts = [1, 2, 3, 6, 12, 24], h = '', i;
+  h += '<div class="grab"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">只看多久内的收货</div></div>';
+  h += '<div class="rw-opts">';
+  for (i = 0; i < opts.length; i++) {
+    h += '<button class="rw-opt' + (opts[i] === cur ? ' on' : '') + '" data-recwset="' + opts[i] + '" type="button">' + opts[i] + ' 小时</button>';
+  }
+  h += '</div>';
+  h += '<div class="rw-custom"><span>自定义</span>' +
+    '<input id="rwIn" class="rcv-in" type="number" min="0.5" step="0.5" placeholder="填小时数，比如 4" value="' + (opts.indexOf(cur) < 0 ? cur : '') + '">' +
+    '<button class="mini-btn rw-ok" id="rwOk" type="button">确定</button></div>';
+  h += '</div>';
+  $('sheet').innerHTML = h;
+  $('sheet').classList.add('on');
+  $('sheetMask').classList.add('on');
+}
+function ralBlock() {
+  if (!RAL.on) return '';
+  if (!RAL.url) {
+    return '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
+      '<span class="ral-st off">未设置地址</span></div>' +
+      '<div class="ral-empty">去「设置」填电脑端的提醒地址，比如 http://你的域名:9098</div></div>';
+  }
+  if (RAL.err && !RAL.lastOk) {
+    return '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
+      '<span class="ral-st off">连接失败</span></div>' +
+      '<div class="ral-empty">' + esc(RAL.err) + '</div></div>';
+  }
+  var _all = RAL.items || [];
+  var _cut = Date.now() - recvWinH() * 3600000;
+  var _in = [];
+  for (var _i2 = 0; _i2 < _all.length; _i2++) {
+    var _ts = ralAtTs(_all[_i2].at);
+    if (!_ts || _ts >= _cut) _in.push(_all[_i2]);
+  }
+  var its = _in.slice(0, 30);
+  var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
+    '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
+  if (!its.length) {
+    h += '<div class="ral-empty">还没有命中，蹲着就行</div></div>';
+    return h;
+  }
+  h += '<div class="ral-list">';
+  its.forEach(function (it) {
+    h += '<div class="ral-it">' +
+      '<span class="ral-who">' + esc(it.who || '') + '</span>' +
+      '<span class="ral-srv">' + esc(it.srv || '') + '</span>' +
+      '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
+      '<span class="ral-dev">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</span>' +
+      '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
+      '<span class="ral-at">' + esc(it.at || '') + '</span>' +
+      '</div>';
+  });
+  h += '</div></div>';
+  return h;
+}
+document.addEventListener('click', function (ev) {
+  var t = ev.target;
+  if (!t || !t.closest) return;
+  if (t.closest('#ralBar .ral-x')) { var b = $('ralBar'); if (b) b.remove(); ev.stopPropagation(); return; }
+  if (t.closest('#ralBar')) { ralOpenRecv(); return; }
+  if (t.closest('#cfgRalTest')) {
+    RAL.url = ($('cfgRalUrl') && $('cfgRalUrl').value || RAL.url || '').trim();
+    RAL.on = true;
+    ralSaveCfg();
+    ralFetch(true);
+    return;
+  }
+}, true);
+document.addEventListener('input', function (ev) {
+  if (ev.target && ev.target.id === 'cfgRalUrl') {
+    RAL.url = ev.target.value.trim();
+    ralSaveCfg();
+  }
+}, true);
+document.addEventListener('click', function (ev) {
+  var t = ev.target;
+  if (t && t.closest && t.closest('#cfgRalSt')) {
+    RAL.on = !RAL.on;
+    ralSaveCfg();
+    ralPaintCfg();
+    toast(RAL.on ? '收货提醒已开' : '收货提醒已关');
+    if (RAL.on) ralFetch(true);
+  }
+}, true);
+try { ralStart(); } catch (e) {}
