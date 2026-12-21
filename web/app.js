@@ -1,6 +1,6 @@
-﻿/* 梦幻金币 · 手机版 */
+/* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.37';
+var WEB_VER = '1.1.45';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -4207,17 +4207,59 @@ function ralSentBump(k) {
   S.ralSent[k] = { n: n + 1, t: Date.now() };
   return n + 1;
 }
+function ralRoot() {
+  var base = String(RAL.curBase || RAL.url || '');
+  var m = base.match(/^(https?:\/\/[^\/]+)/i);
+  return m ? m[1] : base.replace(/\/+$/, '');
+}
 function ralUrlQ(extra) {
-  var base = String(RAL.url || '').replace(/\/+$/, '');
+  var base = ralRoot();
   if (!base) return '';
-  return base + (base.indexOf('?') < 0 ? '?' : '&') + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + extra;
+  return base + '/rcv?' + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + extra;
+}
+/* 上报专用：根 + 指定路径，绝不落到 /rcv 上 */
+function ralPostQ(path, extra) {
+  var base = ralRoot();
+  if (!base) return '';
+  return base + path + '?k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&v=' + encodeURIComponent(WEB_VER) + extra;
 }
 function ralPing(url) {
   try { fetch(url, { cache: 'no-store' }).catch(function () { }); } catch (e) { }
 }
+/* 上报兜底队列：单独打 /sent 万一没通，就挂在下一次 /rcv 轮询上带过去 */
+RAL.pendSent = [];
+RAL.pendSold = [];
+RAL.pendT = 0;
+function ralPendLoad() {
+  try {
+    var j = JSON.parse(localStorage.getItem('mg_ralpend') || '{}') || {};
+    RAL.pendSent = j.s || [];
+    RAL.pendSold = j.d || [];
+    RAL.pendT = j.t || 0;
+  } catch (e) { RAL.pendSent = []; RAL.pendSold = []; RAL.pendT = 0; }
+}
+function ralPendSave() {
+  try {
+    localStorage.setItem('mg_ralpend', JSON.stringify({
+      s: (RAL.pendSent || []).slice(-120),
+      d: (RAL.pendSold || []).slice(-120),
+      t: RAL.pendT || 0
+    }));
+  } catch (e) { }
+}
+function ralPendAdd(kind, arr) {
+  var cur = RAL[kind] || [], i, ch = false;
+  for (i = 0; i < (arr || []).length; i++) {
+    if (cur.indexOf(arr[i]) < 0) { cur.push(arr[i]); ch = true; }
+  }
+  RAL[kind] = cur.slice(-120);
+  if (ch || !RAL.pendT) RAL.pendT = Date.now();
+  ralPendSave();
+}
+ralPendLoad();
+
 /* 手机端复制了这条：告诉电脑端「已发送」，次数记在自己这边 */
 function ralReportSent(g) {
-  if (!RAL.on || !RAL.url) return;
   var seen = {}, ks = [], i;
   for (i = 0; i < (g.items || []).length; i++) {
     var k = ralSentKey({ who: g.who || g.items[i].who, at: g.items[i].at });
@@ -4225,11 +4267,12 @@ function ralReportSent(g) {
     seen[k] = 1; ks.push(k);
   }
   if (!ks.length) return;
-  ralPing(ralUrlQ('&key=' + encodeURIComponent(ks.join(';')) + '&n=1'));
+  ralPendAdd('pendSent', ks);            /* 一定会送到：下次 /rcv 带过去 */
+  if (!RAL.on || !(RAL.url || RAL.curBase)) return;
+  ralPing(ralPostQ('/sent', '&key=' + encodeURIComponent(ks.join(';')) + '&n=1'));
 }
 /* 手机端标了已出货：同步写进电脑版的已出货清单 */
 function ralReportSold(g) {
-  if (!RAL.on || !RAL.url) return;
   var arr = [], i;
   for (i = 0; i < (g.items || []).length; i++) {
     var it = g.items[i], at = String(it.at || '').trim(), acct = String(it.acct || '').trim();
@@ -4237,7 +4280,8 @@ function ralReportSold(g) {
     arr.push(String(g.who || it.who || '').trim() + '|' + at + '|' + acct);
   }
   if (!arr.length) return;
-  ralPing(ralUrlQ('&row=' + encodeURIComponent(arr.join(';'))));
+  ralPendAdd('pendSold', arr);
+  ralPing(ralPostQ('/sold', '&row=' + encodeURIComponent(arr.join(';'))));
 }
 /* 已出货 / 已发送 状态持久化（只留最近 1500 条，免得无限涨） */
 function saveRalState() {
@@ -4280,6 +4324,17 @@ function ralStatus() {
   if (!RAL.lastOk) return '等待连接';
   var s = Math.round((Date.now() - RAL.lastOk) / 1000);
   return '已连接 · ' + s + '秒前';
+}
+/* 电脑端这次拉取/比对是什么时候 → 手机端显示同一份数据的新鲜度 */
+function ralPcAge() {
+  if (!RAL.ts) return '';
+  var a = Math.round(Date.now() / 1000 - RAL.ts);
+  if (a < 0) a = 0;
+  if (a < 5) return '电脑刚拉取';
+  if (a < 60) return '电脑' + a + '秒前拉取';
+  var m = Math.round(a / 60);
+  if (m < 60) return '电脑' + m + '分钟前拉取';
+  return '电脑' + Math.round(m / 60) + '小时前拉取';
 }
 function ralNorm(u) {
   u = String(u || '').trim().replace(/\/+$/, '');
@@ -4325,12 +4380,18 @@ function ralFetch(manual, idx) {
     return;
   }
   var base = list[idx];
-  var u = base + (base.indexOf('?') < 0 ? '?' : '&') + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&t=' + Date.now();
+  var u = base + (base.indexOf('?') < 0 ? '?' : '&') + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&t=' + Date.now() + '&v=' + encodeURIComponent(WEB_VER);
+  if ((RAL.pendSent || []).length) u += '&ps=' + encodeURIComponent(RAL.pendSent.join(';')) + '&pt=' + (RAL.pendT || 0);
+  if ((RAL.pendSold || []).length) u += '&pd=' + encodeURIComponent(RAL.pendSold.join(';'));
   Promise.race([fetch(u, { cache: 'no-store' }), ralTimeout(4500)])
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       RAL.err = '';
       RAL.lastOk = Date.now();
+      if ((RAL.pendSent || []).length || (RAL.pendSold || []).length) {
+        RAL.pendSent = []; RAL.pendSold = []; RAL.pendT = 0; ralPendSave();
+      }
+      RAL.curBase = base;   /* 上报就走这个真能通的地址 */
       var items = (j && j.items) || [];
       RAL.items = items;
       /* 电脑版已出货清单（recv_sold.json），手机端也按它剔除 */
@@ -4696,7 +4757,7 @@ function ralBlock() {
   _in = _kept;
   var its = _in.slice(0, 200);
   var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
-    '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
+    '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + (ralPcAge() ? ' · ' + esc(ralPcAge()) : '') + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
   if (!its.length) {
     h += '<div class="ral-empty">还没有命中，蹲着就行</div></div>';
     return h;
@@ -4720,13 +4781,17 @@ function ralBlock() {
     }
     var _nSent = Math.max(_myN, _srvN);
     h += '<div class="ral-grpwrap">' +
-      '<button class="ral-act ral-act-del" data-raldel="' + _gi + '" type="button">已出货</button>';
-    h += '<div class="ral-grp">';
+      (_pcSent ? '' : '<button class="ral-act ral-act-del" data-raldel="' + _gi + '" type="button">已出货</button>');
+    h += '<div class="ral-grp' + (_pcSent ? ' lock' : '') + '">';
     h += '<div class="ral-grp-hd">' +
       '<span class="ral-grp-name tap" data-ralwho="' + _gi + '" title="点一下复制昵称">' + esc(_g.who) + '</span>' +
       (_g.wx ? '<span class="ral-grp-wx">' + esc(_g.wx) + '</span>' : '') +
-      '<button class="ral-grp-cp' + (_nSent ? ' has-n' : '') + '" data-ralcp="' + _gi + '" type="button">' + (_nSent ? ('已发送 ' + _nSent) : '复制') + '</button>' +
-      '<button class="ral-grp-wxbtn" data-ralwx="' + _gi + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>' +
+      (_pcSent
+        ? '<button class="ral-grp-cp is-lock" type="button" disabled>' + (_nSent ? ('手机已发送 ' + _nSent) : '电脑已发送') + '</button>'
+        : '<button class="ral-grp-cp' + (_nSent ? ' has-n' : '') + '" data-ralcp="' + _gi + '" type="button">' + (_nSent ? ('手机已发送 ' + _nSent) : '复制') + '</button>') +
+      (_pcSent
+        ? '<button class="ral-grp-wxbtn is-lock" type="button" disabled title="电脑已发送">' + RCV_WX_SVG + '</button>'
+        : '<button class="ral-grp-wxbtn" data-ralwx="' + _gi + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>') +
       (_pcSent ? '<span class="ral-sent ral-sent-pc">电脑已发</span>' : '') +
       '<span class="ral-grp-n">' + _g.items.length + ' 条 · ' + (Math.round(_g.price * 100) / 100) + 'w</span>' +
       '</div>';
@@ -4922,6 +4987,11 @@ document.addEventListener('click', function (ev) {
   if (t.closest('#ralBar .ral-x')) { var b = $('ralBar'); if (b) b.remove(); ev.stopPropagation(); return; }
   if (t.closest('[data-ralsclose]')) { ralCloseSheet(); ev.stopPropagation(); return; }
   if (t.closest('#ralBar')) { ralOpenRecv(); return; }
+  if (t.closest('.ral-grp.lock')) {
+    toast('这张卡电脑端已经发过了，手机端不重复发');
+    ev.stopPropagation();
+    return;
+  }
   var _rnb = t.closest('[data-ralwho]');
   if (_rnb) {
     var _ng = (RAL._g || [])[parseInt(_rnb.dataset.ralwho, 10) || 0];
@@ -4973,11 +5043,11 @@ document.addEventListener('click', function (ev) {
       saveRalState();
       /* 立即改按钮文案，不等整页重绘 */
       try {
-        _rcp.textContent = '已发送 ' + _cn;
+        _rcp.textContent = '手机已发送 ' + _cn;
         _rcp.classList.add('has-n');
       } catch (e) { }
       ralReportSent(_cg);
-      toast('已发送 ' + _cg.who + ' 的 ' + _cg.items.length + ' 条（第 ' + _cn + ' 次）');
+      toast('手机已发送 ' + _cg.who + ' 的 ' + _cg.items.length + ' 条（第 ' + _cn + ' 次）');
       shareText(ralGroupText(_cg));
     }
     ev.stopPropagation();
@@ -4987,6 +5057,14 @@ document.addEventListener('click', function (ev) {
   if (_rwb2) {
     var _wg = (RAL._g || [])[parseInt(_rwb2.dataset.ralwx, 10) || 0];
     if (_wg) {
+      /* 安卓原生：点微信图标 = 自动搜索昵称并发送这条收货信息，发完照样打「已发送」 */
+      if (window.MHNative && window.MHNative.wxSend && window.MHNative.wxReady && window.MHNative.wxReady() === '1') {
+        window.__wxPending = _wg;
+        try { window.MHNative.wxSend(JSON.stringify({ name: _wg.who, text: ralGroupText(_wg) })); } catch (e) { }
+        toast('正在发送给 ' + _wg.who + '…');
+        ev.stopPropagation();
+        return;
+      }
       var _wv = _wg.wx || _wg.who;
       copyText(_wv);
       toast(_wg.wx ? ('已复制微信号 ' + _wg.wx) : '没查到微信号，已复制昵称');
@@ -5003,6 +5081,22 @@ document.addEventListener('click', function (ev) {
     return;
   }
 }, true);
+/* 安卓原生自动发送的回调：成功就按「手机已发送」记账（和手动点复制同一套） */
+window.MHOnWxState = function (s) { };
+window.MHOnWxResult = function (ok, name, msg) {
+  var g = window.__wxPending;
+  if (!ok) { toast(msg || '发送失败'); return; }
+  var gs = (RAL && RAL._g) || [];
+  for (var i = 0; i < gs.length; i++) { if (gs[i].who === name) { g = gs[i]; break; } }
+  if (!g) { toast('已发送 ' + name); return; }
+  try {
+    var k = ralGKey(g), n = ralSentBump(k);
+    saveRalState();
+    ralReportSent(g);
+    toast('手机已发送 ' + g.who + ' 的 ' + g.items.length + ' 条（第 ' + n + ' 次）');
+    render();
+  } catch (e) { toast('已发送 ' + name); }
+};
 document.addEventListener('input', function (ev) {
   var t = ev.target;
   if (t && t.id === 'ralRatio') {
