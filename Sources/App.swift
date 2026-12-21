@@ -3,6 +3,7 @@ import WebKit
 import Network
 import Speech
 import AVFoundation
+import UserNotifications
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -13,6 +14,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         w.rootViewController = WebVC()
         w.makeKeyAndVisible()
         window = w
+        RalNotify.shared.setup()
         return true
     }
 }
@@ -48,6 +50,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         ucc.add(self, name: "voiceStart")
         ucc.add(self, name: "voiceStop")
         ucc.add(self, name: "upd")
+        ucc.add(self, name: "ral")
         cfg.userContentController = ucc
 
         web = WKWebView(frame: view.bounds, configuration: cfg)
@@ -67,6 +70,21 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
             guard let self = self, let u = URL(string: "http://127.0.0.1:\(self.port)/index.html") else { return }
             self.web.load(URLRequest(url: u))
         }
+        RalNotify.shared.webVC = self
+        /* 页面加载完（含脚本执行）后允许原生通知点进来直接跳收货页 */
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+            RalNotify.shared.webReady = true
+            RalNotify.shared.flushOpen()
+            _ = self
+        }
+    }
+
+    func ralOpen() {
+        js("window.ralOpenFromNative&&ralOpenFromNative()")
+    }
+
+    func ralNotifyDenied() {
+        js("window.ralNotifyDenied&&ralNotifyDenied()")
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
@@ -201,6 +219,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
         if message.name == "voiceStop" { holdStop(); return }
         if message.name == "voice" { holdStart(); return }
         if message.name == "upd" { handleUpd(message.body); return }
+        if message.name == "ral" { RalNotify.shared.handleWeb(message.body); return }
         if message.name == "share" {
             let t = (message.body as? String) ?? ""
             DispatchQueue.main.async { [weak self] in
@@ -354,10 +373,32 @@ final class LocalServer {
         if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
             let up = docs.appendingPathComponent("web_update")
             if fm.fileExists(atPath: up.appendingPathComponent("index.html").path) {
-                return up
+                /* 新装的 App 自带网页 >= 旧热更包：丢掉旧热更目录，直接用内置网页，避免新壳跑旧网页 */
+                let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+                var upVer = ""
+                if let s = try? String(contentsOf: up.appendingPathComponent("version.txt"), encoding: .utf8) {
+                    upVer = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if upVer.isEmpty || LocalServer.verCmp(appVer, upVer) < 0 {
+                    return up
+                }
+                try? fm.removeItem(at: up)
             }
         }
         return bundleRoot
+    }
+
+    static func verCmp(_ a: String, _ b: String) -> Int {
+        let pa = a.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet.decimalDigits.inverted)
+        let pb = b.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet.decimalDigits.inverted)
+        for i in 0..<4 {
+            let x = i < pa.count ? (Int(pa[i]) ?? 0) : 0
+            let y = i < pb.count ? (Int(pb[i]) ?? 0) : 0
+            if x != y { return x > y ? 1 : -1 }
+        }
+        return 0
     }
     private let queue = DispatchQueue(label: "local.server", qos: .userInitiated, attributes: .concurrent)
 
@@ -552,5 +593,322 @@ final class UpdInstallTask: NSObject, URLSessionDataDelegate {
         let d = buf
         session.finishTasksAndInvalidate()
         DispatchQueue.main.async { [weak self] in self?.onDone?(d, code, error) }
+    }
+}
+
+// MARK: - 实时收货提醒：后台轮询 /rcv + 状态栏 / 锁屏本地通知
+
+final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = RalNotify()
+
+    private let defaults = UserDefaults.standard
+    private var seen: Set<String> = []
+    private var cfgOn = false
+    private var cfgUrls: [String] = []
+    private var cfgDev = ""
+    private var cfgTk = ""
+    private var cfgVer = "1.1.54"
+
+    private var timer: Timer?
+    private var inBg = false
+    private var polling = false
+    private var player: AVAudioPlayer?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+
+    weak var webVC: WebVC?
+    var webReady = false
+    private var pendingOpen = false
+
+    func setup() {
+        let c = UNUserNotificationCenter.current()
+        c.delegate = self
+        seen = Set(defaults.stringArray(forKey: "ral_native_seen") ?? [])
+        c.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(onEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    // ---------- 网页同步过来的开关 / 地址 / 已见 keys ----------
+
+    func handleWeb(_ body: Any) {
+        guard let d = body as? [String: Any], let op = d["op"] as? String else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if op == "cfg" {
+                self.cfgOn = (d["on"] as? Bool) ?? false
+                self.cfgUrls = (d["urls"] as? [String]) ?? []
+                self.cfgDev = (d["dev"] as? String) ?? ""
+                self.cfgTk = (d["tk"] as? String) ?? ""
+                if let v = d["ver"] as? String, !v.isEmpty { self.cfgVer = v }
+                if let sk = d["seen"] as? [String], !sk.isEmpty {
+                    for k in sk { self.seen.insert(k) }
+                    self.saveSeen()
+                    self.defaults.set(true, forKey: "ral_native_baseline")
+                }
+                if self.cfgOn && self.inBg { self.startTimer() }
+                if !self.cfgOn { self.stopTimer() }
+            } else if op == "ask" {
+                self.askPermission()
+            } else if op == "test" {
+                self.postTest()
+            }
+        }
+    }
+
+    private func askPermission() {
+        let c = UNUserNotificationCenter.current()
+        c.getNotificationSettings { [weak self] st in
+            DispatchQueue.main.async {
+                if st.authorizationStatus == .notDetermined {
+                    c.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                } else if st.authorizationStatus == .denied {
+                    self?.webVC?.ralNotifyDenied()
+                }
+            }
+        }
+    }
+
+    // ---------- 前后台切换 ----------
+
+    @objc private func onEnterBackground() {
+        inBg = true
+        startKeepAlive()
+        if cfgOn { startTimer() }
+    }
+
+    @objc private func onEnterForeground() {
+        inBg = false
+        stopTimer()
+        stopKeepAlive()
+        flushOpen()
+    }
+
+    private func startTimer() {
+        stopTimer()
+        let t = Timer(timeInterval: 20.0, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        poll()
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    // ---------- 后台保活：静音音频（Info.plist 已开 UIBackgroundModes audio） ----------
+
+    private func startKeepAlive() {
+        if bgTask == .invalid {
+            bgTask = UIApplication.shared.beginBackgroundTask(withName: "ral_bg") { [weak self] in
+                self?.endBgTask()
+            }
+        }
+        guard player == nil else { return }
+        let sess = AVAudioSession.sharedInstance()
+        try? sess.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? sess.setActive(true)
+        player = try? AVAudioPlayer(data: RalNotify.silentWav())
+        player?.numberOfLoops = -1
+        player?.volume = 0.02
+        player?.prepareToPlay()
+        player?.play()
+    }
+
+    private func stopKeepAlive() {
+        player?.stop()
+        player = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        endBgTask()
+    }
+
+    private func endBgTask() {
+        if bgTask != .invalid {
+            UIApplication.shared.endBackgroundTask(bgTask)
+            bgTask = .invalid
+        }
+    }
+
+    private static func silentWav() -> Data {
+        let sampleRate = 8000
+        let dataSize = sampleRate * 2
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        d.append("RIFF".data(using: .ascii)!)
+        u32(UInt32(36 + dataSize))
+        d.append("WAVEfmt ".data(using: .ascii)!)
+        u32(16); u16(1); u16(1)
+        u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
+        d.append("data".data(using: .ascii)!)
+        u32(UInt32(dataSize))
+        d.append(Data(count: dataSize))
+        return d
+    }
+
+    // ---------- 轮询 /rcv ----------
+
+    private func poll() {
+        if polling || !cfgOn || cfgUrls.isEmpty { return }
+        polling = true
+        let dev = cfgDev.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let ver = cfgVer.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        let tk = cfgTk.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        tryPoll(cfgUrls, dev: dev, tk: tk, ver: ver)
+    }
+
+    private func tryPoll(_ list: [String], dev: String, tk: String, ver: String) {
+        var idx = 0
+        while idx < list.count && list[idx].isEmpty { idx += 1 }
+        guard idx < list.count else {
+            polling = false
+            return
+        }
+        let head = list[idx]
+        let rest = idx + 1 < list.count ? Array(list[(idx + 1)...]) : []
+        let sep = head.contains("?") ? "&" : "?"
+        let ts = Int(Date().timeIntervalSince1970 * 1000)
+        guard let u = URL(string: head + sep + "k=" + tk + "&d=" + dev + "&t=\(ts)&v=" + ver) else {
+            tryPoll(rest, dev: dev, tk: tk, ver: ver)
+            return
+        }
+        var req = URLRequest(url: u)
+        req.timeoutInterval = 9
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if let data = data,
+                   let j = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                    self.handle(j)
+                    self.polling = false
+                } else {
+                    self.tryPoll(rest, dev: dev, tk: tk, ver: ver)
+                }
+            }
+        }.resume()
+    }
+
+    private func str(_ v: Any?) -> String {
+        if v == nil || v is NSNull { return "" }
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return "\(v!)"
+    }
+
+    private func itemKey(_ it: [String: Any]) -> String {
+        return str(it["who"]) + "|" + str(it["srv"]) + "|" + str(it["dev"]) + "|" + str(it["acct"])
+    }
+
+    private func numStr(_ v: Any?) -> String {
+        if v == nil || v is NSNull { return "" }
+        if let n = v as? NSNumber {
+            let d = n.doubleValue
+            if d == d.rounded() && !d.isInfinite { return String(Int64(d)) }
+            return String((d * 100).rounded() / 100)
+        }
+        return str(v)
+    }
+
+    private func saveSeen() {
+        var arr = Array(seen)
+        if arr.count > 4000 { arr = Array(arr.suffix(2000)) ; seen = Set(arr) }
+        defaults.set(arr, forKey: "ral_native_seen")
+    }
+
+    private func handle(_ j: [String: Any]) {
+        guard let items = j["items"] as? [[String: Any]] else { return }
+        if !defaults.bool(forKey: "ral_native_baseline") {
+            /* 首次拉取只做基线，历史命中不重复弹 */
+            for it in items { seen.insert(itemKey(it)) }
+            saveSeen()
+            defaults.set(true, forKey: "ral_native_baseline")
+            return
+        }
+        var fresh: [[String: Any]] = []
+        for it in items {
+            let k = itemKey(it)
+            if k.count > 3 && !seen.contains(k) { fresh.append(it) }
+        }
+        if fresh.isEmpty { return }
+        for it in fresh { seen.insert(itemKey(it)) }
+        saveSeen()
+        postFresh(fresh)
+    }
+
+    // ---------- 本地通知（状态栏横幅 + 锁屏显示） ----------
+
+    private func postFresh(_ fresh: [[String: Any]]) {
+        let f = fresh[0]
+        let who = str(f["who"])
+        let at = str(f["at"])
+        let srv = str(f["srv"])
+        let price = numStr(f["price"])
+        let content = UNMutableNotificationContent()
+        if fresh.count == 1 {
+            content.title = "\(srv) 收货 \(price)w"
+            content.body = at.isEmpty ? who : "\(who) · \(at)"
+        } else {
+            var whos = Set<String>()
+            for it in fresh { whos.insert(str(it["who"])) }
+            content.title = "实时收货 · 新命中 \(fresh.count) 条 · \(whos.count) 人"
+            content.body = "\(who) \(srv) 收\(price)w 等 \(fresh.count) 条"
+        }
+        content.sound = .default
+        content.threadIdentifier = "ral_hit"
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .timeSensitive
+        }
+        let id = "ral_" + itemKey(f)
+        let req = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    private func postTest() {
+        let content = UNMutableNotificationContent()
+        content.title = "实时收货提醒 · 测试"
+        content.body = "通知正常，有新的收货命中时会这样提醒（状态栏 + 锁屏）"
+        content.sound = .default
+        content.threadIdentifier = "ral_hit"
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .timeSensitive
+        }
+        let req = UNNotificationRequest(identifier: "ral_test_" + String(Int(Date().timeIntervalSince1970)),
+                                        content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if #available(iOS 14.0, *) {
+            completionHandler([.banner, .list, .sound])
+        } else {
+            completionHandler([.alert, .sound])
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.notification.request.identifier.hasPrefix("ral_") {
+            pendingOpen = true
+            flushOpen()
+        }
+        completionHandler()
+    }
+
+    func flushOpen() {
+        guard pendingOpen else { return }
+        if webReady, let w = webVC {
+            pendingOpen = false
+            w.ralOpen()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.flushOpen()
+            }
+        }
     }
 }
