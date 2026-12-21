@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.20';
+var WEB_VER = '1.1.21';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -281,12 +281,39 @@ function fetchZoneMap() {
   return map;
 }
 
-/* 真实区名：服务器字段 → 绑定数据换号历史；都没有就返回空，不编造 */
+/* 同一账号/同一设备在后台常有多行，只有部分行带区名：用同账号（或同设备）已知的区名补齐 */
+function zoneIdx() {
+  if (_zvIdx && _zvIdx.ref === S.rows && _zvIdx.n === S.rows.length) return _zvIdx;
+  var byAcct = {}, byDev = {}, multi = {}, i, r, s, a, d, k;
+  for (i = 0; i < S.rows.length; i++) {
+    r = S.rows[i];
+    s = String((r && r.srv) || '').trim();
+    if (!s) continue;
+    a = String((r && r.acct) || '').trim();
+    if (a && !byAcct[a]) byAcct[a] = s;
+    d = String((r && r.dev) || '').trim();
+    if (d) {
+      if (byDev[d] && byDev[d] !== s) multi[d] = 1; else byDev[d] = s;
+    }
+  }
+  for (k in multi) delete byDev[k];
+  _zvIdx = { ref: S.rows, n: S.rows.length, byAcct: byAcct, byDev: byDev };
+  return _zvIdx;
+}
+var _zvIdx = null;
+
+/* 真实区名：服务器字段 → 同账号/同设备已知区名 → 绑定数据换号历史；都没有就返回空，不编造 */
 function zoneOf(r) {
   var s = String((r && r.srv) || '').trim();
   if (s) return s;
-  var m = S.zoneMap || {};
   var a = String((r && r.acct) || '').trim();
+  try {
+    var zx = zoneIdx();
+    if (a && zx.byAcct[a]) return zx.byAcct[a];
+    var dv = String((r && r.dev) || '').trim();
+    if (dv && zx.byDev[dv]) return zx.byDev[dv];
+  } catch (e) {}
+  var m = S.zoneMap || {};
   if (a && m[a]) return m[a];
   return '';
 }
