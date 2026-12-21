@@ -1,6 +1,12 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.11';
+var WEB_VER = '1.1.12';
+/* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
+var RAL = {
+  url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
+  on: localStorage.getItem('mg_ralon') !== '0',
+  seen: {}, items: [], ts: 0, timer: 0, unread: 0, err: '', first: true, lastOk: 0
+};
 
 var IS_ANDROID_APP = !!(window.Native && window.Native.ver);
 
@@ -4023,7 +4029,7 @@ function asstAct(a) {
    电脑端 wxwatch 抓微信群收货广告 → 命中（区服/价/设备/账号）
    rcv_mobile_bridge.py 在 9098 端口对外提供 /rcv
    本模块每 20 秒拉一次，新命中弹顶部通知条 + 收货页角标 + 提醒列表 */
-var RAL = {
+RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
   on: localStorage.getItem('mg_ralon') !== '0',
   seen: {},
