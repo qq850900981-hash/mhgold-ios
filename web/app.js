@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.18';
+var WEB_VER = '1.1.20';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -3182,7 +3182,12 @@ function bindEvents() {
     var sa = t.closest ? t.closest('[data-gosrv]') : null;
     if (sa) { S.q = sa.getAttribute('data-gosrv'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render(); return; }
     var sd = t.closest ? t.closest('[data-godev]') : null;
-    if (sd) { S.q = sd.getAttribute('data-godev'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render(); return; }
+    if (sd) {
+      S.q = sd.getAttribute('data-godev'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render();
+      /* 本地快照里没有这条（电脑版刚更新）就先重新拉一次后台再定位 */
+      if (!filtered().length) refresh(true);
+      return;
+    }
 
     if (t.id === 'rcvRun') {
       var rta = $('rcvText'), rwb = $('rcvWho'), rrt = $('rcvRatio');
@@ -4352,33 +4357,9 @@ function ralIdx() {
   return _rvIdx;
 }
 var _rvIdx = null;
-/* 后台没有这个号就不算有货；金币一律以后台为准 */
+/* 手机端不做任何匹配/校验：电脑版推什么就显示什么 */
 function ralVerify(list) {
-  if (!(S.rows && S.rows.length)) return list;
-  var ix = ralIdx(), out = [], i, k;
-  for (i = 0; i < list.length; i++) {
-    var it = list[i];
-    var a = String(it.acct || '').trim().toLowerCase();
-    var row = (a && ix.byAcct[a]) || null;
-    if (!row && it.dev) {
-      var arr = ix.byDev[String(it.dev).trim() + '|' + String(it.srv || '').trim()];
-      if (arr && arr.length === 1) row = arr[0];
-    }
-    if (!row) continue;
-    var zr = zoneOf(row);
-    var zs = String(it.srv || '').trim();
-    /* 后台区服和广告说的区服不一致 → 这条本来就不该算有货，丢掉 */
-    if (zr && zs && zr !== zs) continue;
-    var c = {};
-    for (k in it) c[k] = it[k];
-    /* 设备 / 账号 / 区服 / 金币 一律以后台这条为准，避免点过去找不到 */
-    c.gold = row.gold || 0;
-    if (row.dev != null && String(row.dev).trim()) c.dev = String(row.dev).trim();
-    if (row.acct) c.acct = row.acct;
-    if (zr) c.srv = zr;
-    out.push(c);
-  }
-  return out;
+  return list || [];
 }
 /* 同一个人 + 同一个号（区服/设备/账号）只留最新那条 */
 function ralDedup(all) {
@@ -4552,7 +4533,7 @@ function ralBlock() {
         '<span class="ral-idx">' + (_jj + 1) + '.</span>' +
         '<button class="ral-srv ral-jump" data-gosrv="' + esc(it.srv || '') + '" type="button">' + esc(it.srv || '') + '</button>' +
         '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
-        '<button class="ral-dev ral-jump" data-godev="' + esc(String(it.dev == null ? '' : it.dev)) + '" type="button">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</button>' +
+        '<button class="ral-dev ral-jump" data-godev="' + esc(String((it.acct && String(it.acct).trim()) || (it.dev == null ? '' : it.dev))) + '" type="button">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</button>' +
         '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
         '<span class="ral-at">' + esc(it.at || '') + '</span>' +
         '</div>';
