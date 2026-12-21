@@ -993,3 +993,13 @@ html.dark .rals-hd b,html.dark .rals-row b{color:#F3E6E3}
 html.dark .rals-row{border-bottom-color:rgba(255,255,255,.08)}
 html.dark .rals-x{background:rgba(255,255,255,.08);color:#C79A94}
 html.dark .rals-b1{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
+/* 金币页：从收货卡片跳过来时的「电脑版推送」提示条 */
+.snapbar{display:flex;align-items:center;gap:8px;margin:2px 0 8px;padding:8px 10px;border-radius:12px;
+  background:rgba(217,48,42,.07);border:1px solid rgba(217,48,42,.2)}
+.snap-k{flex:0 0 auto;font-size:11px;font-weight:700;color:#fff;background:#D9302A;border-radius:7px;padding:2px 6px}
+.snap-v{flex:1;font-size:12px;color:#7A5B52;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.snap-x{flex:0 0 auto;border:1px solid rgba(217,48,42,.42);background:#fff;color:#D9302A;font-size:11.5px;padding:4px 10px;border-radius:9px}
+.snap-x:active{background:#D9302A;color:#fff}
+html.dark .snapbar{background:rgba(255,91,76,.12);border-color:rgba(255,91,76,.3)}
+html.dark .snap-v{color:#E5C9C4}
+html.dark .snap-x{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
