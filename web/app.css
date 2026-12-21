@@ -896,8 +896,8 @@ html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:
 .hero{position:relative;overflow:hidden}
 .hero-art{position:absolute;right:-10px;top:0;height:100%;width:auto;min-height:100%;object-fit:cover;object-position:right top;
   opacity:.62;pointer-events:none;z-index:0;
-  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%);
-  mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%)}
+  -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.28) 18%,rgba(0,0,0,.62) 34%,rgba(0,0,0,.88) 48%,#000 62%,#000 100%);
+  mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.28) 18%,rgba(0,0,0,.62) 34%,rgba(0,0,0,.88) 48%,#000 62%,#000 100%)}
 .hero>.h-head,.hero>.h-cap,.hero>.h-big,.hero>.hero-row,.hero>.h-badge{position:relative;z-index:1}
 /* 收货页：实时命中按人分卡（一人一张，卡头昵称+微信号+复制+微信） */
 .ral-glist{display:flex;flex-direction:column;gap:8px;padding-bottom:6px;max-height:58vh;overflow:auto;-webkit-overflow-scrolling:touch}
@@ -918,3 +918,47 @@ html.dark .ral-grp-wx{color:#A9D9BE;background:rgba(7,193,96,.16);border-color:r
 html.dark .ral-grp-cp{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
 html.dark .ral-grp-n{color:#C79A94}
 html.dark .ral-grp .ral-it{background:rgba(255,255,255,.05)}
+/* 点昵称复制 */
+.ral-grp-name.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.ral-grp-name.tap:active{color:#D9302A;opacity:.7}
+/* 收货页比例自定义 */
+.rw-ratio-row{display:inline-flex;align-items:center;gap:6px}
+.rw-ratio-k{font-size:12.5px;color:#D9302A;font-weight:700;flex:0 0 auto}
+.rw-ratio-in{width:80px;height:30px;padding:0 6px;border:1px solid rgba(217,48,42,.28);border-radius:9px;
+  background:#fff;color:#5E1610;font-size:13px;font-weight:600;text-align:center;-webkit-appearance:none}
+.rw-ratio-in:focus{outline:none;border-color:#D9302A}
+.rw-ratio-u{font-size:11px;color:#a08b80;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html.dark .rw-ratio-k{color:#FF7A6E}
+html.dark .rw-ratio-in{background:rgba(255,255,255,.06);color:#FFD8D3;border-color:rgba(255,91,76,.34)}
+html.dark .rw-ratio-u{color:#A08B80}
+/* 页眉总金额 */
+.rw-total{margin-left:6px;font-size:11.5px;color:#8A6F68;white-space:nowrap;flex:0 0 auto}
+.rw-total b{font-size:13px;color:#D9302A;font-weight:800;font-variant-numeric:tabular-nums}
+html.dark .rw-total{color:#C79A94}
+html.dark .rw-total b{color:#FF7A6E}
+/* 点区服/设备跳金币列表 + 单品卡排序行 */
+.ral-jump{border:0;background:transparent;padding:0;font:inherit;color:inherit;text-decoration:underline;
+  text-decoration-style:dotted;text-decoration-color:rgba(217,48,42,.5);-webkit-tap-highlight-color:transparent;cursor:pointer}
+.ral-jump:active{opacity:.6}
+.ral-srv.ral-jump{font-weight:700;color:#B4342C}
+.ral-dev.ral-jump{color:#8A6F68}
+.ral-sum{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 2px 8px}
+.ral-sum-k{font-size:11.5px;font-weight:700;color:#D9302A;background:rgba(217,48,42,.08);
+  border:1px solid rgba(217,48,42,.22);border-radius:8px;padding:3px 8px;white-space:nowrap}
+.ral-sum-v{font-size:11px;color:#A08B80;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.dark .ral-sum-k{color:#FF8A7E;background:rgba(255,91,76,.14);border-color:rgba(255,91,76,.3)}
+html.dark .ral-sum-v{color:#C79A94}
+html.dark .ral-srv.ral-jump{color:#FF9A90}
+html.dark .ral-dev.ral-jump{color:#C79A94}
+/* 收货卡左右滑：左滑已出货 / 右滑已发送 */
+.ral-grpwrap{position:relative;border-radius:14px;overflow:hidden;background:#E9DED8}
+.ral-act{position:absolute;top:0;bottom:0;width:88px;border:0;padding:0;font-size:12.5px;font-weight:700;
+  color:#fff;display:flex;align-items:center;justify-content:center;letter-spacing:.5px;z-index:1}
+.ral-act-sent{left:0;background:#07C160}
+.ral-act-del{right:0;background:#D9302A}
+.ral-grp{position:relative;z-index:2;transition:transform .22s cubic-bezier(.2,.8,.3,1);will-change:transform}
+.ral-grp.swiping{transition:none}
+.ral-sent{flex:0 0 auto;font-size:10.5px;font-weight:700;color:#07C160;background:rgba(7,193,96,.12);
+  border:1px solid rgba(7,193,96,.4);border-radius:7px;padding:2px 6px;white-space:nowrap}
+html.dark .ral-grpwrap{background:#2A1B1E}
+html.dark .ral-sent{color:#5FE39B;background:rgba(7,193,96,.18);border-color:rgba(7,193,96,.45)}

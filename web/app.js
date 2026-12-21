@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.14';
+var WEB_VER = '1.1.15';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -14,7 +14,7 @@ var LS = {
   host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
   theme: 'mg_theme', cache: 'mg_cache', adh: 'mg_adh', adt: 'mg_adt',
   filter: 'mg_filter', cols: 'mg_cols', eyes: 'mg_eyes', pick: 'mg_pick',
-  rcvT: 'mg_rcvt', rcvW: 'mg_rcvw', rcvR: 'mg_rcvr'
+  rcvT: 'mg_rcvt', rcvW: 'mg_rcvw', rcvR: 'mg_rcvr', token: 'mg_token'
 };
 
 var S = {
@@ -23,7 +23,7 @@ var S = {
   pass: localStorage.getItem(LS.pass) || '',
   safe: localStorage.getItem(LS.safe) || '850900981',
   theme: localStorage.getItem(LS.theme) || 'auto',
-  token: '',
+  token: localStorage.getItem(LS.token) || '',
   rows: [],
   zoneMap: {},
   stamp: 0,
@@ -70,6 +70,9 @@ var S = {
   recvText: localStorage.getItem(LS.rcvT) || '',
   recvWho: localStorage.getItem(LS.rcvW) || '',
   recvRatio: localStorage.getItem(LS.rcvR) || '',
+  ralRatio: localStorage.getItem('ms_ral_ratio') || '11000',
+  ralSold: (function () { try { return JSON.parse(localStorage.getItem('mg_ral_sold') || '{}') || {}; } catch (e) { return {}; } })(),
+  ralSent: (function () { try { return JSON.parse(localStorage.getItem('mg_ral_sent') || '{}') || {}; } catch (e) { return {}; } })(),
   recvWin: parseFloat(localStorage.getItem('mg_recvwin')) || 3,
   asstQ: '', asstText: '', asstActs: [],
   _recv: null
@@ -217,8 +220,13 @@ function login() {
   var txt = postRaw('/user/admin/login', body, 'application/x-www-form-urlencoded');
   var r = JSON.parse(txt);
   if (r.code !== 200 || !r.token) throw new Error(r.msg || '登录失败');
-  S.token = r.token;
+  mgToken(r.token);
   return true;
+}
+/* token 持久化：启动先拿缓存 token 直接拉数据，省掉一次登录往返 */
+function mgToken(v) {
+  S.token = v || '';
+  try { if (v) localStorage.setItem(LS.token, v); else localStorage.removeItem(LS.token); } catch (e) {}
 }
 
 function fetchAll() {
@@ -1590,6 +1598,18 @@ function ruleUrl() { try { return localStorage.getItem(LSRURL) || RULE_URLS[0]; 
 function ruleUrls() {
   var a = [], u = '';
   try { u = (localStorage.getItem(LSRURL) || '').trim(); } catch (e) {}
+  /* 第一优先：电脑版出货助手本机/公网桥接，规则与电脑版完全同一份 */
+  try {
+    if (typeof ralCandidates === 'function') {
+      var bl = ralCandidates() || [];
+      for (var b = 0; b < bl.length; b++) {
+        var base = String(bl[b] || '').replace(/[?#].*$/, '').replace(/\/(rcv|live)\/?$/i, '').replace(/\/+$/, '');
+        if (!base) continue;
+        var u2 = base + '/rules?k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev());
+        if (a.indexOf(u2) < 0) a.push(u2);
+      }
+    }
+  } catch (e) {}
   if (u) a.push(u);
   for (var i = 0; i < RULE_URLS.length; i++) if (a.indexOf(RULE_URLS[i]) < 0) a.push(RULE_URLS[i]);
   return a;
@@ -1644,6 +1664,10 @@ function rcvSyncRules(silent) {
         var arr = (j && j.rules) || [];
         if (j && j.opts && typeof j.opts === 'object') {
           try { localStorage.setItem(LSROPT, JSON.stringify(j.opts)); } catch (e) { }
+        }
+        /* 电脑版运行时实际在用的前缀/分隔/单位/忽略表，直接接管，保证与电脑版一字不差 */
+        if (j && j.rt && typeof j.rt === 'object' && j.rt.pre) {
+          try { localStorage.setItem('mg_rt', JSON.stringify(j.rt)); } catch (e) {}
         }
         var n = rcvApplyCloud(arr);
         if (!n) throw new Error('empty');
@@ -1748,6 +1772,13 @@ function rcvOpts() {
   return o;
 }
 function rcvRules() {
+  /* 电脑版运行时规则优先（bridge /rules 的 rt），与电脑版完全一致 */
+  try {
+    var rt = JSON.parse(localStorage.getItem('mg_rt') || 'null');
+    if (rt && rt.pre && rt.pre.length) {
+      return { pre: rt.pre || [], sep: rt.sep || [], unit: rt.unit || [], skip: rt.skip || [], qty: rt.qty || [] };
+    }
+  } catch (e) {}
   var d = rcvDescList();
   if (d.length) {
     var R = { pre: [], sep: [], unit: [], skip: [], qty: [] };
@@ -2459,7 +2490,7 @@ function saveGold(id, wan) {
       try { r = postJSON(path, body); }
       catch (e1) {
         if (/token|登录|401|403|失效/i.test(String(e1.message))) {
-          S.token = ''; login(); r = postJSON(path, body);
+          mgToken(''); login(); r = postJSON(path, body);
         } else { throw e1; }
       }
       if (r.code !== 200) throw new Error(r.msg || ('code=' + r.code));
@@ -2525,9 +2556,26 @@ function render() {
   else v.innerHTML = viewMe();
 
   document.body.classList.toggle('recv-skin', S.tab === 'recv');
+  /* 时效筛选层只属于收货页：切到别的页立刻收掉，并保证遮罩与弹层状态一致 */
+  if ($('sheet').getAttribute('data-kind') === 'recw' && S.tab !== 'recv') {
+    $('sheet').classList.remove('on');
+    $('sheet').removeAttribute('data-kind');
+  }
+  $('sheetMask').classList.toggle('on', $('sheet').classList.contains('on'));
+  if (S.tab === 'recv' && Date.now() - (window.__ruleTs || 0) > 5000) {
+    window.__ruleTs = Date.now();
+    try { rcvSyncRules(true); } catch (e) {}
+  }
   $('pageTitle').textContent = TAB_META[S.tab][0];
   var _rwEl = $('recvWin');
-  if (_rwEl) { _rwEl.innerHTML = ''; _rwEl.style.display = 'none'; }
+  if (_rwEl) {
+    if (S.tab === 'recv') {
+      if (!(document.activeElement && document.activeElement.id === 'ralRatio')) {
+        _rwEl.innerHTML = ratioHtml();
+      }
+      _rwEl.style.display = '';
+    } else { _rwEl.innerHTML = ''; _rwEl.style.display = 'none'; }
+  }
   $('btnCols').style.display = (S.tab === 'gold' || S.tab === 'stat') ? '' : 'none';
   var subs = {
     gold: S.rows.length ? (S.rows.length + ' 个账号 · ' + (S.stamp ? new Date(S.stamp).toLocaleTimeString() : '')) : '未连接',
@@ -2569,22 +2617,27 @@ function refresh(silent) {
       try { res = fetchAll(); }
       catch (e1) {
         if (/token|登录|401|403|失效/i.test(String(e1.message))) {
-          S.token = '';
+          mgToken('');
           login();
           res = fetchAll();
         } else if (/网络错误|空响应|请求超时/.test(String(e1.message || ''))) {
           /* 偶发网络抖动：重新登录再拉一次 */
-          S.token = '';
+          mgToken('');
           login();
           res = fetchAll();
         } else { throw e1; }
       }
       S.rows = res.rows;
-      try { S.zoneMap = fetchZoneMap(); } catch (e) { }
       S.stamp = Date.now();
       saveCache();
-      if (S.token) setTimeout(devWsConnect, 200);
       render();
+      /* 区名补全放到首屏之后，不再挡着列表出来 */
+      if (!S.zoneMap || !Object.keys(S.zoneMap).length) {
+        setTimeout(function () {
+          try { S.zoneMap = fetchZoneMap(); saveCache(); render(); } catch (e) {}
+        }, 1200);
+      }
+      if (S.token) setTimeout(devWsConnect, 200);
       toast('已更新 ' + S.rows.length + ' 条');
     } catch (e) {
       toast('失败：' + e.message);
@@ -2593,7 +2646,7 @@ function refresh(silent) {
       $('btnRefresh').classList.remove('spin');
       busy = false;
     }
-  }, 60);
+  }, 0);
 }
 
 /* ---------------- 列显示设置 ---------------- */
@@ -2727,7 +2780,7 @@ function doDelete(id) {
         r = postJSON(path, body);
       } catch (e1) {
         if (/token|登录|401|403|失效/i.test(String(e1.message))) {
-          S.token = '';
+          mgToken('');
           login();
           r = postJSON(path, body);
         } else { throw e1; }
@@ -2754,6 +2807,7 @@ function bindEvents() {
     t.addEventListener('click', function () {
       var tab = t.dataset.tab;
       if (tab === S.tab) { $('view').scrollTop = 0; return; }
+      try { closeSheet(); } catch (e) {}
       S.tab = tab;
       $('view').scrollTop = 0;
       if (tab === 'dev') { devWsConnect(); if (!S.devs) toast('正在取设备清单…'); }
@@ -3123,6 +3177,12 @@ function bindEvents() {
     var st = t.closest ? t.closest('.stat-line') : null;
     if (st) { S.q = st.dataset.srv; S.tab = 'gold'; render(); return; }
 
+    /* 收货页卡片：点区服 / 设备 跳到金币列表筛选 */
+    var sa = t.closest ? t.closest('[data-gosrv]') : null;
+    if (sa) { S.q = sa.getAttribute('data-gosrv'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render(); return; }
+    var sd = t.closest ? t.closest('[data-godev]') : null;
+    if (sd) { S.q = sd.getAttribute('data-godev'); S.filter = '全部'; S.tab = 'gold'; S.limit = 200; render(); return; }
+
     if (t.id === 'rcvRun') {
       var rta = $('rcvText'), rwb = $('rcvWho'), rrt = $('rcvRatio');
       S.recvText = rta ? rta.value : '';
@@ -3187,8 +3247,9 @@ function bindEvents() {
       shareText(_wtxt);
       return;
     }
+    if (t.closest && t.closest('[data-recwclose]')) { closeSheet(); return; }
     var _rwb2 = t.closest ? t.closest('[data-recwin]') : null;
-    if (_rwb2) { showRecvWinSheet(); return; }
+    if (_rwb2) { if (S.tab === 'recv') showRecvWinSheet(); return; }
     var _rws = t.closest ? t.closest('[data-recwset]') : null;
     if (_rws) {
       var _v1 = parseFloat(_rws.dataset.recwset) || 3;
@@ -3276,7 +3337,7 @@ function bindEvents() {
       if (_ab) localStorage.setItem(LSAI.base, (_ab.value || '').trim());
       if (_ak) localStorage.setItem(LSAI.key, (_ak.value || '').trim());
       if (_am) localStorage.setItem(LSAI.model, (_am.value || '').trim());
-      S.token = '';
+      mgToken('');
       toast('已保存，开始连接');
       refresh(false);
       return;
@@ -3428,16 +3489,16 @@ window.__onBack = function () {
   var hadCache = loadCache();
   bindEvents();
   render();
-  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 3500);
+  setTimeout(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 1800);
   /* 规则自动同步：每 30 秒拉一次 + 每次回到前台再拉一次（和电脑端实时同步） */
-  setInterval(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 30000);
+  setInterval(function () { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }, 10000);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) { try { rcvSyncRules(true); } catch (e) {} if (!IS_ANDROID_APP) try { vSyncRules(true); } catch (e) {} }
   });
   window.addEventListener('focus', function () { try { rcvSyncRules(true); } catch (e) {} });
   try { vFabInit(); } catch (e) {}
   if (hadCache) {
-    setTimeout(function () { refresh(true); }, 400);
+    refresh(true);
   } else if (S.pass) {
     refresh(false);
     if (location.search.indexOf('sheet') >= 0) {
@@ -4046,7 +4107,22 @@ RAL = {
 };
 try { RAL.seen = JSON.parse(localStorage.getItem('mg_ralseen') || '{}') || {}; } catch (e) { RAL.seen = {}; }
 
-function ralKey(it) { return [it.who, it.at, it.srv, it.dev, it.acct].join('|'); }
+function ralKey(it) { return [it.who, it.srv, it.dev, it.acct].join('|'); }
+/* 已出货 / 已发送 状态持久化（只留最近 1500 条，免得无限涨） */
+function saveRalState() {
+  ['ralSold', 'ralSent'].forEach(function (k) {
+    var m = S[k] || {}, ks = Object.keys(m);
+    if (ks.length > 1500) {
+      ks.sort(function (a, b) { return (m[a] || 0) - (m[b] || 0); });
+      for (var i = 0; i < ks.length - 1500; i++) delete m[ks[i]];
+      S[k] = m;
+    }
+  });
+  try {
+    localStorage.setItem('mg_ral_sold', JSON.stringify(S.ralSold || {}));
+    localStorage.setItem('mg_ral_sent', JSON.stringify(S.ralSent || {}));
+  } catch (e) {}
+}
 function ralSaveCfg() {
   try {
     localStorage.setItem('mg_ralurl', RAL.url || '');
@@ -4132,6 +4208,7 @@ function ralFetch(manual, idx) {
           var k = ralKey(it);
           if (!RAL.seen[k]) { RAL.seen[k] = 1; fresh.push(it); }
         });
+        fresh = ralVerify(fresh);
         if (fresh.length) {
           ralSeenSave();
           RAL.unread += fresh.length;
@@ -4169,14 +4246,10 @@ function ralBadge() {
   b.textContent = RAL.unread > 99 ? '99+' : String(RAL.unread);
 }
 function ralBarText(fresh) {
-  var L = [], i;
-  if (fresh.length > 1) L.push('新命中 ' + fresh.length + ' 条');
-  for (i = 0; i < fresh.length; i++) {
-    var it = fresh[i];
-    var gw = Math.round((it.gold || 0) / 100) / 100;
-    L.push((i + 1) + '. ' + String(it.srv || '') + ' 收' + String(it.price == null ? '' : it.price) + 'w' +
-      ' 设备' + String(it.dev == null ? '?' : it.dev) + ' 金币' + gw + 'w' +
-      ' · ' + String(it.who || '') + ' ' + String(it.at || ''));
+  var GG = ralGroups(fresh), L = [];
+  for (var i = 0; i < GG.length; i++) {
+    if (i) L.push('');
+    L.push(ralGroupText(GG[i]));
   }
   return L.join('\n');
 }
@@ -4184,14 +4257,15 @@ function ralNotify(fresh) {
   var old = $('ralBar');
   if (old) old.remove();
   var f = fresh[0] || {};
+  var _GN = ralGroups(fresh).length;
   var bar = document.createElement('div');
   bar.id = 'ralBar';
   bar.className = 'ral-bar';
   var sub = (fresh.length > 1)
-    ? ('共 ' + fresh.length + ' 条新命中')
-    : ('设备 ' + (f.dev || '?') + ' · ' + (f.acct || '') + ' · ' + (Math.round((f.gold || 0) / 100) / 100) + 'w 金币');
+    ? (fresh.length + ' 条 · ' + _GN + ' 人')
+    : (String(f.who || '') + (f.at ? ' · ' + f.at : ''));
   bar.innerHTML = '<div class="ral-ic">收</div>' +
-    '<div class="ral-tx"><b>' + esc(f.srv || '新命中') + ' 收货 ' + esc(String(f.price == null ? '' : f.price)) + 'w</b>' +
+    '<div class="ral-tx"><b>' + esc(f.srv || '') + ' 收货 ' + esc(String(f.price == null ? '' : f.price)) + 'w</b>' +
     '<span>' + esc(sub) + '</span></div>' +
     '<button class="ral-cp" type="button">复制分享</button>' +
     '<button class="ral-x" type="button">×</button>';
@@ -4259,6 +4333,86 @@ function rwBarHtml() {
   h += '</div>';
   return h;
 }
+/* 实时命中（去重 + 后台校验 + 按时效筛选） */
+function ralIdx() {
+  if (_rvIdx && _rvIdx.ref === S.rows && _rvIdx.n === S.rows.length) return _rvIdx;
+  var byAcct = {}, byDev = {}, i;
+  for (i = 0; i < S.rows.length; i++) {
+    var r = S.rows[i];
+    var a = String(r.acct || '').trim().toLowerCase();
+    if (a && !byAcct[a]) byAcct[a] = r;
+    var d = String(r.dev || '').trim();
+    if (d) {
+      var dk = d + '|' + String(zoneOf(r) || '').trim();
+      (byDev[dk] = byDev[dk] || []).push(r);
+    }
+  }
+  _rvIdx = { ref: S.rows, n: S.rows.length, byAcct: byAcct, byDev: byDev };
+  return _rvIdx;
+}
+var _rvIdx = null;
+/* 后台没有这个号就不算有货；金币一律以后台为准 */
+function ralVerify(list) {
+  if (!(S.rows && S.rows.length)) return list;
+  var ix = ralIdx(), out = [], i, k;
+  for (i = 0; i < list.length; i++) {
+    var it = list[i];
+    var a = String(it.acct || '').trim().toLowerCase();
+    var row = (a && ix.byAcct[a]) || null;
+    if (!row && it.dev) {
+      var arr = ix.byDev[String(it.dev).trim() + '|' + String(it.srv || '').trim()];
+      if (arr && arr.length === 1) row = arr[0];
+    }
+    if (!row) continue;
+    var c = {};
+    for (k in it) c[k] = it[k];
+    c.gold = row.gold || 0;
+    if (!c.srv) c.srv = zoneOf(row) || '';
+    if (!c.acct) c.acct = row.acct || '';
+    out.push(c);
+  }
+  return out;
+}
+/* 同一个人 + 同一个号（区服/设备/账号）只留最新那条 */
+function ralDedup(all) {
+  var map = {}, order = [], i;
+  for (i = 0; i < all.length; i++) {
+    var it = all[i], k = ralKey(it), ts = ralAtTs(it.at);
+    if (!map[k]) { map[k] = { it: it, ts: ts }; order.push(k); }
+    else if (ts > map[k].ts) { map[k] = { it: it, ts: ts }; }
+  }
+  var out = [];
+  for (i = 0; i < order.length; i++) out.push(map[order[i]].it);
+  return ralVerify(out);
+}
+function ralIn(noCut) {
+  var list = ralDedup(RAL.items || []);
+  if (noCut) return list;
+  var cut = Date.now() - recvWinH() * 3600000;
+  var r = [];
+  for (var i = 0; i < list.length; i++) {
+    var ts = ralAtTs(list[i].at);
+    if (!ts || ts >= cut) r.push(list[i]);
+  }
+  return r;
+}
+/* 实时收货总金额 = 命中金币合计 ÷ 比例 */
+function ralMoney() {
+  var a = ralIn(), g = 0, i;
+  for (i = 0; i < a.length; i++) g += (a[i].gold || 0);
+  var r = parseFloat(S.ralRatio);
+  if (!(r > 0)) r = 11000;
+  return { gold: g, yuan: g / r, n: a.length };
+}
+/* 页眉「收货」后面的比例框 + 总金额 */
+function ratioHtml() {
+  var m = ralMoney();
+  var yuan = m.gold > 0 ? (Math.round(m.yuan * 100) / 100).toFixed(2) : '';
+  return '<span class="rw-ratio-row"><span class="rw-ratio-k">比例</span>' +
+    '<input id="ralRatio" class="rw-ratio-in" type="number" inputmode="numeric" min="1" step="100" value="' + esc(S.ralRatio || '11000') + '">' +
+    (yuan ? '<span class="rw-total">= <b>' + yuan + '</b> 元</span>' : '') +
+    '</span>';
+}
 function recvWinHtml() {
   return '<button class="rw-cap" data-recwin="1" type="button">' + esc(recvWinLabel()) + '<i>▾</i></button>';
 }
@@ -4274,9 +4428,11 @@ function ralAtTs(at) {
   return ts;
 }
 function showRecvWinSheet() {
+  if (S.tab !== 'recv') return;
   var cur = recvWinH(), opts = recvWinOpts(), h = '', i, on, hit = false;
-  h += '<div class="grab"></div><div class="sh-body">';
-  h += '<div class="sh-bar"><div class="sh-title">只看多久内的收货</div></div>';
+  h += '<div class="grab" data-recwclose="1"></div><div class="sh-body">';
+  h += '<div class="sh-bar"><div class="sh-title">只看多久内的收货</div>' +
+    '<button class="x-btn" data-recwclose="1" aria-label="关闭" type="button">✕</button></div>';
   h += '<div class="rw-opts">';
   for (i = 0; i < opts.length; i++) {
     on = Math.abs(opts[i].v - cur) < 0.0005;
@@ -4289,6 +4445,7 @@ function showRecvWinSheet() {
     '<button class="mini-btn rw-ok" id="rwOk" type="button">确定</button></div>';
   h += '</div>';
   $('sheet').innerHTML = h;
+  $('sheet').setAttribute('data-kind', 'recw');
   $('sheet').classList.add('on');
   $('sheetMask').classList.add('on');
 }
@@ -4296,26 +4453,36 @@ function ralGroups(its) {
   var map = {}, order = [], i;
   for (i = 0; i < its.length; i++) {
     var it = its[i], k = String(it.who || '未知');
-    if (!map[k]) { map[k] = { who: k, wx: '', items: [], price: 0, n: 0 }; order.push(k); }
+    if (!map[k]) { map[k] = { who: k, wx: '', items: [], price: 0, gold: 0, n: 0, keys: [] }; order.push(k); }
     var g = map[k];
     g.items.push(it);
     g.price += (it.price || 0);
+    g.gold += (it.gold || 0);
     g.n += 1;
+    g.keys.push(ralKey(it));
     if (!g.wx && it.wx) g.wx = it.wx;
   }
   var out = [];
   for (i = 0; i < order.length; i++) out.push(map[order[i]]);
+  /* 单卡金币从大到小 */
+  out.sort(function (a, b) { return (b.gold || 0) - (a.gold || 0); });
   return out;
 }
+function ralW(n) {
+  var v = Math.round((n || 0) / 100) / 100;
+  return (Math.round(v * 100) / 100) + '';
+}
 function ralGroupText(g) {
+  var ratio = String((window.S && S.ralRatio) || '11000').trim() || '11000';
   var L = [];
-  L.push('【' + g.who + '】' + (g.wx ? ' 微信 ' + g.wx : '') + ' · ' + g.items.length + ' 条 · 合计 ' + (Math.round(g.price * 100) / 100) + 'w');
+  L.push('以下区有货 ' + g.items.length + ' 条 · ' + g.who + (g.wx ? '·' + g.wx : ''));
+  L.push('时间：' + (g.items[0] && g.items[0].at ? g.items[0].at : ''));
+  L.push('比例：' + ratio);
+  L.push('');
   for (var i = 0; i < g.items.length; i++) {
     var it = g.items[i];
-    L.push((i + 1) + '. ' + (it.srv || '') + ' 收 ' + (it.price == null ? '' : it.price) + 'w' +
-      ' · 设备 ' + (it.dev == null ? '?' : it.dev) +
-      ' · 金币 ' + (Math.round((it.gold || 0) / 100) / 100) + 'w' +
-      (it.at ? ' · ' + it.at : ''));
+    L.push((i + 1) + '. ' + (it.srv || '') + '　收货' + (it.price == null ? '' : it.price) + 'w');
+    L.push('   金币库存 ' + ralW(it.gold) + 'w');
   }
   return L.join('\n');
 }
@@ -4331,13 +4498,14 @@ function ralBlock() {
       '<span class="ral-st off">连接失败</span></div>' +
       '<div class="ral-empty">' + esc(RAL.err) + '</div></div>';
   }
-  var _all = RAL.items || [];
-  var _cut = Date.now() - recvWinH() * 3600000;
-  var _in = [];
-  for (var _i2 = 0; _i2 < _all.length; _i2++) {
-    var _ts = ralAtTs(_all[_i2].at);
-    if (!_ts || _ts >= _cut) _in.push(_all[_i2]);
+  var _all = ralIn(true);
+  var _in = ralIn();
+  /* 已出货的整卡隐藏 */
+  var _kept = [];
+  for (var _ii = 0; _ii < _in.length; _ii++) {
+    if (!S.ralSold[ralKey(_in[_ii])]) _kept.push(_in[_ii]);
   }
+  _in = _kept;
   var its = _in.slice(0, 200);
   var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
     '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
@@ -4346,39 +4514,125 @@ function ralBlock() {
     return h;
   }
   var GG = ralGroups(its);
+  var _tg = 0, _tn = 0;
+  for (var _gi0 = 0; _gi0 < GG.length; _gi0++) { _tg += (GG[_gi0].gold || 0); _tn += GG[_gi0].items.length; }
+  h += '<div class="ral-sum"><span class="ral-sum-k">金币从大到小</span>' +
+    '<span class="ral-sum-v">' + _tn + ' 条 · ' + GG.length + ' 人 · 合计 ' + (Math.round(_tg / 100) / 100).toFixed(2) + 'w</span></div>';
   h += '<div class="ral-glist">';
   for (var _gi = 0; _gi < GG.length; _gi++) {
     var _g = GG[_gi];
+    var _isSent = false;
+    for (var _si = 0; _si < _g.keys.length; _si++) { if (S.ralSent[_g.keys[_si]]) { _isSent = true; break; } }
+    h += '<div class="ral-grpwrap">' +
+      '<button class="ral-act ral-act-sent" data-ralsnd="' + _gi + '" type="button">已发送</button>' +
+      '<button class="ral-act ral-act-del" data-raldel="' + _gi + '" type="button">已出货</button>';
     h += '<div class="ral-grp">';
     h += '<div class="ral-grp-hd">' +
-      '<span class="ral-grp-name">' + esc(_g.who) + '</span>' +
+      '<span class="ral-grp-name tap" data-ralwho="' + _gi + '" title="点一下复制昵称">' + esc(_g.who) + '</span>' +
       (_g.wx ? '<span class="ral-grp-wx">' + esc(_g.wx) + '</span>' : '') +
       '<button class="ral-grp-cp" data-ralcp="' + _gi + '" type="button">复制</button>' +
       '<button class="ral-grp-wxbtn" data-ralwx="' + _gi + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>' +
+      (_isSent ? '<span class="ral-sent">已发送</span>' : '') +
       '<span class="ral-grp-n">' + _g.items.length + ' 条 · ' + (Math.round(_g.price * 100) / 100) + 'w</span>' +
       '</div>';
     for (var _jj = 0; _jj < _g.items.length; _jj++) {
       var it = _g.items[_jj];
       h += '<div class="ral-it">' +
         '<span class="ral-idx">' + (_jj + 1) + '.</span>' +
-        '<span class="ral-srv">' + esc(it.srv || '') + '</span>' +
+        '<button class="ral-srv ral-jump" data-gosrv="' + esc(it.srv || '') + '" type="button">' + esc(it.srv || '') + '</button>' +
         '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
-        '<span class="ral-dev">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</span>' +
+        '<button class="ral-dev ral-jump" data-godev="' + esc(String(it.dev == null ? '' : it.dev)) + '" type="button">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</button>' +
         '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
         '<span class="ral-at">' + esc(it.at || '') + '</span>' +
         '</div>';
     }
+    h += '</div>';
     h += '</div>';
   }
   h += '</div></div>';
   RAL._g = GG;
   return h;
 }
+/* 卡片左右滑：左滑出「已出货」，右滑出「已发送」 */
+var _swp = { el: null, x0: 0, y0: 0, dx: 0, lock: 0 };
+document.addEventListener('touchstart', function (ev) {
+  var t = ev.target;
+  if (!t || !t.closest) return;
+  var w = t.closest('.ral-grpwrap');
+  if (!w) return;
+  var g = w.querySelector('.ral-grp');
+  if (!g) return;
+  var p = ev.touches[0];
+  _swp.el = g; _swp.x0 = p.clientX; _swp.y0 = p.clientY; _swp.dx = 0; _swp.lock = 0;
+  g.classList.add('swiping');
+  /* 其他已经滑开的卡复位 */
+  try {
+    var others = document.querySelectorAll('.ral-grp');
+    for (var oi = 0; oi < others.length; oi++) if (others[oi] !== g) others[oi].style.transform = 'translateX(0)';
+  } catch (e) {}
+}, { passive: true });
+document.addEventListener('touchmove', function (ev) {
+  if (!_swp.el) return;
+  var p = ev.touches[0];
+  var dx = p.clientX - _swp.x0, dy = p.clientY - _swp.y0;
+  if (!_swp.lock) {
+    if (Math.abs(dx) < 7 && Math.abs(dy) < 7) return;
+    _swp.lock = Math.abs(dx) > Math.abs(dy) * 1.25 ? 1 : 2;
+  }
+  if (_swp.lock !== 1) return;
+  if (ev.cancelable) ev.preventDefault();
+  var d = Math.max(-96, Math.min(96, dx));
+  _swp.dx = d;
+  _swp.el.style.transform = 'translateX(' + d + 'px)';
+}, { passive: false });
+document.addEventListener('touchend', function () {
+  if (!_swp.el) return;
+  var g = _swp.el, d = _swp.dx;
+  _swp.el = null;
+  g.classList.remove('swiping');
+  if (d <= -46) g.style.transform = 'translateX(-88px)';
+  else if (d >= 46) g.style.transform = 'translateX(88px)';
+  else g.style.transform = 'translateX(0)';
+}, { passive: true });
+
 document.addEventListener('click', function (ev) {
   var t = ev.target;
   if (!t || !t.closest) return;
   if (t.closest('#ralBar .ral-x')) { var b = $('ralBar'); if (b) b.remove(); ev.stopPropagation(); return; }
   if (t.closest('#ralBar')) { ralOpenRecv(); return; }
+  var _rnb = t.closest('[data-ralwho]');
+  if (_rnb) {
+    var _ng = (RAL._g || [])[parseInt(_rnb.dataset.ralwho, 10) || 0];
+    if (_ng) { copyText(_ng.who); toast('已复制昵称 ' + _ng.who); }
+    ev.stopPropagation();
+    return;
+  }
+  var _rxb = t.closest('[data-ralwxt]');
+  if (_rxb) { ev.stopPropagation(); return; }
+  var _del = t.closest('[data-raldel]');
+  if (_del) {
+    var _dg = (RAL._g || [])[parseInt(_del.dataset.raldel, 10) || 0];
+    if (_dg) {
+      for (var _dk = 0; _dk < _dg.keys.length; _dk++) S.ralSold[_dg.keys[_dk]] = Date.now();
+      saveRalState();
+      toast('已标为出货 · ' + _dg.who);
+      render();
+    }
+    ev.stopPropagation();
+    return;
+  }
+  var _snd = t.closest('[data-ralsnd]');
+  if (_snd) {
+    var _sg = (RAL._g || [])[parseInt(_snd.dataset.ralsnd, 10) || 0];
+    if (_sg) {
+      for (var _sk = 0; _sk < _sg.keys.length; _sk++) S.ralSent[_sg.keys[_sk]] = Date.now();
+      saveRalState();
+      toast('已标为已发送 · ' + _sg.who);
+      render();
+    }
+    ev.stopPropagation();
+    return;
+  }
   var _rcp = t.closest('[data-ralcp]');
   if (_rcp) {
     var _cg = (RAL._g || [])[parseInt(_rcp.dataset.ralcp, 10) || 0];
@@ -4403,6 +4657,14 @@ document.addEventListener('click', function (ev) {
     RAL.on = true;
     ralSaveCfg();
     ralFetch(true);
+    return;
+  }
+}, true);
+document.addEventListener('input', function (ev) {
+  var t = ev.target;
+  if (t && t.id === 'ralRatio') {
+    S.ralRatio = String(t.value || '').trim() || '11000';
+    localStorage.setItem('ms_ral_ratio', S.ralRatio);
     return;
   }
 }, true);
