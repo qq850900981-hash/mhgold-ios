@@ -1,6 +1,6 @@
 ﻿/* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.35';
+var WEB_VER = '1.1.37';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -4725,7 +4725,7 @@ function ralBlock() {
     h += '<div class="ral-grp-hd">' +
       '<span class="ral-grp-name tap" data-ralwho="' + _gi + '" title="点一下复制昵称">' + esc(_g.who) + '</span>' +
       (_g.wx ? '<span class="ral-grp-wx">' + esc(_g.wx) + '</span>' : '') +
-      '<button class="ral-grp-cp' + (_nSent ? ' has-n' : '') + '" data-ralcp="' + _gi + '" type="button">' + (_nSent ? ('已复制 ' + _nSent) : '复制') + '</button>' +
+      '<button class="ral-grp-cp' + (_nSent ? ' has-n' : '') + '" data-ralcp="' + _gi + '" type="button">' + (_nSent ? ('已发送 ' + _nSent) : '复制') + '</button>' +
       '<button class="ral-grp-wxbtn" data-ralwx="' + _gi + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>' +
       (_pcSent ? '<span class="ral-sent ral-sent-pc">电脑已发</span>' : '') +
       '<span class="ral-grp-n">' + _g.items.length + ' 条 · ' + (Math.round(_g.price * 100) / 100) + 'w</span>' +
@@ -4971,8 +4971,13 @@ document.addEventListener('click', function (ev) {
       copyText(ralGroupText(_cg));
       var _ck = ralGKey(_cg), _cn = ralSentBump(_ck);
       saveRalState();
+      /* 立即改按钮文案，不等整页重绘 */
+      try {
+        _rcp.textContent = '已发送 ' + _cn;
+        _rcp.classList.add('has-n');
+      } catch (e) { }
       ralReportSent(_cg);
-      toast('已复制 ' + _cg.who + ' 的 ' + _cg.items.length + ' 条（第 ' + _cn + ' 次）');
+      toast('已发送 ' + _cg.who + ' 的 ' + _cg.items.length + ' 条（第 ' + _cn + ' 次）');
       shareText(ralGroupText(_cg));
     }
     ev.stopPropagation();
