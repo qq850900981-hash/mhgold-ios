@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.47';
+var WEB_VER = '1.1.49';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -4411,29 +4411,37 @@ function ralFetch(manual, idx) {
       RAL.items = items;
       /* 电脑版已出货清单（recv_sold.json），手机端也按它剔除 */
       if (j && j.sold) {
-        var _sk = {};
+        /* sold 行有两种：who|时间|账号[,账号]  和  hit|who|时间|账号[,账号]|区 */
+        var _sk = {}, _sa = {};
         for (var _si = 0; _si < j.sold.length; _si++) {
           var _p = String(j.sold[_si] || '').split('|');
-          if (_p.length < 3) continue;
-          var _who = String(_p[0]).trim();
-          var _acs = String(_p[2]).split(',');
+          var _who, _acs, _srv, _soldTs;
+          if (_p.length >= 5 && String(_p[0]).trim() === 'hit') {
+            _who = String(_p[1] || '').trim();
+            _acs = String(_p[3] || '').split(',');
+            _srv = String(_p[4] || '').trim();
+            _soldTs = ralAtTs(String(_p[2] || '').trim());
+          } else if (_p.length >= 3) {
+            _who = String(_p[0] || '').trim();
+            _acs = String(_p[2] || '').split(',');
+            _srv = String(_p[3] || '').trim();
+            _soldTs = ralAtTs(String(_p[1] || '').trim());
+          } else continue;
           for (var _aj = 0; _aj < _acs.length; _aj++) {
             var _a = String(_acs[_aj] || '').trim();
-            if (_a) _sk[_who + '||' + _a] = 1;   /* 昵称||账号 */
+            if (!_a) continue;
+            var _ts = _soldTs || 0;
+            if (_who) {                                /* 昵称||账号 -> 出货时间 */
+              var _kk = _who + '||' + _a;
+              if (!(_kk in _sk) || _sk[_kk] < _ts) _sk[_kk] = _ts;
+            }
+            if (_srv) {                                /* 账号+区 -> 最新出货时间 */
+              _sa[_a] = _sa[_a] || {};
+              if (!_sa[_a][_srv] || _sa[_a][_srv] < _ts) _sa[_a][_srv] = _ts;
+            }
           }
         }
         RAL.soldK = _sk;
-        /* 再按「账号」单独建一份索引：电脑版 sold 记录里的昵称可能和推送昵称不一致 */
-        var _sa = {};
-        for (var _s2 = 0; _s2 < j.sold.length; _s2++) {
-          var _q = String(j.sold[_s2] || '').split('|');
-          if (_q.length < 3) continue;
-          var _qs = String(_q[2]).split(',');
-          for (var _qj = 0; _qj < _qs.length; _qj++) {
-            var _qa = String(_qs[_qj] || '').trim();
-            if (_qa) _sa[_qa] = 1;
-          }
-        }
         RAL.soldA = _sa;
       }
       if (j && j.sent) {
@@ -4635,9 +4643,17 @@ function ralDedup(all) {
 }
 function ralSoldRemote(it) {
   var a = String(it.acct || '').trim();
+  if (!a) return false;
   var sk = RAL.soldK, sa = RAL.soldA;
-  if (sk && sk[String(it.who || '').trim() + '||' + a]) return true;
-  if (sa && a && sa[a]) return true;
+  var t = ralAtTs(String(it.at || '').trim());
+  var s = sk ? sk[String(it.who || '').trim() + '||' + a] : 0;
+  if (s && (!t || t <= s)) return true;   /* 出货时间之后的新收货继续显示 */
+  var m = sa && sa[a];
+  if (m) {
+    var z = String(it.srv || '').trim();
+    var sz = z ? m[z] : 0;
+    if (sz && (!t || t <= sz)) return true;
+  }
   return false;
 }
 function ralIn(noCut) {
@@ -4853,7 +4869,8 @@ function sheetRows() {
     var r2 = arr[i2];
     if ((r2.gold || 0) <= 0) continue;
     var a2 = String(r2.acct || '').trim();
-    if (a2 && sk[a2]) continue;
+    var m2 = a2 ? sk[a2] : null;
+    if (m2 && (typeof m2 !== 'object' || m2[String(r2.srv || '').trim()])) continue;
     alive.push(r2);
   }
   arr = alive;
