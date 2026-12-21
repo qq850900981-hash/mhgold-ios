@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.49';
+var WEB_VER = '1.1.54';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -1618,6 +1618,9 @@ function viewMe() {
   h += '<div class="row"><span class="k">提醒地址</span><input id="cfgRalUrl" class="rcv-in" placeholder="http://域名:9098" value="' + esc(RAL.url) + '"></div>';
   h += '<div class="row"><span class="k">收货提醒</span><span class="v" id="cfgRalSt">' + esc(ralStatus()) + '</span></div>';
   h += '</div>';
+  h += '<div class="group">';
+  h += '<div class="row"><span class="k">通知</span><span class="v" style="flex:1;text-align:right;font-size:13px">后台状态栏 + 锁屏提醒</span>' + ralSwHtml(RAL.notify) + '</div>';
+  h += '</div>';
   h += '<button class="btn ghost" id="cfgRalTest">测试提醒</button>';
   h += '<button class="btn ghost" id="cfgSyncRules">立即同步收货规则</button>';
   if (!IS_ANDROID_APP) {
@@ -2603,7 +2606,6 @@ function saveGold(id, wan) {
 
 function viewRecv() {
   var h = '<div class="rcvx">';
-  h += rwBarHtml();
   h += ralBlock();
   h += '<div class="rcvx-banner"><img class="rcvx-caishen" src="caishen.png" alt="">' +
        '<span class="j1">八</span><span class="j2">方</span><span class="j3">来</span><span class="j4">财</span></div>';
@@ -4202,7 +4204,9 @@ RAL = {
   first: true,
   lastOk: 0,
   sentPc: {},
-  sentMb: {}
+  sentMb: {},
+  notify: localStorage.getItem('mg_ralnotify') !== '0',
+  _natSig: ''
 };
 try { RAL.seen = JSON.parse(localStorage.getItem('mg_ralseen') || '{}') || {}; } catch (e) { RAL.seen = {}; }
 
@@ -4474,6 +4478,7 @@ function ralFetch(manual, idx) {
           ralRepaint();
         }
       }
+      ralNativeCfg();
       if (manual) toast('提醒已连接 · ' + items.length + ' 条命中');
       ralPaintCfg();
     })
@@ -4510,6 +4515,8 @@ function ralStart() {
   RAL.timer = setInterval(function () { ralFetch(false); }, 20000);
   setTimeout(function () { ralFetch(false); }, 2500);
   ralBadge();
+  ralNativeCfg(true);
+  setTimeout(function () { ralNativeAsk(); }, 1200);
 }
 function ralBadge() {
   var btn = document.querySelector('#tabbar [data-tab="recv"]');
@@ -4566,6 +4573,73 @@ function ralNotify(fresh) {
   }
   try { if (navigator.vibrate) navigator.vibrate([40, 60, 40]); } catch (e) {}
 }
+/* ---------- 原生通知桥：后台状态栏通知 + 锁屏通知 ----------
+   安卓：Native.ralCfg(json) / Native.ralAskNotify()，由 RalService 前台服务轮询 /rcv 并弹通知
+   iOS ：messageHandlers.ral {op:'cfg'|'ask'}，由原生后台轮询 /rcv 并发本地通知
+   网页只负责把开关/地址/设备号/已见 keys 同步给原生，前台仍由网页自己弹顶部通知条 */
+function ralNativeMode() {
+  try {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ral) return 'ios';
+    if (window.Native && typeof window.Native.ralCfg === 'function') return 'and';
+  } catch (e) {}
+  return '';
+}
+function ralNativeSend(op, data) {
+  var m = ralNativeMode();
+  if (!m) return false;
+  try {
+    if (m === 'ios') {
+      data = data || {};
+      data.op = op;
+      window.webkit.messageHandlers.ral.postMessage(data);
+    } else if (op === 'cfg') {
+      window.Native.ralCfg(JSON.stringify(data || {}));
+    } else if (op === 'ask') {
+      if (typeof window.Native.ralAskNotify === 'function') window.Native.ralAskNotify();
+    } else if (op === 'test') {
+      if (typeof window.Native.ralTest === 'function') window.Native.ralTest();
+    }
+    return true;
+  } catch (e) {}
+  return false;
+}
+function ralNativeCfg(force) {
+  if (!ralNativeMode()) return;
+  var seen = Object.keys(RAL.seen || {});
+  var urls = ralCandidates();
+  var sig = [RAL.on ? 1 : 0, RAL.notify ? 1 : 0, urls.join(','), ralDev(), seen.length].join('|');
+  if (!force && sig === RAL._natSig) return;
+  RAL._natSig = sig;
+  ralNativeSend('cfg', {
+    on: !!(RAL.on && RAL.notify),
+    notify: !!RAL.notify,
+    urls: urls,
+    dev: ralDev(),
+    tk: RAL_TK,
+    ver: WEB_VER,
+    seen: seen
+  });
+}
+function ralNativeAsk() {
+  if (!RAL.notify) return;
+  ralNativeSend('ask', {});
+  ralNativeCfg(true);
+}
+/* 点状态栏 / 锁屏通知进来：直接打开收货页 */
+window.ralOpenFromNative = function () {
+  try {
+    var b = $('ralBar'); if (b) b.remove();
+    RAL.unread = 0; ralBadge();
+    S.tab = 'recv';
+    try { closeSheet(); } catch (e) {}
+    render();
+    ralFetch(true);
+  } catch (e) {}
+};
+/* 系统通知权限被拒时的提示（原生回调） */
+window.ralNotifyDenied = function () {
+  toast('系统通知未开启，请到手机设置里允许「梦幻金币」通知');
+};
 function ralOpenRecv() {
   var b = $('ralBar');
   if (b) b.remove();
@@ -4656,22 +4730,9 @@ function ralSoldRemote(it) {
   }
   return false;
 }
+/* 收货提醒严格跟随电脑端：/rcv 返回什么就显示什么，手机端不再做去重/时效/已出货等任何筛选 */
 function ralIn(noCut) {
-  var list = ralDedup(RAL.items || []);
-  /* 电脑版已标出货的，手机这边一并剔除 */
-  var _alive = [];
-  for (var _ai = 0; _ai < list.length; _ai++) {
-    if (!ralSoldRemote(list[_ai])) _alive.push(list[_ai]);
-  }
-  list = _alive;
-  if (noCut) return list;
-  var cut = Date.now() - recvWinH() * 3600000;
-  var r = [];
-  for (var i = 0; i < list.length; i++) {
-    var ts = ralAtTs(list[i].at);
-    if (!ts || ts >= cut) r.push(list[i]);
-  }
-  return r;
+  return (RAL.items || []).slice();
 }
 /* 实时收货总金额 = 命中金币合计 ÷ 比例 */
 function ralMoney() {
@@ -4780,15 +4841,9 @@ function ralBlock() {
   }
   var _all = ralIn(true);
   var _in = ralIn();
-  /* 已出货的整卡隐藏 */
-  var _kept = [];
-  for (var _ii = 0; _ii < _in.length; _ii++) {
-    if (!S.ralSold[ralKey(_in[_ii])]) _kept.push(_in[_ii]);
-  }
-  _in = _kept;
   var its = _in.slice(0, 200);
   var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
-    '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + (ralPcAge() ? ' · ' + esc(ralPcAge()) : '') + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
+    '<span class="ral-st">' + esc(ralStatus()) + (ralPcAge() ? ' · ' + esc(ralPcAge()) : '') + ' · 共 ' + _in.length + ' 条</span></div>';
   if (!its.length) {
     h += '<div class="ral-empty">还没有命中，蹲着就行</div></div>';
     return h;
@@ -5046,6 +5101,10 @@ document.addEventListener('click', function (ev) {
       for (var _dk = 0; _dk < _dg.keys.length; _dk++) S.ralSold[_dg.keys[_dk]] = Date.now();
       saveRalState();
       ralReportSold(_dg);
+      /* 只移掉这次明确标出货的条目，等电脑端下一次 /rcv 为准，不做长期本地隐藏 */
+      var _dks = {};
+      for (var _dki = 0; _dki < _dg.keys.length; _dki++) _dks[_dg.keys[_dki]] = 1;
+      RAL.items = (RAL.items || []).filter(function (it) { return !_dks[ralKey(it)]; });
       toast('已标为出货 · ' + _dg.who + '（电脑端同步）');
       render();
     }
@@ -5089,11 +5148,32 @@ document.addEventListener('click', function (ev) {
   if (_rwb2) {
     var _wg = (RAL._g || [])[parseInt(_rwb2.dataset.ralwx, 10) || 0];
     if (_wg) {
-      /* 安卓原生：点微信图标 = 自动搜索昵称并发送这条收货信息，发完照样打「已发送」 */
-      if (window.MHNative && window.MHNative.wxSend && window.MHNative.wxReady && window.MHNative.wxReady() === '1') {
-        window.__wxPending = _wg;
-        try { window.MHNative.wxSend(JSON.stringify({ name: _wg.who, text: ralGroupText(_wg) })); } catch (e) { }
-        toast('正在发送给 ' + _wg.who + '…');
+      if (/Android/i.test(navigator.userAgent || '')) {
+        /* 安卓版：点微信图标 = 复制这组收货信息 + 记一次「手机已发送」+ 打开微信（不自动发送） */
+        copyText(ralGroupText(_wg));
+        var _wk = ralGKey(_wg), _wn = ralSentBump(_wk);
+        saveRalState();
+        ralReportSent(_wg);
+        try {
+          var _wcp = _rwb2.parentNode && _rwb2.parentNode.querySelector('[data-ralcp]');
+          if (_wcp) {
+            _wcp.textContent = '手机已发送 ' + _wn;
+            _wcp.classList.add('has-n');
+          }
+        } catch (e) {}
+        var _opened = false;
+        try {
+          if (window.Native && typeof window.Native.openWeChat === 'function') {
+            _opened = !!window.Native.openWeChat();
+          } else if (window.MHNative && typeof window.MHNative.openWeChat === 'function') {
+            _opened = !!window.MHNative.openWeChat();
+          }
+        } catch (e) {}
+        if (_opened) {
+          toast('手机已发送 ' + _wg.who + ' 的 ' + _wg.items.length + ' 条（第 ' + _wn + ' 次），已复制并打开微信');
+        } else {
+          toast('手机已发送 ' + _wg.who + ' 的 ' + _wg.items.length + ' 条（第 ' + _wn + ' 次），已复制，请打开微信粘贴发送');
+        }
         ev.stopPropagation();
         return;
       }
@@ -5109,15 +5189,17 @@ document.addEventListener('click', function (ev) {
     RAL.url = ($('cfgRalUrl') && $('cfgRalUrl').value || RAL.url || '').trim();
     RAL.on = true;
     ralSaveCfg();
+    ralNativeCfg(true);
+    ralNativeSend('test', {});
     ralFetch(true);
     return;
   }
 }, true);
 /* 安卓原生自动发送的回调：成功就按「手机已发送」记账（和手动点复制同一套） */
-window.MHOnWxState = function (s) { };
+window.MHOnWxState = function (s) { if (s) toast(String(s)); };
 window.MHOnWxResult = function (ok, name, msg) {
   var g = window.__wxPending;
-  if (!ok) { toast(msg || '发送失败'); return; }
+  if (!ok) { var _lg = ''; try { _lg = String(MHNative.wxLog() || '').split(/\n/).slice(-5).join(' / '); } catch (e) {} toast((msg || '发送失败') + (_lg ? ' · ' + _lg : '')); return; }
   var gs = (RAL && RAL._g) || [];
   for (var i = 0; i < gs.length; i++) { if (gs[i].who === name) { g = gs[i]; break; } }
   if (!g) { toast('已发送 ' + name); return; }
@@ -5148,9 +5230,26 @@ document.addEventListener('click', function (ev) {
   if (t && t.closest && t.closest('#cfgRalSt')) {
     RAL.on = !RAL.on;
     ralSaveCfg();
+    ralNativeCfg(true);
     ralPaintCfg();
     toast(RAL.on ? '收货提醒已开' : '收货提醒已关');
     if (RAL.on) ralFetch(true);
   }
+}, true);
+/* 设置页「通知」开关：后台状态栏通知 + 锁屏通知 */
+function ralSwHtml(on) {
+  return '<button class="mh-sw' + (on ? ' on' : '') + '" id="cfgRalNotify" data-ralnotify="1" type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"><i></i></button>';
+}
+document.addEventListener('click', function (ev) {
+  var t = ev.target;
+  var sw = (t && t.closest) ? t.closest('[data-ralnotify]') : null;
+  if (!sw) return;
+  RAL.notify = !RAL.notify;
+  try { localStorage.setItem('mg_ralnotify', RAL.notify ? '1' : '0'); } catch (e) {}
+  sw.classList.toggle('on', RAL.notify);
+  sw.setAttribute('aria-checked', RAL.notify ? 'true' : 'false');
+  ralNativeCfg(true);
+  if (RAL.notify) ralNativeAsk();
+  toast(RAL.notify ? '收货通知已开（后台状态栏 + 锁屏）' : '收货通知已关');
 }, true);
 try { ralStart(); } catch (e) {}
