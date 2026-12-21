@@ -1040,7 +1040,17 @@ html.dark .ral-it .ral-jump{background:#2A1B1E;border-color:rgba(255,91,76,.45);
 html.dark .ral-it .ral-dev.ral-jump{background:#251A1C;border-color:rgba(255,255,255,.18);color:#E5C9C4}
 html.dark .ral-it .ral-jump:active{background:#FF5B4C;color:#fff}
 /* 「电脑已发」徽标：跟手机端自己的「已复制 N 次」区分开 */
-.ral-sent.ral-sent-pc{color:#C26A0A;background:rgba(255,152,0,.14);border-color:rgba(255,152,0,.42)}
-html.dark .ral-sent.ral-sent-pc{color:#FFC46B;background:rgba(255,152,0,.2);border-color:rgba(255,180,80,.45)}
+.ral-sent.ral-sent-pc{color:#1E8E3E;background:rgba(30,142,62,.13);border-color:rgba(30,142,62,.42)}
+html.dark .ral-sent.ral-sent-pc{color:#5BD983;background:rgba(30,142,62,.25);border-color:rgba(80,200,110,.5)}
 /* 复制按钮带次数时稍微拉宽，数字不换行 */
 .ral-grp-cp.has-n{padding-left:7px;padding-right:7px;font-variant-numeric:tabular-nums}
+/* 电脑已发送的卡片：手机端只读，禁止重复发送 */
+.ral-grp.lock{opacity:.92}
+.ral-grp.lock .ral-grp-cp.is-lock{color:#1E8E3E;background:rgba(30,142,62,.10);border-color:rgba(30,142,62,.40);pointer-events:none}
+.ral-grp.lock .ral-grp-wxbtn.is-lock{opacity:.45;pointer-events:none}
+.ral-grp.lock .ral-jump{pointer-events:none}
+.ral-grp.lock .ral-grp-name{pointer-events:none}
+
+/* 手机已发送：红色实心元素（和电脑端绿胶囊区分） */
+.ral-grp-cp.has-n{background:#D9302A !important;color:#ffffff !important;
+  border:1px solid #D9302A !important;font-weight:800}
