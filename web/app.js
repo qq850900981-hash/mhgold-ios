@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.45';
+var WEB_VER = '1.1.47';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -8,7 +8,22 @@ var RAL = {
   seen: {}, items: [], ts: 0, timer: 0, unread: 0, err: '', first: true, lastOk: 0
 };
 
-var IS_ANDROID_APP = !!(window.Native && window.Native.ver);
+var IS_ANDROID_APP = !!(window.Native && window.Native.ver) && !window.__IOS__;
+/* 安卓壳：页面是 file:// 起的，直连 fetch 会被 CORS 挡掉，改走原生 HTTP（iOS 不受影响） */
+function netFetch(u) {
+  if (IS_ANDROID_APP && window.Native && window.Native.httpGetText) {
+    return new Promise(function (res, rej) {
+      setTimeout(function () {
+        try {
+          var t = String(window.Native.httpGetText(u, '') || '');
+          if (t.indexOf('##ERR##') === 0) rej(new Error(t.slice(7) || '网络错误'));
+          else res({ ok: true, status: 200, json: function () { return JSON.parse(t); } });
+        } catch (e) { rej(e); }
+      }, 0);
+    });
+  }
+  return fetch(u, { cache: 'no-store' });
+}
 
 var LS = {
   host: 'mg_host', user: 'mg_user', pass: 'mg_pass', safe: 'mg_safe',
@@ -1736,7 +1751,7 @@ function rcvSyncRules(silent) {
     var u = urls[idx++];
     var sep = u.indexOf('?') >= 0 ? '&' : '?';
     try {
-      fetch(u + sep + 't=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      netFetch(u + sep + 't=' + Date.now()).then(function (r) {
         if (!r.ok) throw new Error('http ' + r.status);
         return r.json();
       }).then(function (j) {
@@ -1809,7 +1824,7 @@ function vSyncRules(silent) {
     if (idx >= urls.length) { done(0); return; }
     var u = urls[idx++], sep = u.indexOf('?') >= 0 ? '&' : '?';
     try {
-      fetch(u + sep + 't=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      netFetch(u + sep + 't=' + Date.now()).then(function (r) {
         if (!r.ok) throw new Error('http ' + r.status);
         return r.json();
       }).then(function (j) {
@@ -4224,7 +4239,7 @@ function ralPostQ(path, extra) {
   return base + path + '?k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&v=' + encodeURIComponent(WEB_VER) + extra;
 }
 function ralPing(url) {
-  try { fetch(url, { cache: 'no-store' }).catch(function () { }); } catch (e) { }
+  try { netFetch(url).catch(function () { }); } catch (e) { }
 }
 /* 上报兜底队列：单独打 /sent 万一没通，就挂在下一次 /rcv 轮询上带过去 */
 RAL.pendSent = [];
@@ -4383,7 +4398,7 @@ function ralFetch(manual, idx) {
   var u = base + (base.indexOf('?') < 0 ? '?' : '&') + 'k=' + RAL_TK + '&d=' + encodeURIComponent(ralDev()) + '&t=' + Date.now() + '&v=' + encodeURIComponent(WEB_VER);
   if ((RAL.pendSent || []).length) u += '&ps=' + encodeURIComponent(RAL.pendSent.join(';')) + '&pt=' + (RAL.pendT || 0);
   if ((RAL.pendSold || []).length) u += '&pd=' + encodeURIComponent(RAL.pendSold.join(';'));
-  Promise.race([fetch(u, { cache: 'no-store' }), ralTimeout(4500)])
+  Promise.race([netFetch(u), ralTimeout(4500)])
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (j) {
       RAL.err = '';
