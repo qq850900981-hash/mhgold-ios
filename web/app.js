@@ -431,7 +431,7 @@ function goldListHTML(list, show) {
 
 function itemHTML(r) {
   var dev = String(r.dev || '?');
-  var init = dev.slice(0, 2);
+  var init = /^\d+$/.test(dev) ? dev : dev.slice(0, 2);
   var srv = r.srv || r.cross || '未知区';
   var sub = [];
   if (r.look) sub.push('<span class="tag">' + esc(r.look) + '</span>');
@@ -447,7 +447,8 @@ function itemHTML(r) {
   return '<div class="item' + (isBad(r) ? ' bad' : '') + '" data-id="' + esc(r.id) + '">' +
     '<div class="avatar"><b>' + esc(init) + '</b></div>' +
     '<div class="item-main">' +
-    '<div class="item-t"><span class="srv">' + esc(srv) + '</span>' +
+    '<div class="item-t"><span class="devno">' + esc(dev) + '号</span>' +
+    '<span class="srv">' + esc(srv) + '</span>' +
     (r.nick ? '<span class="nick">' + esc(r.nick) + '</span>' : '') + '</div>' +
     '<div class="item-s">' + sub.join(' · ') + '</div>' +
     (r.acct ? '<div class="item-a">' + esc(r.acct) + '</div>' : '') +
