@@ -42,6 +42,7 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                                        injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true))
         ucc.add(self, name: "clip")
+        ucc.add(self, name: "copyTo")
         ucc.add(self, name: "share")
         ucc.add(self, name: "voice")
         ucc.add(self, name: "voiceStart")
@@ -214,6 +215,11 @@ final class WebVC: UIViewController, WKScriptMessageHandler {
                 }
                 self.present(av, animated: true)
             }
+            return
+        }
+        if message.name == "copyTo" {
+            let t = (message.body as? String) ?? ""
+            if !t.isEmpty { UIPasteboard.general.string = t }
             return
         }
         guard message.name == "clip" else { return }

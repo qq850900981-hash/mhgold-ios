@@ -899,3 +899,22 @@ html.dark .rcvx-grp-wx{color:#a9d9be;background:rgba(7,193,96,.14);border-color:
   -webkit-mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%);
   mask-image:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,.85) 38%,#000 62%)}
 .hero>.h-head,.hero>.h-cap,.hero>.h-big,.hero>.hero-row,.hero>.h-badge{position:relative;z-index:1}
+/* 收货页：实时命中按人分卡（一人一张，卡头昵称+微信号+复制+微信） */
+.ral-glist{display:flex;flex-direction:column;gap:8px;padding-bottom:6px;max-height:58vh;overflow:auto;-webkit-overflow-scrolling:touch}
+.ral-grp{border:1px solid rgba(217,48,42,.18);border-radius:14px;background:rgba(255,255,255,.78);padding:8px 9px}
+.ral-grp-hd{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.ral-grp-name{font-size:13.5px;font-weight:700;color:#3A2A25;max-width:36%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ral-grp-wx{font-size:11.5px;color:#0B8F4D;background:rgba(7,193,96,.10);border:1px solid rgba(7,193,96,.24);border-radius:8px;padding:2px 6px;max-width:32%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ral-grp-cp{flex:0 0 auto;border:1px solid rgba(217,48,42,.45);background:#fff;color:#D9302A;font-size:11.5px;padding:3px 10px;border-radius:9px;-webkit-tap-highlight-color:transparent}
+.ral-grp-cp:active{background:#D9302A;color:#fff}
+.ral-grp-wxbtn{flex:0 0 auto;width:26px;height:26px;padding:0;border-radius:8px;border:1px solid rgba(7,193,96,.35);background:rgba(7,193,96,.12);color:#07C160;display:flex;align-items:center;justify-content:center;-webkit-tap-highlight-color:transparent}
+.ral-grp-wxbtn:active{background:rgba(7,193,96,.26)}
+.ral-grp-n{margin-left:auto;font-size:11px;color:#A08B80;white-space:nowrap;flex:0 0 auto}
+.ral-idx{opacity:.5;font-size:10.5px;flex:0 0 auto}
+.ral-grp .ral-it{background:rgba(217,48,42,.045)}
+html.dark .ral-grp{background:rgba(255,255,255,.05);border-color:rgba(255,91,76,.24)}
+html.dark .ral-grp-name{color:#F3E6E3}
+html.dark .ral-grp-wx{color:#A9D9BE;background:rgba(7,193,96,.16);border-color:rgba(7,193,96,.32)}
+html.dark .ral-grp-cp{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
+html.dark .ral-grp-n{color:#C79A94}
+html.dark .ral-grp .ral-it{background:rgba(255,255,255,.05)}

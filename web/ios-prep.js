@@ -48,7 +48,15 @@
   window.Native = {
     post: function (base, path, body, token, ctype) { return window.iosPost(path, body, ctype, base, token); },
     setLight: function () {},
-    copy: function () { return false; },
+    copy: function (s) {
+      try {
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.copyTo) {
+          window.webkit.messageHandlers.copyTo.postMessage(String(s == null ? '' : s));
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    },
     exitApp: function () {},
     ver: function () { return '1.0.87'; },
     statusBarHeight: function () { return 0; }

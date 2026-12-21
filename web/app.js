@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.13';
+var WEB_VER = '1.1.14';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -4292,6 +4292,33 @@ function showRecvWinSheet() {
   $('sheet').classList.add('on');
   $('sheetMask').classList.add('on');
 }
+function ralGroups(its) {
+  var map = {}, order = [], i;
+  for (i = 0; i < its.length; i++) {
+    var it = its[i], k = String(it.who || '未知');
+    if (!map[k]) { map[k] = { who: k, wx: '', items: [], price: 0, n: 0 }; order.push(k); }
+    var g = map[k];
+    g.items.push(it);
+    g.price += (it.price || 0);
+    g.n += 1;
+    if (!g.wx && it.wx) g.wx = it.wx;
+  }
+  var out = [];
+  for (i = 0; i < order.length; i++) out.push(map[order[i]]);
+  return out;
+}
+function ralGroupText(g) {
+  var L = [];
+  L.push('【' + g.who + '】' + (g.wx ? ' 微信 ' + g.wx : '') + ' · ' + g.items.length + ' 条 · 合计 ' + (Math.round(g.price * 100) / 100) + 'w');
+  for (var i = 0; i < g.items.length; i++) {
+    var it = g.items[i];
+    L.push((i + 1) + '. ' + (it.srv || '') + ' 收 ' + (it.price == null ? '' : it.price) + 'w' +
+      ' · 设备 ' + (it.dev == null ? '?' : it.dev) +
+      ' · 金币 ' + (Math.round((it.gold || 0) / 100) / 100) + 'w' +
+      (it.at ? ' · ' + it.at : ''));
+  }
+  return L.join('\n');
+}
 function ralBlock() {
   if (!RAL.on) return '';
   if (!RAL.url) {
@@ -4311,25 +4338,40 @@ function ralBlock() {
     var _ts = ralAtTs(_all[_i2].at);
     if (!_ts || _ts >= _cut) _in.push(_all[_i2]);
   }
-  var its = _in.slice(0, 30);
+  var its = _in.slice(0, 200);
   var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
     '<span class="ral-st tap" data-recwin="1">' + esc(ralStatus()) + ' · ' + esc(recvWinLabel()) + ' ' + _in.length + ' 条 / 共 ' + _all.length + ' 条 ▾</span></div>';
   if (!its.length) {
     h += '<div class="ral-empty">还没有命中，蹲着就行</div></div>';
     return h;
   }
-  h += '<div class="ral-list">';
-  its.forEach(function (it) {
-    h += '<div class="ral-it">' +
-      '<span class="ral-who">' + esc(it.who || '') + '</span>' +
-      '<span class="ral-srv">' + esc(it.srv || '') + '</span>' +
-      '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
-      '<span class="ral-dev">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</span>' +
-      '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
-      '<span class="ral-at">' + esc(it.at || '') + '</span>' +
+  var GG = ralGroups(its);
+  h += '<div class="ral-glist">';
+  for (var _gi = 0; _gi < GG.length; _gi++) {
+    var _g = GG[_gi];
+    h += '<div class="ral-grp">';
+    h += '<div class="ral-grp-hd">' +
+      '<span class="ral-grp-name">' + esc(_g.who) + '</span>' +
+      (_g.wx ? '<span class="ral-grp-wx">' + esc(_g.wx) + '</span>' : '') +
+      '<button class="ral-grp-cp" data-ralcp="' + _gi + '" type="button">复制</button>' +
+      '<button class="ral-grp-wxbtn" data-ralwx="' + _gi + '" type="button" title="复制微信号">' + RCV_WX_SVG + '</button>' +
+      '<span class="ral-grp-n">' + _g.items.length + ' 条 · ' + (Math.round(_g.price * 100) / 100) + 'w</span>' +
       '</div>';
-  });
+    for (var _jj = 0; _jj < _g.items.length; _jj++) {
+      var it = _g.items[_jj];
+      h += '<div class="ral-it">' +
+        '<span class="ral-idx">' + (_jj + 1) + '.</span>' +
+        '<span class="ral-srv">' + esc(it.srv || '') + '</span>' +
+        '<span class="ral-price">收 ' + esc(String(it.price == null ? '' : it.price)) + 'w</span>' +
+        '<span class="ral-dev">设备 ' + esc(String(it.dev == null ? '?' : it.dev)) + '</span>' +
+        '<span class="ral-gold">' + (Math.round((it.gold || 0) / 100) / 100) + 'w</span>' +
+        '<span class="ral-at">' + esc(it.at || '') + '</span>' +
+        '</div>';
+    }
+    h += '</div>';
+  }
   h += '</div></div>';
+  RAL._g = GG;
   return h;
 }
 document.addEventListener('click', function (ev) {
@@ -4337,6 +4379,25 @@ document.addEventListener('click', function (ev) {
   if (!t || !t.closest) return;
   if (t.closest('#ralBar .ral-x')) { var b = $('ralBar'); if (b) b.remove(); ev.stopPropagation(); return; }
   if (t.closest('#ralBar')) { ralOpenRecv(); return; }
+  var _rcp = t.closest('[data-ralcp]');
+  if (_rcp) {
+    var _cg = (RAL._g || [])[parseInt(_rcp.dataset.ralcp, 10) || 0];
+    if (_cg) { copyText(ralGroupText(_cg)); toast('已复制 ' + _cg.who + ' 的 ' + _cg.items.length + ' 条'); shareText(ralGroupText(_cg)); }
+    ev.stopPropagation();
+    return;
+  }
+  var _rwb2 = t.closest('[data-ralwx]');
+  if (_rwb2) {
+    var _wg = (RAL._g || [])[parseInt(_rwb2.dataset.ralwx, 10) || 0];
+    if (_wg) {
+      var _wv = _wg.wx || _wg.who;
+      copyText(_wv);
+      toast(_wg.wx ? ('已复制微信号 ' + _wg.wx) : '没查到微信号，已复制昵称');
+      shareText(_wv);
+    }
+    ev.stopPropagation();
+    return;
+  }
   if (t.closest('#cfgRalTest')) {
     RAL.url = ($('cfgRalUrl') && $('cfgRalUrl').value || RAL.url || '').trim();
     RAL.on = true;
