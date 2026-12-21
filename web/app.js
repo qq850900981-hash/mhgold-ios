@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.16';
+var WEB_VER = '1.1.17';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
