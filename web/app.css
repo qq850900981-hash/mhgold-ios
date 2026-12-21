@@ -969,3 +969,27 @@ html.dark .ral-grp{background:#22181A}
 .ral-sortb i{font-style:normal;font-size:9px;margin-left:3px;opacity:.85}
 html.dark .ral-sortb{background:#2A1B1E;color:#FF7A6E;border-color:rgba(255,91,76,.35)}
 html.dark .ral-sent{color:#5FE39B;background:rgba(7,193,96,.18);border-color:rgba(7,193,96,.45)}
+/* 点设备弹层：电脑端推送的这条号原样显示 */
+.rals-wrap{position:fixed;left:0;right:0;top:0;bottom:0;z-index:9997;display:flex;align-items:flex-end;opacity:0;transition:opacity .18s ease}
+.rals-wrap.on{opacity:1}
+.rals-mask{position:absolute;left:0;right:0;top:0;bottom:0;background:rgba(30,15,12,.36)}
+.rals-body{position:relative;width:100%;background:#FFF;border-radius:18px 18px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -8px 28px rgba(60,20,10,.16);transform:translateY(14px);transition:transform .18s ease}
+.rals-wrap.on .rals-body{transform:translateY(0)}
+.rals-hd{display:flex;align-items:center;margin-bottom:10px}
+.rals-hd b{font-size:15px;color:#3A2A25}
+.rals-x{margin-left:auto;width:28px;height:28px;border:0;background:rgba(58,42,37,.06);border-radius:9px;color:#8A6F63;font-size:14px;line-height:1}
+.rals-row{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:1px solid rgba(58,42,37,.07)}
+.rals-row span{flex:0 0 54px;font-size:12px;color:#A08B80}
+.rals-row b{font-size:13.5px;color:#3A2A25;word-break:break-all;font-weight:600}
+.rals-gold{color:#D9302A !important}
+.rals-btns{display:flex;gap:10px;margin-top:12px}
+.rals-btns button{flex:1;height:42px;border-radius:12px;font-size:13.5px;font-weight:600}
+.rals-b1{border:1px solid rgba(217,48,42,.45);background:#fff;color:#D9302A}
+.rals-b1:active{background:rgba(217,48,42,.08)}
+.rals-b2{border:0;background:#D9302A;color:#fff}
+.rals-b2:active{opacity:.85}
+html.dark .rals-body{background:#22181A}
+html.dark .rals-hd b,html.dark .rals-row b{color:#F3E6E3}
+html.dark .rals-row{border-bottom-color:rgba(255,255,255,.08)}
+html.dark .rals-x{background:rgba(255,255,255,.08);color:#C79A94}
+html.dark .rals-b1{background:transparent;color:#FF8A7E;border-color:rgba(255,91,76,.5)}
