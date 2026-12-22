@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bb"
+FLOW_VER = "2026-12-23bc"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1528,37 +1528,47 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 _log("clean scroll try err %r" % (e,))
             return True
 
+        def _esig(qimg):
+            """只取弹窗列表区的文字做签名（排除状态栏、版本号、角标），避免 OCR 抖动误判成滚动了。"""
+            if qimg is None:
+                return ()
+            out = []
+            try:
+                for it in (_aux_ocr_q(qimg) or []):
+                    fx = float(it.get("fx") or 0)
+                    fy = float(it.get("fy") or 0)
+                    if fx < 0.20 or fx > 0.72 or fy < 0.32 or fy > 0.86:
+                        continue
+                    out.append((str(it.get("text") or "")[:14], round(fy, 2)))
+            except Exception:
+                return ()
+            out.sort()
+            return tuple(out)
+
         def _scroll(up):
-            # 先走"鼠标滚轮"通道：这是程序自带的滚画面逻辑（用户平时就这么滚），
-            # 手势滑动在这个弹窗里被吞掉，滚轮往往还能生效。
+            # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过
             cv = getattr(w, "canvas", None)
-            if cv is not None and not getattr(cv, "_mh_wheel_busy", False):
-                _q0 = _clean_q(w)
-                _s0 = _page_sig(_clean_ocr_q(_q0)) if _q0 is not None else ()
+            for _try in range(3):
+                if cv is None or getattr(cv, "_mh_wheel_busy", False):
+                    break
+                s0 = _esig(_clean_q(w))
                 try:
-                    _start_wheel(cv, 120 if up else -120)
+                    _start_wheel(cv, 45 if up else -45)
                 except Exception as _e:
                     _log("clean wheel err %r" % (_e,))
-                _time.sleep(0.65)
-                _q1 = _clean_q(w)
-                if _q1 is not None:
-                    _s1 = _page_sig(_clean_ocr_q(_q1))
-                    _moved = bool(_s0 and _s1 and _s1 != _s0)
-                    _log("clean wheel up=%s moved=%s" % (up, _moved))
-                    if _moved:
-                        return True
+                    break
+                _time.sleep(0.62)
+                s1 = _esig(_clean_q(w))
+                _moved = bool(s0 and s1 and s1 != s0)
+                _log("clean wheel up=%s try=%d moved=%s n0=%d n1=%d" % (up, _try, _moved, len(s0), len(s1)))
+                if _moved:
+                    return True
             modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3, 4]
             for m in modes:
-                q0 = _clean_q(w)
-                if q0 is None:
-                    return False
-                s0 = _page_sig(_clean_ocr_q(q0))
+                s0 = _esig(_clean_q(w))
                 _scroll_try(up, m)
                 _time.sleep(0.70)
-                q1 = _clean_q(w)
-                if q1 is None:
-                    return False
-                s1 = _page_sig(_clean_ocr_q(q1))
+                s1 = _esig(_clean_q(w))
                 _moved = bool(s0 and s1 and s1 != s0)
                 _log("clean scroll up=%s mode=%d moved=%s" % (up, m, _moved))
                 if _moved:
