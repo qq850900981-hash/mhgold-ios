@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dq"
+FLOW_VER = "2026-12-23dr"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2668,6 +2668,17 @@ def _mh_script_tick():
         ver = globals().get("FLOW_VER")
         if app is not None and globals().get("_MH_BTN_VER") != ver:
             globals()["_MH_BTN_VER"] = ver
+            try:
+                _ds = []
+                for _w in app.topLevelWidgets():
+                    _cv = getattr(_w, "canvas", None)
+                    _ds.append((_w.__class__.__name__, _w.windowTitle(),
+                                getattr(_w, "host", None), getattr(_w, "port", None),
+                                getattr(_cv, "host", None), getattr(_cv, "port", None),
+                                getattr(getattr(_cv, "dev", None), "host", None)))
+                _log("dbg wins %r" % (_ds,))
+            except Exception as _e8:
+                _log("dbg wins err %r" % (_e8,))
             n = 0
             for _w in app.topLevelWidgets():
                 for _o, _act in (("b_script_start", "start"),
