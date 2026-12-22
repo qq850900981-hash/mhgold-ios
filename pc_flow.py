@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23m"
+FLOW_VER = "2026-12-23n"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1601,6 +1601,72 @@ def _lian_worker(w, btn, count):
             w._mh_lian_done = ok_count
         except Exception:
             pass
+
+
+# ==================== 可见模态框解模态 + 5 秒自动关（多开不卡助手） ====================
+
+_MH_MODAL_SEEN = {}
+
+
+def _mh_unstick_modal(tag=""):
+    """兜底解模态：隐藏的模态框直接关掉；可见的模态框（登录/绑定自动呼出的「换号数据」等）
+    先改成非模态（不再吞掉鼠标键盘），露满 5 秒后自动关掉，避免多开大屏时助手点不动。"""
+    try:
+        from PySide6.QtCore import Qt as _QtM
+        from PySide6.QtWidgets import QApplication as _QAm
+        app = _QAm.instance()
+        if app is None:
+            return 0
+        now = _time.monotonic()
+        fixed = 0
+        closed = 0
+        for tl in list(app.topLevelWidgets()):
+            try:
+                if tl is None or not hasattr(tl, "setWindowModality"):
+                    continue
+                if not (tl.isModal() or tl.windowModality() != _QtM.NonModal):
+                    continue
+                key = id(tl)
+                if tl.isVisible():
+                    t0 = _MH_MODAL_SEEN.get(key)
+                    if t0 is None:
+                        t0 = now
+                        _MH_MODAL_SEEN[key] = now
+                    try:
+                        tl.setWindowModality(_QtM.NonModal)
+                        tl.setModal(False)
+                    except Exception:
+                        pass
+                    fixed += 1
+                    if now - t0 >= 5.0:
+                        try:
+                            tl.close()
+                            closed += 1
+                        except Exception:
+                            pass
+                        _MH_MODAL_SEEN.pop(key, None)
+                        _log("modal auto close %s" % tag)
+                else:
+                    try:
+                        tl.setWindowModality(_QtM.NonModal)
+                        tl.setModal(False)
+                        tl.close()
+                    except Exception:
+                        pass
+                    _MH_MODAL_SEEN.pop(key, None)
+                    fixed += 1
+            except Exception:
+                continue
+        if fixed or closed:
+            _log("unstick modal fixed=%d closed=%d %s" % (fixed, closed, tag))
+            try:
+                app.processEvents()
+            except Exception:
+                pass
+        return fixed
+    except Exception:
+        return 0
+
 
 
 # ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
