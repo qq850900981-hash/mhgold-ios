@@ -2187,10 +2187,10 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
 
 
 def _mh_place_script_btns(w):
-    """三个脚本按钮浮在大屏窗口上，竖排在「锁」那一排的左侧，尺寸放大。"""
+    """三个脚本按钮放进侧边栏按钮列里：「锁」下面，宽度跟侧栏走。"""
     try:
         from PySide6.QtWidgets import QPushButton
-        from PySide6.QtCore import QPoint
+        from PySide6.QtCore import Qt
     except Exception:
         return
     ref = getattr(w, "b_lock", None)
@@ -2198,30 +2198,34 @@ def _mh_place_script_btns(w):
         ref = getattr(w, "b_ip", None)
     if not isinstance(ref, QPushButton):
         return
-    try:
-        pt = ref.mapTo(w, QPoint(0, 0))
-        rw = int(ref.width() or 26)
-    except Exception:
+    side = ref.parentWidget() or getattr(w, "_side", None) or w
+    if side is None:
         return
-    size = int(max(28, min(32, round(rw * 1.15))))
-    gap = 4
-    x = pt.x() - size - 7
-    if x < 2:
-        x = 2
-    y = pt.y()
-    for i, o in enumerate(("b_script_start", "b_script_pause", "b_script_stop")):
+    lay = side.layout() if side is not None else None
+    try:
+        sw = int(side.width() or 60)
+    except Exception:
+        sw = 60
+    sizew = int(max(30, min(46, sw - 12)))
+    sizeh = int(max(24, min(30, round(sizew * 0.78))))
+    prev = ref
+    for o in ("b_script_start", "b_script_pause", "b_script_stop"):
         b = getattr(w, o, None)
         if not isinstance(b, QPushButton):
             continue
         try:
-            if b.parentWidget() is not w:
-                b.setParent(w)
-            if b.width() != size or b.height() != size:
-                b.setFixedSize(size, size)
-            b.move(x, y + i * (size + gap))
-            b.raise_()
-            if not b.isVisible():
-                b.show()
+            if b.parentWidget() is not side:
+                b.setParent(side)
+            if b.width() != sizew or b.height() != sizeh:
+                b.setFixedSize(sizew, sizeh)
+            if lay is not None and lay.indexOf(b) < 0:
+                ix = lay.indexOf(prev)
+                if ix >= 0:
+                    lay.insertWidget(ix + 1, b, 0, Qt.AlignHCenter)
+                else:
+                    lay.addWidget(b, 0, Qt.AlignHCenter)
+            b.show()
+            prev = b
         except Exception:
             pass
 
