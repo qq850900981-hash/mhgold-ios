@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23am"
+FLOW_VER = "2026-12-23an"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1417,6 +1417,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
         # 后台换号数据里没有的账号 → 点红色减号 → 确认删除，直到滑到列表最上方为止
         prev_sig = None
         stable = 0
+        bad_mode = 0
         for _step in range(90):
             if _stop():
                 break
@@ -1425,7 +1426,13 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 break
             items = _clean_ocr_q(q)
             if not _clean_is_delete_mode(q, items):
-                break
+                bad_mode += 1
+                if bad_mode >= 3:
+                    break
+                _time.sleep(0.4)
+                continue
+            bad_mode = 0
+            _st("清理：向上逐屏核对（第%d屏，已删%d个）" % (_step + 1, deleted[0]))
             entries = _clean_email_entries(items)
             extras = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
                       and float(e[3] if len(e) > 3 else 0) >= 0.80
@@ -1454,9 +1461,9 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             else:
                 stable = 0
                 prev_sig = sig
-            # 往上翻：手指自上往下滑，列表往顶部回滚
-            _swipe_screen_frac(w, 0.50, 0.32, 0.50, 0.74, dur=0.32)
-            _time.sleep(0.35)
+            # 往上翻：手指自上往下滑，列表往顶部回滚（滑大一点，少翻几屏）
+            _swipe_screen_frac(w, 0.50, 0.28, 0.50, 0.78, dur=0.30)
+            _time.sleep(0.30)
 
         if _stop():
             _st("清理已停止")
