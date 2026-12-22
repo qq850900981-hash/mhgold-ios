@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ar"
+FLOW_VER = "2026-12-23as"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3300,8 +3300,41 @@ def _uc_find_emails(items):
     return out
 
 
+def _uc_extract_account(items):
+    """用户中心账号行（图标后面那一行）任意文字都是账号：邮箱 / 175****7802 / 其他都行。"""
+    if not items:
+        return ""
+    right = 0.68
+    for it in items:
+        t = _uc_flat(it.get("text"))
+        if ("切换账号" in t) or ("切换帐号" in t):
+            try:
+                right = min(right, float(it.get("x0") or 0.68) - 0.03)
+            except Exception:
+                right = 0.60
+    band = []
+    for it in items:
+        try:
+            fx = float(it.get("fx") or 0)
+            fy = float(it.get("fy") or 0)
+        except Exception:
+            continue
+        t = _uc_flat(it.get("text"))
+        if not t:
+            continue
+        if fy < 0.22 or fy > 0.44:
+            continue
+        if fx < 0.215 or fx > right:
+            continue
+        if ("切换" in t) or ("用户中心" in t) or t in ("账号", "复制", "易", "×", "X"):
+            continue
+        band.append((fx, t))
+    band.sort(key=lambda x: x[0])
+    return "".join(t for _, t in band)
+
+
 def _uc_detect_user_center(w):
-    """当前设备画面是不是「用户中心」界面；是则返回 (True, 页面上的邮箱)。"""
+    """当前设备画面是不是「用户中心」界面；是则返回 (True, 图标后面那一行的账号文字)。"""
     try:
         q = _clean_q(w)
         if q is None:
@@ -3317,34 +3350,27 @@ def _uc_detect_user_center(w):
             except Exception:
                 items = []
         alltxt = "".join(_uc_flat(it.get("text")) for it in items)
-        is_uc = ("用户中心" in alltxt) or (("切换账号" in alltxt) and ("账号管理" in alltxt))
+        is_uc = ("用户中心" in alltxt) or (("切换账号" in alltxt) or ("切换帐号" in alltxt) or ("账号管理" in alltxt))
         if not is_uc:
             return False, ""
-        reg = []
-        for it in items:
-            try:
-                fx = float(it.get("fx") or 0)
-                fy = float(it.get("fy") or 0)
-            except Exception:
-                continue
-            if 0.10 <= fx <= 0.86 and 0.20 <= fy <= 0.44:
-                reg.append(it)
-        cands = _uc_find_emails(reg) or _uc_find_emails(items)
-        if not cands:
-            # 区域放大 3 倍再 OCR 一次，提升小字号邮箱识别精度
+        acc = _uc_extract_account(items)
+        # 账号行再放大 3 倍 OCR 复核一次（掩码手机号/小字号更稳），取非空结果
+        if not acc or "***" in acc or "@" in acc:
             try:
                 from PySide6.QtCore import Qt as _QtUC
                 W, H = q.width(), q.height()
-                cx0 = max(0, int(W * 0.10)); cy0 = max(0, int(H * 0.20))
-                cx1 = min(W, int(W * 0.88)); cy1 = min(H, int(H * 0.44))
+                cx0 = max(0, int(W * 0.15)); cy0 = max(0, int(H * 0.22))
+                cx1 = min(W, int(W * 0.80)); cy1 = min(H, int(H * 0.44))
                 if cx1 - cx0 > 20 and cy1 - cy0 > 12:
                     crop = q.copy(cx0, cy0, cx1 - cx0, cy1 - cy0)
                     big = crop.scaled(crop.width() * 3, crop.height() * 3,
                                       _QtUC.KeepAspectRatio, _QtUC.SmoothTransformation)
-                    cands = _uc_find_emails(_ocr_region_q(big, 0.0, 0.0, 1.0, 1.0))
+                    acc2 = _uc_extract_account(_ocr_region_q(big, 0.0, 0.0, 1.0, 1.0))
+                    if acc2 and (not acc or len(acc2) > len(acc)):
+                        acc = acc2
             except Exception as e:
                 _log("uc big ocr err %r" % (e,))
-        return True, (cands[0] if cands else "")
+        return True, acc
     except Exception as e:
         _log("uc detect err %r" % (e,))
         return False, ""
