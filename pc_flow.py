@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23du"
+FLOW_VER = "2026-12-23dv"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1889,6 +1889,12 @@ def _mh_shot_arr(w):
         return q, a
 
     try:
+        q, a = _pack(_dev_shot_image(w))
+        if a is not None:
+            return q, a
+    except Exception as e:
+        _log("shot arr err %r" % (e,))
+    try:
         import urllib.request as _ur
         pk = str(getattr(w, "_pk", "") or "")
         hp = pk.split(":")[0].strip()
@@ -1900,14 +1906,7 @@ def _mh_shot_arr(w):
                 return q1, a1
     except Exception:
         pass
-    try:
-        q, a = _pack(_dev_shot_image(w))
-        if a is None:
-            return q, None
-        return q, a
-    except Exception as e:
-        _log("shot arr err %r" % (e,))
-        return None, None
+    return None, None
 
 
 def _mh_find_ball(a):
