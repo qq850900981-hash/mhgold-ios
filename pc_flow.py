@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dg"
+FLOW_VER = "2026-12-23dh"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2226,10 +2226,18 @@ def _mh_icons(a, cx, cy):
                     one = [cands[i]]
                     for c in cands[i + 1:]:
                         d = abs(c[0] - one[-1][0]) + abs(c[1] - one[-1][1])
-                        if dmin <= d <= dmax and len(one) < 3:
-                            one.append(c)
-                        elif d > dmax * 1.15:
-                            break
+                        if len(one) == 1:
+                            if dmin <= d <= dmax:
+                                one.append(c)
+                            elif d > dmax * 1.2:
+                                break
+                        else:
+                            prev = abs(one[-1][0] - one[-2][0]) + abs(one[-1][1] - one[-2][1])
+                            # 必须和上一段间距基本一致，否则是旁边的杂块
+                            if abs(d - prev) <= 12 and len(one) < 3:
+                                one.append(c)
+                            elif d > prev * 2:
+                                break
                     if len(one) > len(chain):
                         chain = one
                 _log("icons %s cx=%d cy=%d cands=%r chain=%r" % (
