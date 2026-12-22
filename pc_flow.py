@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23h"
+FLOW_VER = "2026-12-23i"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -793,6 +793,66 @@ def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
             _st("清理：识别当前画面中…")
         _time.sleep(0.45)
     return None
+
+
+# ==================== 流程同步：暂停→同步→等5秒→继续 ====================
+def _flow_sync_now_inner(w=None):
+    """手动「流程同步」：立刻拉云端流程并热载入。返回 (ok, 中文提示)。"""
+    import hashlib as _hl
+    old_ver = _FLOW_RT.get("ver") or ""
+    src = _flow_rt_fetch(timeout=30)
+    if not src:
+        return False, "流程同步失败：拉不到云端流程（网络或仓库异常），继续用当前版本 v%s" % (old_ver or "-")
+    h = _hl.md5(src.encode("utf-8", "ignore")).hexdigest()
+    if h == _FLOW_RT.get("hash"):
+        return True, "流程已是最新：v%s" % (old_ver or "?")
+    if not _flow_rt_apply(src, "manual"):
+        return False, "流程同步失败：云端脚本执行出错，已保留旧版 v%s" % (old_ver or "-")
+    try:
+        with open(_flow_rt_cache_path(), "w", encoding="utf-8") as f:
+            f.write(src)
+    except Exception as e:
+        _log("flow rt cache write err %r" % (e,))
+    return True, "流程已更新：v%s → v%s" % (old_ver or "-", _FLOW_RT.get("ver") or "?")
+
+
+
+SYNC_WAIT_SEC = 5.0
+
+
+def _flow_rt_sync_now(w=None):
+    """「流程同步」：先把正在跑的连登流程暂停 → 拉云端热载入 → 等 5 秒确认同步成功 → 继续流程。"""
+    active = False
+    was_paused = False
+    try:
+        active = bool(getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False))
+        was_paused = bool(getattr(w, "_mh_lian_paused", False))
+        if active and not was_paused:
+            w._mh_lian_paused = True
+            _log("flow sync: 流程已暂停，等同步完成")
+    except Exception:
+        pass
+    ok, msg = False, ""
+    try:
+        ok, msg = _flow_sync_now_inner(w)
+    except Exception as e:
+        ok, msg = False, "流程同步失败：%r" % (e,)
+    _log("flow sync: %s" % str(msg))
+    t0 = _time.time()
+    while _time.time() - t0 < SYNC_WAIT_SEC:
+        _time.sleep(0.2)
+    try:
+        if active and not was_paused:
+            w._mh_lian_paused = False
+            if ok:
+                msg = "%s｜已等 %d 秒，流程继续" % (msg, int(SYNC_WAIT_SEC))
+            else:
+                msg = "%s｜已等 %d 秒，用当前版本继续流程" % (msg, int(SYNC_WAIT_SEC))
+            _log("flow sync: %s" % ("继续流程" if ok else "同步失败，继续流程（旧版）"))
+    except Exception:
+        pass
+    return ok, msg
+
 
 
 # ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
