@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dx"
+FLOW_VER = "2026-12-23dy"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1894,7 +1894,10 @@ try:
                     pass
                 n += 1
         if n:
-            _log("script btns removed n=%d" % n)
+            global _MH_DROP_LOGGED
+            if not globals().get("_MH_DROP_LOGGED"):
+                globals()["_MH_DROP_LOGGED"] = True
+                _log("script btns removed n=%d" % n)
 
     _mh_drop_script_btns()
     # 旧版 scan 每轮还会把按钮加回来，挂到定时器上每轮清一次（没按钮时零开销）
