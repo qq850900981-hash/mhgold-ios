@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cs"
+FLOW_VER = "2026-12-23ct"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2365,6 +2365,35 @@ def _mh_script_tick():
         _mh_ensure_script_btns()
     except Exception:
         pass
+    try:
+        # 热载入换了实现后，按钮的 clicked 必须重连一次，否则还指向旧命名空间里的老函数
+        from PySide6.QtWidgets import QApplication, QPushButton
+        app = QApplication.instance()
+        ver = globals().get("FLOW_VER")
+        if app is not None and globals().get("_MH_BTN_VER") != ver:
+            globals()["_MH_BTN_VER"] = ver
+            n = 0
+            for _w in app.topLevelWidgets():
+                for _o, _act in (("b_script_start", "start"),
+                                 ("b_script_pause", "pause"),
+                                 ("b_script_stop", "stop")):
+                    _bb = getattr(_w, _o, None)
+                    if not isinstance(_bb, QPushButton):
+                        continue
+                    try:
+                        _bb.clicked.disconnect()
+                    except Exception:
+                        pass
+                    try:
+                        _bb.clicked.connect(
+                            lambda _=False, ww=_w, aa=_act: _mh_script_btn_click(ww, aa))
+                        n += 1
+                    except Exception:
+                        pass
+            if n:
+                _log("script btns: rebound ver=%s n=%d" % (ver, n))
+    except Exception as _e1:
+        _log("script btns rebind err %r" % (_e1,))
 
 
 try:
