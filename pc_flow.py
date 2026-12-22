@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23aj"
+FLOW_VER = "2026-12-23ak"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -711,9 +711,7 @@ def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
             tries[key] = tries.get(key, 0) + 1
             if tries[key] <= 1:
                 _st("清理：点击账号右侧箭头，展开账号列表")
-            _qltaps = ((0.603, 0.460), (0.668, 0.459))
-            _qlt = _qltaps[(tries[key] - 1) % len(_qltaps)]
-            _tapf(_qlt[0], _qlt[1], q)
+            _tapf(0.668, 0.459, q)
             _time.sleep(0.75)
             q2 = _clean_q(w)
             if q2 is not None:
@@ -1192,9 +1190,24 @@ def _clean_email_in_targets(el, targets):
     return False
 
 
+def _clean_img_sig(q):
+    """轻量画面指纹：不 OCR，只采样像素，用来判断账号列表画面是不是不再动了。"""
+    try:
+        w_, h_ = q.width(), q.height()
+        pts = []
+        for gy in range(12):
+            for gx in range(10):
+                x = int(w_ * (0.12 + 0.76 * gx / 9.0))
+                y = int(h_ * (0.15 + 0.72 * gy / 11.0))
+                pts.append(int(q.pixel(x, y)) & 0xFFFFFF)
+        return tuple(pts)
+    except Exception:
+        return None
+
+
 def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
-    """账号列表展开后，一直上滑滑到列表最下方，OCR 看到「删除记录」就点它进入删除模式。
-    先连续盲滑到底（不 OCR，快），到底后再 OCR 找按钮；整体限时约 28 秒，找不到返回空。"""
+    """账号列表展开后，一直上滑滑到列表最下方：画面不再动（到底）就停，不瞎划；
+    到底后再 OCR 一次找「删除记录」并点击进入删除模式。"""
     def _st(s):
         if status_fn is not None:
             try:
@@ -1205,49 +1218,78 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
     def _stop():
         return stop_fn is not None and bool(stop_fn())
 
+    def _try_click_delete(q, items):
+        if _clean_is_delete_mode(q, items):
+            return q, items
+        allit = list(items or [])
+        try:
+            allit = allit + list(_aux_ocr_q(q) or [])
+        except Exception:
+            pass
+        c = _clean_find_word(allit, ("删除记录", "除记录"), fy0=0.40, fy1=0.92)
+        if c is None:
+            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.40, fy1=0.92)
+            if c2 is not None:
+                c = (min(0.70, c2[0] + 0.19), c2[1])
+        if c is None:
+            return None
+        for _try in range(2):
+            _st("清理：点击「删除记录」进入删除模式")
+            _clean_tap_norm(w, c[0], c[1], q)
+            _time.sleep(1.4)
+            q2 = _clean_q(w)
+            if q2 is None:
+                return None
+            items2 = list(_clean_ocr_q(q2) or [])
+            try:
+                items2 = items2 + list(_aux_ocr_q(q2) or [])
+            except Exception:
+                pass
+            if _clean_is_delete_mode(q2, items2):
+                return q2, items2
+        return None
+
     try:
-        _st("清理：一直上滑到列表最下方找「删除记录」")
-        for _i in range(10):
-            if _stop():
-                return None, []
-            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
-            _time.sleep(0.12)
+        _st("清理：上滑到列表最下方")
         t0 = _time.monotonic()
-        last_click = 0.0
-        for _i in range(8):
+        prev_sig = None
+        still = 0
+        for _i in range(18):
             if _stop():
                 return None, []
-            if _time.monotonic() - t0 > 28.0:
+            if _time.monotonic() - t0 > 26.0:
                 break
             q = _clean_q(w)
             if q is None:
-                _time.sleep(0.3)
+                _time.sleep(0.25)
                 continue
+            sig = _clean_img_sig(q)
+            if sig is not None and sig == prev_sig:
+                still += 1
+            else:
+                still = 0
+            prev_sig = sig
+            if still >= 1:
+                # 画面连续不动＝到底了，只在这里 OCR 一次找「删除记录」
+                items = _clean_ocr_q(q)
+                if _clean_is_delete_mode(q, items):
+                    return q, items
+                got = _try_click_delete(q, items)
+                if got is not None:
+                    return got
+                _st("清理：已到底没找到「删除记录」，跳过账号清理")
+                return None, []
+            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
+            _time.sleep(0.25)
+        q = _clean_q(w)
+        if q is not None:
             items = _clean_ocr_q(q)
             if _clean_is_delete_mode(q, items):
                 return q, items
-            c = _clean_find_word(items, ("删除记录", "除记录"), fy0=0.58, fy1=0.92)
-            if c is None:
-                c2 = _clean_find_word(items, ("添加新账号",), fy0=0.58, fy1=0.92)
-                if c2 is not None:
-                    c = (min(0.70, c2[0] + 0.19), c2[1])
-            if c is not None:
-                now = _time.monotonic()
-                if now - last_click > 1.4:
-                    last_click = now
-                    _st("清理：点击「删除记录」进入删除模式")
-                    _clean_tap_norm(w, c[0], c[1], q)
-                    _time.sleep(0.85)
-                    q2 = _clean_q(w)
-                    if q2 is not None:
-                        items2 = _clean_ocr_q(q2)
-                        if _clean_is_delete_mode(q2, items2):
-                            return q2, items2
-                continue
-            _st("清理：还没到底，继续上滑（第%d次）" % (_i + 1))
-            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
-            _time.sleep(0.2)
-        _st("清理：到底没找到「删除记录」，跳过账号清理")
+            got = _try_click_delete(q, items)
+            if got is not None:
+                return got
+        _st("清理：没找到「删除记录」，跳过账号清理")
         return None, []
     except Exception as e:
         _log("clean enter delete mode err %r" % (e,))
@@ -1301,7 +1343,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 and _clean_find_word(items0, ("删除记录", "除记录"), fy0=0.66, fy1=0.90) is None):
             try:
                 if _ocr_login_state_q(q) != "title":
-                    _clean_tap_norm(w, 0.633, 0.265, q)
+                    _clean_tap_norm(w, 0.702, 0.264, q)
                     _time.sleep(0.55)
             except Exception:
                 pass
@@ -1456,7 +1498,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
         if q is not None:
             c = _clean_find_word(_clean_ocr_q(q), ("完成",), fy0=0.66, fy1=0.86)
         if c is None:
-            c = (0.452, 0.758)
+            c = (0.500, 0.765)
         _st("清理：点「完成」退出删除模式")
         _clean_tap_norm(w, c[0], c[1], q)
         _time.sleep(1.0)
@@ -1473,7 +1515,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             except Exception:
                 pass
             _st("清理：点 ✕ 关闭账号列表")
-            _clean_tap_norm(w, 0.633, 0.265, q3)
+            _clean_tap_norm(w, 0.702, 0.264, q3)
             _time.sleep(0.8)
         q4 = _clean_q(w)
         if q4 is not None:
