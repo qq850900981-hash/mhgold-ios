@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bp"
+FLOW_VER = "2026-12-23bq"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1874,7 +1874,15 @@ def _mh_script_btn_click(w, action):
         q = _dev_shot_image(w)
         if q is None:
             return False
+        try:
+            q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+        except Exception:
+            pass
         items = list(_aux_ocr_q(q) or [])
+        _log("script btn %s ocr n=%d %r" % (
+            action, len(items),
+            [(str(it.get("text") or ""), round(float(it.get("fx") or 0), 3),
+              round(float(it.get("fy") or 0), 3)) for it in items][:40]))
         names = {"start": ("启动", "运行", "开始"),
                  "pause": ("暂停",),
                  "stop": ("停止", "结束")}.get(action, ())
@@ -1883,10 +1891,7 @@ def _mh_script_btn_click(w, action):
             t = str(it.get("text") or "")
             if not t or not any(n in t for n in names):
                 continue
-            fy = float(it.get("fy") or 0)
-            if fy < 0.55:
-                continue
-            if hit is None or fy > float(hit.get("fy") or 0):
+            if hit is None or float(it.get("fy") or 0) > float(hit.get("fy") or 0):
                 hit = it
         if hit is None:
             _log("script btn %s: no label %r" % (action, names))
