@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ai"
+FLOW_VER = "2026-12-23aj"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -474,32 +474,11 @@ def _safe_verify_invalid_flow(w, stop_fn=None, status_fn=None, acct=""):
         return False
 
 
-# ==================== 从当前界面继续（跳过账号清理） ====================
-
-_CONTINUE_STATES = {"title", "user_center", "quick_login", "other_login", "phone_login",
-                    "email_pw", "verify_code", "in_game", "menu", "settings",
-                    "logout_confirm", "face", "safe_verify"}
-
+# ==================== 账号清理入口：从当前界面开始操作 ====================
 
 def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
-    """识别到哪个界面就从哪个界面继续：已经在登录流程的任一界面时，跳过账号列表清理，
-    交给后面的界面状态机从当前页继续；识别不出来才走原来的账号列表清理。"""
-    try:
-        from PySide6.QtGui import QImage
-        img = _dev_shot_image(w)
-        if img is not None:
-            q = img.convertToFormat(QImage.Format_RGB888)
-            st = _ocr_login_state_q(q)
-            if st in _CONTINUE_STATES:
-                _log("clean skip: already on %s" % st)
-                if status_fn is not None:
-                    try:
-                        status_fn("识别到当前界面：%s，跳过账号清理，直接从该界面继续" % _login_state_cn(st))
-                    except Exception:
-                        pass
-                return True
-    except Exception as e:
-        _log("clean skip check err %r" % (e,))
+    """账号清理入口：识别当前停在哪个界面，就从哪个界面开始操作（标题页/用户中心/登录页/
+    已记账号登录页…点登录框右侧箭头展开账号列表），一路走到账号列表展开。"""
     return _flow_clean_nav_inner(w, stop_fn=stop_fn, status_fn=status_fn, timeout=timeout)
 
 
@@ -731,8 +710,10 @@ def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
         if state == "quick_login":
             tries[key] = tries.get(key, 0) + 1
             if tries[key] <= 1:
-                _st("清理：打开账号下拉列表")
-            _tapf(0.668, 0.459, q)
+                _st("清理：点击账号右侧箭头，展开账号列表")
+            _qltaps = ((0.603, 0.460), (0.668, 0.459))
+            _qlt = _qltaps[(tries[key] - 1) % len(_qltaps)]
+            _tapf(_qlt[0], _qlt[1], q)
             _time.sleep(0.75)
             q2 = _clean_q(w)
             if q2 is not None:
@@ -1184,6 +1165,342 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
         return False
 
 
+
+def _clean_email_in_targets(el, targets):
+    """是否是后台换号数据里的账号：宁可多留（判 True 就不删），绝不因 OCR 误读把正确账号当无效删掉。"""
+    el = str(el or "").strip().lower()
+    if not el:
+        return True
+    if el in targets:
+        return True
+    try:
+        import difflib
+        a1, _s1, _d1 = el.partition("@")
+        for t in (targets or ()):
+            tt = str(t or "").strip().lower()
+            if not tt:
+                continue
+            if len(el) >= 8 and (tt.startswith(el) or el.startswith(tt)):
+                return True
+            if abs(len(el) - len(tt)) <= 3 and difflib.SequenceMatcher(None, el, tt).ratio() >= 0.86:
+                return True
+            a2, _s2, _d2 = tt.partition("@")
+            if len(a1) >= 5 and a1 == a2:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
+    """账号列表展开后，一直上滑滑到列表最下方，OCR 看到「删除记录」就点它进入删除模式。
+    先连续盲滑到底（不 OCR，快），到底后再 OCR 找按钮；整体限时约 28 秒，找不到返回空。"""
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and bool(stop_fn())
+
+    try:
+        _st("清理：一直上滑到列表最下方找「删除记录」")
+        for _i in range(10):
+            if _stop():
+                return None, []
+            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
+            _time.sleep(0.12)
+        t0 = _time.monotonic()
+        last_click = 0.0
+        for _i in range(8):
+            if _stop():
+                return None, []
+            if _time.monotonic() - t0 > 28.0:
+                break
+            q = _clean_q(w)
+            if q is None:
+                _time.sleep(0.3)
+                continue
+            items = _clean_ocr_q(q)
+            if _clean_is_delete_mode(q, items):
+                return q, items
+            c = _clean_find_word(items, ("删除记录", "除记录"), fy0=0.58, fy1=0.92)
+            if c is None:
+                c2 = _clean_find_word(items, ("添加新账号",), fy0=0.58, fy1=0.92)
+                if c2 is not None:
+                    c = (min(0.70, c2[0] + 0.19), c2[1])
+            if c is not None:
+                now = _time.monotonic()
+                if now - last_click > 1.4:
+                    last_click = now
+                    _st("清理：点击「删除记录」进入删除模式")
+                    _clean_tap_norm(w, c[0], c[1], q)
+                    _time.sleep(0.85)
+                    q2 = _clean_q(w)
+                    if q2 is not None:
+                        items2 = _clean_ocr_q(q2)
+                        if _clean_is_delete_mode(q2, items2):
+                            return q2, items2
+                continue
+            _st("清理：还没到底，继续上滑（第%d次）" % (_i + 1))
+            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
+            _time.sleep(0.2)
+        _st("清理：到底没找到「删除记录」，跳过账号清理")
+        return None, []
+    except Exception as e:
+        _log("clean enter delete mode err %r" % (e,))
+        return None, []
+
+
+def _clean_account_list(w, stop_fn=None, status_fn=None):
+    """清理账号列表：删除不在当前设备后台「换号数据」中的登录记录。
+    从当前界面开始（已记账号登录页→点账号右侧箭头展开列表）→ 上滑到列表底部点「删除记录」
+    → 上滑逐屏识别，后台换号数据里没有的账号点红色减号→确认删除 → 删完点「完成」→ 点右上角 ✕ 关闭。"""
+    try:
+        import ctypes as _ct
+        _ct.windll.kernel32.SetThreadPriority(_ct.windll.kernel32.GetCurrentThreadId(), -2)
+    except Exception:
+        pass
+
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    try:
+        targets, err = _clean_get_bind_emails(w)
+        if err == "后台换号数据为空":
+            targets = set()
+            _st("清理账号：后台换号数据为空，清除账号列表全部账号")
+        elif err or not targets:
+            _st("清理失败：%s" % (err or "后台换号数据为空"))
+            return False
+        else:
+            _st("清理账号：后台换号数据共 %d 个账号" % len(targets))
+        q = _clean_nav_to_list(w, stop_fn=stop_fn, status_fn=status_fn, timeout=90.0)
+        if q == "__phone_login__":
+            _st("账号清理完成：停在手机号登录页，无需清理（已跳过清理流程）")
+            return True
+        if q == "__device_risk__":
+            _st("账号清理中止：当前设备有风险＝设备问题，需换设备处理")
+            return False
+        if q is None:
+            if not _stop():
+                _st("清理失败：未进入账号列表")
+            return False
+        items0 = _clean_ocr_q(q)
+        if (not _clean_email_entries(items0)
+                and _clean_find_word(items0, ("添加新账号",), fy0=0.66, fy1=0.90) is not None
+                and _clean_find_word(items0, ("删除记录", "除记录"), fy0=0.66, fy1=0.90) is None):
+            try:
+                if _ocr_login_state_q(q) != "title":
+                    _clean_tap_norm(w, 0.633, 0.265, q)
+                    _time.sleep(0.55)
+            except Exception:
+                pass
+            if targets:
+                _st("账号清理完成：账号列表为空，已对应后台换号数据")
+            else:
+                _st("账号清理完成：后台换号数据为空，已清除全部账号（0 个）")
+            return True
+        ent_all = _clean_email_entries(items0)
+        if len(ent_all) == 1 and targets and _clean_email_in_targets(ent_all[0][0], targets):
+            _st("账号清理完成：账号列表只有 1 个账号（%s），无需清理" % ent_all[0][0])
+            return True
+        q, items = _clean_enter_delete_mode(w, stop_fn=stop_fn, status_fn=status_fn)
+        if q is None:
+            if not _stop():
+                _st("清理失败：未进入删除记录模式")
+            return False
+
+        deleted = [0, []]
+        fails = {}
+
+        def _frame():
+            qq = _clean_q(w)
+            if qq is None:
+                return None, None, None
+            it = _clean_ocr_q(qq)
+            return qq, it, _clean_email_entries(it)
+
+        def _delete_one(ent):
+            """删除一个确认无效的账号：删前重新截屏 OCR 二次确认（同一邮箱仍在原位、仍不在后台数据里）。"""
+            qc, ic, ec = _frame()
+            if qc is None:
+                return False
+            hit = None
+            for e in (ec or []):
+                if e[0] == ent[0] and abs(float(e[2]) - float(ent[2])) <= 0.05:
+                    hit = e
+                    break
+            if hit is None:
+                return False
+            if _clean_email_in_targets(hit[0], targets):
+                return False
+            mins = _ocr_find_delete_minus_all(qc)
+            if not mins:
+                return False
+            cands = sorted(mins, key=lambda m: abs(float(m[1]) - float(hit[2])))
+            if not cands or abs(float(cands[0][1]) - float(hit[2])) > 0.055:
+                return False
+            _st("清理：删除 %s" % hit[0])
+            _clean_tap_norm(w, cands[0][0], cands[0][1], qc)
+            _time.sleep(0.75)
+            qm = _clean_q(w)
+            if qm is None:
+                return False
+            c = None
+            try:
+                res = _ocr_find_modal_red_btn_rgb(qm)
+                if res is not None:
+                    (cx, cy), _box = res
+                    c = (float(cx) / max(1, qm.width()), float(cy) / max(1, qm.height()))
+            except Exception:
+                c = None
+            if c is None:
+                c = _clean_find_word(_clean_ocr_q(qm), ("确认删除",))
+            if c is None:
+                return False
+            _clean_tap_norm(w, c[0], c[1], qm)
+            _time.sleep(1.0)
+            q2 = _clean_q(w)
+            if q2 is None:
+                return False
+            still = any(e[0] == hit[0] for e in _clean_email_entries(_clean_ocr_q(q2)))
+            if still:
+                _st("清理：%s 仍在列表，稍后重试" % hit[0])
+                return False
+            deleted[0] += 1
+            deleted[1].append(hit[0])
+            _st("清理：已删除 %s（累计 %d）" % (hit[0], deleted[0]))
+            return True
+
+        # 进入删除模式（账号后面出现红色减号）后：先回滚到列表最上方
+        _st("清理：回到列表最上方，准备逐屏往下识别")
+        prev_sig = None
+        stable = 0
+        for _up in range(30):
+            if _stop():
+                break
+            q = _clean_q(w)
+            if q is None:
+                break
+            items = _clean_ocr_q(q)
+            sig = tuple(e[0] for e in _clean_email_entries(items))
+            if sig == prev_sig:
+                stable += 1
+                if stable >= 2:
+                    break
+            else:
+                stable = 0
+                prev_sig = sig
+            _swipe_screen_frac(w, 0.50, 0.34, 0.50, 0.74, dur=0.32)
+            _time.sleep(0.35)
+
+        # 上滑逐屏识别：后台换号数据里没有的账号 → 点红色减号 → 确认删除
+        prev_sig = None
+        stable = 0
+        for _step in range(90):
+            if _stop():
+                break
+            q = _clean_q(w)
+            if q is None:
+                break
+            items = _clean_ocr_q(q)
+            if not _clean_is_delete_mode(q, items):
+                break
+            entries = _clean_email_entries(items)
+            extras = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
+                      and float(e[3] if len(e) > 3 else 0) >= 0.80
+                      and 0.30 <= e[2] <= 0.72
+                      and int(fails.get(e[0], 0)) < 2]
+            extras.sort(key=lambda e: e[2])
+            did = False
+            for ent in extras:
+                if _stop():
+                    break
+                if _delete_one(ent):
+                    did = True
+                    break
+                fails[ent[0]] = int(fails.get(ent[0], 0)) + 1
+                if fails[ent[0]] >= 2:
+                    _st("清理：%s 删除未成功，跳过不动（防误删）" % ent[0])
+            if did:
+                stable = 0
+                prev_sig = None
+                continue
+            sig = tuple(e[0] for e in entries)
+            if sig == prev_sig:
+                stable += 1
+                if stable >= 3:
+                    break
+            else:
+                stable = 0
+                prev_sig = sig
+            _swipe_screen_frac(w, 0.50, 0.70, 0.50, 0.36, dur=0.35)
+            _time.sleep(0.38)
+
+        if _stop():
+            _st("清理已停止")
+            return False
+        # 点「完成」退出删除模式
+        q = _clean_q(w)
+        c = None
+        if q is not None:
+            c = _clean_find_word(_clean_ocr_q(q), ("完成",), fy0=0.66, fy1=0.86)
+        if c is None:
+            c = (0.452, 0.758)
+        _st("清理：点「完成」退出删除模式")
+        _clean_tap_norm(w, c[0], c[1], q)
+        _time.sleep(1.0)
+        # 点账号列表右上角 ✕ 关闭弹窗（截图6 箭头处）
+        for _i in range(4):
+            if _stop():
+                break
+            q3 = _clean_q(w)
+            if q3 is None:
+                break
+            try:
+                if not _clean_list_open_q(q3):
+                    break
+            except Exception:
+                pass
+            _st("清理：点 ✕ 关闭账号列表")
+            _clean_tap_norm(w, 0.633, 0.265, q3)
+            _time.sleep(0.8)
+        q4 = _clean_q(w)
+        if q4 is not None:
+            try:
+                if _clean_list_open_q(q4):
+                    _send_back(getattr(w, "canvas", None))
+                    _time.sleep(0.8)
+            except Exception:
+                pass
+        if targets:
+            if deleted[0]:
+                _st("账号清理完成：删除 %d 个多余账号" % deleted[0])
+            else:
+                _st("账号清理完成：账号列表已对应后台换号数据")
+        else:
+            _st("账号清理完成：后台换号数据为空，已清除全部账号（%d 个）" % deleted[0])
+        return True
+    except Exception as e:
+        _log("clean account list err %r" % (e,))
+        try:
+            _st("清理异常：%s" % str(e)[:40])
+        except Exception:
+            pass
+        return False
+
+
+
 # ==================== 安全验证识别：含「账号存在被盗风险」页 ====================
 
 _RISK_TXT_WORDS = ("存在被盗风险", "通过修改密码", "反馈登录问题", "需要进行安全验证",
@@ -1385,24 +1702,18 @@ def _lian_worker(w, btn, count):
         if not _lian_stopped(w):
             # 当前停在哪就从哪继续：停在登录流程中间的界面（邮箱账号密码页/其他账号登录页/手机号登录页）
             # 就直接从该界面往下登录，不回退去跑前面的「清理账号列表」流程
-            _st_clean = _lian_detect_state(w)
-            _st_clean_name = {"email_pw": "邮箱账号密码登录页", "other_login": "其他账号登录页",
-                              "phone_login": "手机号登录页"}.get(_st_clean, "")
-            if _st_clean_name:
-                set_status("当前停在%s，直接从当前界面继续登录，跳过账号清理" % _st_clean_name)
-            else:
-                set_status("一键连前清理账号列表（后台换号数据）…")
-                _clean_ok = _clean_account_list(
-                    w,
-                    stop_fn=lambda ww=w: _lian_stopped(ww),
-                    status_fn=lambda s_: set_status(s_))
-                if _lian_stopped(w):
-                    set_status("已停止")
-                    return
-                if not _clean_ok:
-                    set_status("账号清理执行不了，跳过清理，继续登录流程")
-                    _log("lian clean skip dev=%s" % _live_dev_no(w))
-                set_status("账号清理完成，继续登录流程…")
+            set_status("一键连前清理账号列表（后台换号数据）…")
+            _clean_ok = _clean_account_list(
+                w,
+                stop_fn=lambda ww=w: _lian_stopped(ww),
+                status_fn=lambda s_: set_status(s_))
+            if _lian_stopped(w):
+                set_status("已停止")
+                return
+            if not _clean_ok:
+                set_status("账号清理执行不了，跳过清理，继续登录流程")
+                _log("lian clean skip dev=%s" % _live_dev_no(w))
+            set_status("账号清理完成，继续登录流程…")
         attempt = 0
         while ok_count < count:
             if _lian_stopped(w):
