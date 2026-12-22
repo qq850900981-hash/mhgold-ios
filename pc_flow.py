@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23be"
+FLOW_VER = "2026-12-23bf"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1250,39 +1250,133 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
         return None
 
     try:
-        _st("清理：上滑到列表最下方")
+        _st("清理：滚到列表最下方")
         t0 = _time.monotonic()
-        for _i in range(16):
+        _cv = getattr(w, "canvas", None)
+        for _i in range(12):
             if _stop():
                 return None, []
             q = _clean_q(w)
             if q is None:
-                _time.sleep(0.25)
+                _time.sleep(0.20)
                 continue
-            items = list(_clean_ocr_q(q) or [])
-            try:
-                items = items + list(_aux_ocr_q(q) or [])
-            except Exception:
-                pass
+            items = list(_clean_ocr_wide(q) or [])
             if _clean_is_delete_mode(q, items):
                 return q, items
-            if (_clean_find_word(items, ("删除记录", "除记录"), fy0=0.40, fy1=0.92) is not None
-                    or _clean_find_word(items, ("添加新账号",), fy0=0.40, fy1=0.92) is not None):
+            if (_clean_find_word(items, ("删除记录", "除记录"), fy0=0.35, fy1=0.98) is not None
+                    or _clean_find_word(items, ("添加新账号",), fy0=0.35, fy1=0.98) is not None):
                 # 到底了，看到底部按钮就立刻点「删除记录」，不再继续滑
                 got = _try_click_delete(q, items)
                 if got is not None:
                     return got
                 _st("清理：已到底没找到「删除记录」，跳过账号清理")
                 return None, []
-            if _time.monotonic() - t0 > 26.0:
+            if _time.monotonic() - t0 > 20.0:
                 break
-            _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
-            _time.sleep(0.25)
+            try:
+                if _cv is not None:
+                    _start_wheel(_cv, -120)
+            except Exception as e:
+                _log("clean enter wheel err %r" % (e,))
+            _time.sleep(0.40)
         _st("清理：没找到「删除记录」，跳过账号清理")
         return None, []
     except Exception as e:
         _log("clean enter delete mode err %r" % (e,))
         return None, []
+
+
+_CLEAN_WIDE = {"obj": None}
+
+
+def _clean_ocr_wide(qimg):
+    """一次 OCR 覆盖整个账号弹窗（x 0.12~0.84 / y 0.14~0.97），替代"裁剪 + 全屏"两遍 OCR，省一半时间。"""
+    try:
+        import numpy as _np
+        from PySide6.QtGui import QImage
+        if qimg is None or qimg.isNull():
+            return []
+        if qimg.format() != QImage.Format_RGB888:
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+        try:
+            _ck = int(qimg.cacheKey())
+        except Exception:
+            _ck = id(qimg)
+        if _CLEAN_WIDE.get("key") == _ck and _CLEAN_WIDE.get("val") is not None:
+            return _CLEAN_WIDE["val"]
+        obj = _CLEAN_WIDE.get("obj")
+        if obj is None:
+            try:
+                obj = _CLEAN_OCR.get("obj")
+            except Exception:
+                obj = None
+            if obj is None:
+                try:
+                    _clean_ocr_q(qimg)
+                except Exception:
+                    pass
+                obj = _CLEAN_OCR.get("obj")
+            _CLEAN_WIDE["obj"] = obj
+        if obj is None:
+            return []
+        W, H = qimg.width(), qimg.height()
+        x0 = max(0, int(W * 0.12)); x1 = min(W, int(W * 0.84))
+        y0 = max(0, int(H * 0.14)); y1 = min(H, int(H * 0.97))
+        sub = qimg.copy(x0, y0, x1 - x0, y1 - y0)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        raw = bytes(sub.constBits())
+        arr = _np.frombuffer(raw, dtype=_np.uint8, count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        arr = _np.ascontiguousarray(arr[:, :, ::-1])
+        res, _el = obj(arr)
+        out = []
+        fw, fh = float(W), float(H)
+        for it in (res or []):
+            try:
+                box = it[0]; txt = str(it[1] or "").strip(); sc = float(it[2] or 0)
+                xs = [float(p[0]) + x0 for p in box]
+                ys = [float(p[1]) + y0 for p in box]
+                if not xs or not ys:
+                    continue
+                out.append({"text": txt, "score": sc,
+                            "fx": (min(xs) + max(xs)) / 2.0 / fw, "fy": (min(ys) + max(ys)) / 2.0 / fh,
+                            "x0": min(xs) / fw, "x1": max(xs) / fw,
+                            "y0": min(ys) / fh, "y1": max(ys) / fh})
+            except Exception:
+                continue
+        _CLEAN_WIDE["key"] = _ck
+        _CLEAN_WIDE["val"] = out
+        return out
+    except Exception as e:
+        _log("clean ocr wide err %r" % (e,))
+        return []
+
+
+def _clean_entries_w(items):
+    """从宽区 OCR 结果里取账号行（含底部 fy 0.9 的行，旧版 0.84 上限会漏）。"""
+    out = []
+    seen = set()
+    for it in (items or []):
+        try:
+            if float(it.get("score") or 0) < 0.45:
+                continue
+            fx = float(it.get("fx") or 0); fy = float(it.get("fy") or 0)
+            if not (0.10 <= fx <= 0.86 and 0.10 <= fy <= 0.98):
+                continue
+            txt = str(it.get("text") or "").replace(" ", "").replace("　", "")
+            for em in _EMAIL_ANY_RE.findall(txt):
+                el = em.strip().lower()
+                if not el or "@" not in el:
+                    continue
+                key = (el, int(round(fy * 100)))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((el, fx, fy, float(it.get("score") or 0)))
+        except Exception:
+            continue
+    out.sort(key=lambda x: x[2])
+    return out
 
 
 def _clean_account_list(w, stop_fn=None, status_fn=None):
@@ -1327,10 +1421,10 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             if not _stop():
                 _st("清理失败：未进入账号列表")
             return False
-        items0 = _clean_ocr_q(q)
-        if (not _clean_email_entries(items0)
-                and _clean_find_word(items0, ("添加新账号",), fy0=0.66, fy1=0.90) is not None
-                and _clean_find_word(items0, ("删除记录", "除记录"), fy0=0.66, fy1=0.90) is None):
+        items0 = _clean_ocr_wide(q)
+        if (not _clean_entries_w(items0)
+                and _clean_find_word(items0, ("添加新账号",), fy0=0.60, fy1=0.97) is not None
+                and _clean_find_word(items0, ("删除记录", "除记录"), fy0=0.60, fy1=0.97) is None):
             try:
                 if _ocr_login_state_q(q) != "title":
                     _clean_tap_norm(w, 0.702, 0.264, q)
@@ -1342,7 +1436,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             else:
                 _st("账号清理完成：后台换号数据为空，已清除全部账号（0 个）")
             return True
-        ent_all = _clean_email_entries(items0)
+        ent_all = _clean_entries_w(items0)
         if len(ent_all) == 1 and targets and _clean_email_in_targets(ent_all[0][0], targets):
             _st("账号清理完成：账号列表只有 1 个账号（%s），无需清理" % ent_all[0][0])
             return True
@@ -1403,8 +1497,8 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             qq = _clean_q(w)
             if qq is None:
                 return None, None, None
-            it = _clean_ocr_q(qq)
-            return qq, it, _clean_email_entries(it)
+            it = _clean_ocr_wide(qq)
+            return qq, it, _clean_entries_w(it)
 
         def _delete_one(ent):
             """删除一个确认无效的账号：删前重新截屏 OCR 二次确认（同一邮箱仍在原位、仍不在后台数据里）。"""
@@ -1449,7 +1543,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             q2 = _clean_q(w)
             if q2 is None:
                 return False
-            still = any(e[0] == hit[0] for e in _clean_email_entries(_clean_ocr_q(q2)))
+            still = any(e[0] == hit[0] for e in _clean_entries_w(_clean_ocr_wide(q2)))
             if still:
                 _st("清理：%s 仍在列表，稍后重试" % hit[0])
                 return False
@@ -1465,15 +1559,8 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             qq = _clean_q(w)
             if qq is None:
                 return None, [], []
-            it = list(_clean_ocr_q(qq) or [])
-            if full:
-                try:
-                    it2 = _aux_ocr_q(qq) or []
-                    if it2:
-                        it = it + list(it2)
-                except Exception:
-                    pass
-            return qq, it, _clean_email_entries(it)
+            it = list(_clean_ocr_wide(qq) or [])
+            return qq, it, _clean_entries_w(it)
 
         def _extras_of(entries):
             ex = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
@@ -1592,25 +1679,26 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             except Exception:
                 return False
 
-        def _scroll(up):
+        def _scroll(up, q0=None):
             # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
             # 用像素差判断有没有真的滚，两次都没动就到顶/到底，立即返回，不再反复拉。
             cv = getattr(w, "canvas", None)
+            _p = _pix(q0 if q0 is not None else _clean_q(w))
             for _try in range(2):
                 if cv is None or getattr(cv, "_mh_wheel_busy", False):
                     break
-                p0 = _pix(_clean_q(w))
                 try:
-                    _start_wheel(cv, 45 if up else -45)
+                    _start_wheel(cv, 55 if up else -55)
                 except Exception as _e:
                     _log("clean wheel err %r" % (_e,))
                     break
-                _time.sleep(0.62)
+                _time.sleep(0.45)
                 p1 = _pix(_clean_q(w))
-                _moved = _pmoved(p0, p1)
+                _moved = _pmoved(_p, p1)
                 _log("clean wheel up=%s try=%d moved=%s" % (up, _try, _moved))
                 if _moved:
                     return True
+                _p = p1
             return False
 
         def _scan(up=True, max_step=140):
@@ -1623,7 +1711,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 q, items, entries = _grab()
                 if q is None:
                     return
-                if not _clean_is_delete_mode(q, _clean_ocr_q(q)):
+                if not _clean_is_delete_mode(q, items):
                     bad_mode += 1
                     if bad_mode >= 3:
                         return
@@ -1642,7 +1730,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                         break
                 if did:
                     continue
-                if not _scroll(up):
+                if not _scroll(up, q):
                     _st("清理：%s滑不动了，认定已到列表%s"
                         % ("向上" if up else "向下", "顶部" if up else "底部"))
                     return
