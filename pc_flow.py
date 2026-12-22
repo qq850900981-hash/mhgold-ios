@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23d"
+FLOW_VER = "2026-12-23e"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -459,6 +459,61 @@ def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
             _st("清理：识别当前画面中…")
         _time.sleep(0.45)
     return None
+
+
+# ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
+def _flow_rt_token():
+    """从本机 .mhgold/github.json 取 token/owner/repo，用于直连 GitHub API。"""
+    import os as _os, json as _json
+    cands = []
+    try:
+        cands.append(_os.path.join(_os.path.expanduser("~"), ".mhgold", "github.json"))
+    except Exception:
+        pass
+    cands.append("C:\\Users\\Z\\Doubao\\.mhgold\\github.json")
+    for p in cands:
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                g = _json.load(f)
+            if g.get("token") and g.get("owner"):
+                return g
+        except Exception:
+            continue
+    return {}
+
+
+def _flow_rt_fetch(timeout=15):
+    """拉云端流程：GitHub Contents API（带 token，绕过 CDN 缓存）→ raw → jsdelivr。"""
+    import urllib.request
+    g = _flow_rt_token()
+    if g:
+        try:
+            url = ("https://api.github.com/repos/%s/%s/contents/pc_flow.py?ref=main&t=%d"
+                   % (g.get("owner"), g.get("repo") or "mhgold-ios", int(_time.time())))
+            req = urllib.request.Request(url, headers={
+                "Authorization": "Bearer " + str(g.get("token")),
+                "User-Agent": "mhgold",
+                "Accept": "application/vnd.github.raw",
+                "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=max(6, int(timeout))) as r:
+                body = r.read().decode("utf-8", "ignore")
+            if body and "FLOW_VER" in body:
+                return body
+        except Exception as e:
+            _log("flow rt api err %r" % (e,))
+    for u in _FLOW_RT_URLS:
+        try:
+            sep = "&" if "?" in u else "?"
+            req = urllib.request.Request(
+                u + sep + "t=%d" % int(_time.time()),
+                headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read().decode("utf-8", "ignore")
+            if body and "FLOW_VER" in body:
+                return body
+        except Exception:
+            continue
+    return ""
 
 
 # ==================== 登录填写：框里已有同一账号就不重复填 ====================
