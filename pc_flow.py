@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dz"
+FLOW_VER = "2026-12-23e1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1923,6 +1923,13 @@ try:
                 continue
             _side = getattr(_w, "_side", None)
             if _side is None:
+                _lk = getattr(_w, "b_lock", None)
+                try:
+                    _side = _lk.parentWidget() if _lk is not None else None
+                except Exception:
+                    _side = None
+            if _side is None:
+                _log("side dbg %s | no side widget" % (_w.windowTitle(),))
                 continue
             _lay = _side.layout()
             _parts = ["side=%dx%d" % (_side.width(), _side.height())]
