@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cp"
+FLOW_VER = "2026-12-23cq"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2139,7 +2139,7 @@ def _mh_play_x(a, cx, cy):
 
 def _mh_script_btn_click(w, action):
     """点脚本悬浮窗：收起状态先点悬浮球呼出，再点 ▶（停止走长按）。"""
-    _log("script btn click %s" % action)
+    _log("script btn click %s v=cq" % action)
     try:
         q, a = _mh_shot_arr(w)
         if a is None:
