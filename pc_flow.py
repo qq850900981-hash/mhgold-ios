@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23n"
+FLOW_VER = "2026-12-23o"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1188,6 +1188,7 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
 
 _RISK_TXT_WORDS = ("存在被盗风险", "通过修改密码", "反馈登录问题", "需要进行安全验证",
                    "为保障您的账号安全")
+_SV_TXT_CACHE = {"key": None, "t": 0.0, "txt": ""}
 
 
 def _is_safe_verify_risk_page(q):
@@ -1196,17 +1197,43 @@ def _is_safe_verify_risk_page(q):
     try:
         if q is None:
             return False
-        try:
-            items = _ocr_region_q(q, 0.02, 0.26, 0.78, 0.64)
-        except Exception:
-            items = []
-        txt = "".join(str(it.get("text") or "") for it in (items or []))
-        txt = txt.replace(" ", "").replace("　", "")
+        txt = _sv_ocr_union(q)
         if not txt:
             return False
         if ("安全验证" in txt) and any(wd in txt for wd in _RISK_TXT_WORDS):
             return True
         return any(wd in txt for wd in ("存在被盗风险", "通过修改密码", "反馈登录问题"))
+    except Exception:
+        return False
+
+
+def _sv_ocr_union(q):
+    """安全验证判据用的整块 OCR：按截图缓存 4 秒，避免每次界面判断都重跑 OCR（多开会卡）。"""
+    try:
+        try:
+            k = int(q.cacheKey())
+        except Exception:
+            k = id(q)
+        now = _time.monotonic()
+        if _SV_TXT_CACHE.get("key") == k and now - float(_SV_TXT_CACHE.get("t") or 0) < 4.0:
+            return str(_SV_TXT_CACHE.get("txt") or "")
+        items = []
+        try:
+            items = _ocr_region_q(q, 0.02, 0.22, 0.80, 0.66)
+        except Exception:
+            items = []
+        txt = "".join(str(it.get("text") or "") for it in (items or []))
+        txt = txt.replace(" ", "").replace("　", "")
+        _SV_TXT_CACHE.update({"key": k, "t": now, "txt": txt})
+        return txt
+    except Exception:
+        return ""
+
+
+def _sv_blue_btn(q):
+    """这一页下部有没有大蓝按钮（「下一步」）：便宜门槛，先挡住绝大多数正常页。"""
+    try:
+        return _screen_kind_count(q, 0.26, 0.76, 0.55, 0.69, "blue", 2) >= 900
     except Exception:
         return False
 
@@ -1218,12 +1245,7 @@ def _is_safe_verify_phone_page(q):
     try:
         if q is None:
             return False
-        try:
-            items = _ocr_region_q(q, 0.05, 0.22, 0.80, 0.50)
-        except Exception:
-            items = []
-        txt = "".join(str(it.get("text") or "") for it in (items or []))
-        txt = txt.replace(" ", "").replace("　", "")
+        txt = _sv_ocr_union(q)
         if not txt:
             return False
         if ("任意手机" in txt) or ("进行安全验证" in txt):
@@ -1260,13 +1282,22 @@ except NameError:
 
 def _ocr_login_state_q(img):
     """界面识别：安全验证（任意手机验证页 / 被盗风险页 / 账号风险页）优先判成 safe_verify，
-    避免被手机号登录页/其他登录页抢走，从而傻乎乎继续点「网易邮箱」登录。"""
+    避免被手机号登录页/其他登录页抢走，从而傻乎乎继续点「网易邮箱」登录。
+    正常页面不加跑 OCR（多开时省时间，不然助手像卡死）。"""
     try:
-        if _is_safe_verify_page(img) or _is_account_risk_page(img):
-            return "safe_verify"
+        st0 = _ocr_login_state_q_orig(img)
+    except Exception:
+        st0 = "unknown"
+    # 邮箱密码页/标题页/用户中心/游戏内这些不会再被安全验证页冒充，直接返回
+    if st0 in ("email_pw", "title", "user_center", "settings", "logout_confirm", "in_game", "menu"):
+        return st0
+    try:
+        if _sv_blue_btn(img) or st0 in ("unknown", "tips", "quick_login", "other_login", "phone_login"):
+            if _is_safe_verify_page(img) or _is_account_risk_page(img):
+                return "safe_verify"
     except Exception:
         pass
-    return _ocr_login_state_q_orig(img)
+    return st0
 
 
 
