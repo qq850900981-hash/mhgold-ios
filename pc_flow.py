@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23i"
+FLOW_VER = "2026-12-23j"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -853,6 +853,335 @@ def _flow_rt_sync_now(w=None):
         pass
     return ok, msg
 
+
+
+# ==================== 异常清理：安全验证界面点关闭后继续 ====================
+def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
+    """账号未成功进入游戏（人脸识别/温馨提示/超时等）后的异常清理流程（放慢节奏，每步先确认画面）：
+    人脸弹窗点「暂不」→ 耐心等温馨提示出现并点「我知道了」→ 回标题页点右上角「用户」→
+    点「切换账号」到账号登录界面后立即结束。
+    注意：这里只切换到账号登录界面，禁止继续执行登录下一账号的流程；
+    由调用方先把当前账号移入 WPS「盒子无效」，再开始下一账号的登录。"""
+    def _st(s):
+        _log("invalid[%s] %s" % (acct, s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    _stop_logged = [False]
+
+    def _stop():
+        if stop_fn is not None and stop_fn():
+            if not _stop_logged[0]:
+                _stop_logged[0] = True
+                _st("已停止")
+            return True
+        return False
+
+    def _shot():
+        return _dev_shot_image(w)
+
+    def _q(img):
+        from PySide6.QtGui import QImage
+        if img.format() != QImage.Format_RGB888:
+            img = img.convertToFormat(QImage.Format_RGB888)
+        return img
+
+    def _tapf(fx, fy):
+        img = _shot()
+        if img is not None:
+            sw, sh = img.width(), img.height()
+        else:
+            sw, sh = 736, 414
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.15)
+
+    def _wait_state(pred, timeout=3.0):
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < timeout:
+            if _stop():
+                return None
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                try:
+                    if pred(q):
+                        return q
+                except Exception:
+                    pass
+            _time.sleep(0.3)
+        return None
+
+    def _is_title(q):
+        return _ocr_find_login_game_btn_rgb(q) is not None
+
+    def _is_tips(q):
+        return _ocr_is_tips_q(q)
+
+    def _tips_btn(q):
+        img = None
+        res = _ocr_find_modal_red_btn_rgb(q)
+        if res is None:
+            res = _ocr_wide_red_btn(_ocr_find_send_btn_rgb(q))
+        if res is None:
+            return None
+        (cx, cy), _box = res
+        return (float(cx) / max(1, q.width()), float(cy) / max(1, q.height()))
+
+    try:
+        # 1) 耐心等人脸识别验证弹窗 / 温馨提示 / 标题页出现（最多 10 秒）
+        first_kind = None
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 10.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                # 「当前设备有风险」：设备问题，第一步就停，别进后续清理
+                if _is_device_risk_page(q):
+                    _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                    return False
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    first_kind = "face"
+                    break
+                if _is_tips(q):
+                    first_kind = "tips"
+                    break
+                if _is_safe_verify_page(q):
+                    first_kind = "safe_verify"
+                    break
+                if _is_title(q):
+                    first_kind = "title"
+                    break
+                # 识别到已在账号登录页/用户中心：前面的步骤已做过，直接从当前界面往下续做
+                if _ocr_is_switched_login(q) or _ocr_is_user_center_q(q):
+                    first_kind = "login"
+                    break
+            _time.sleep(0.3)
+        if first_kind is None:
+            _st("未识别人脸验证弹窗或温馨提示画面，已停止")
+            return False
+
+        # 1.5) 停在「安全验证」（请输入任意手机进行安全验证）：点左上角关闭，然后继续流程
+        if first_kind == "safe_verify":
+            _st("识别到「安全验证」界面，点击左上角关闭，继续流程")
+            ok_sv = False
+            try:
+                ok_sv = _safe_verify_invalid_flow(w, stop_fn=_stop, status_fn=_st, acct=acct)
+            except Exception as e:
+                _st("安全验证关闭出错：%s" % str(e)[:40])
+            if _stop():
+                return False
+            if ok_sv:
+                _st("安全验证已关闭，继续流程")
+                return True
+            for _i in range(3):
+                img = _shot()
+                if img is None:
+                    break
+                q = _q(img)
+                if not (_is_safe_verify_page(q) or _is_account_risk_page(q)):
+                    _st("安全验证已关闭，继续流程")
+                    return True
+                pos = None
+                try:
+                    pos = _topleft_close_pos(q)
+                except Exception:
+                    pos = None
+                if pos is None:
+                    pos = (0.085, 0.058)
+                _st("安全验证：点左上角关闭%s" % ("" if _i == 0 else "（补点）"))
+                _tapf(pos[0], pos[1])
+                _time.sleep(1.4)
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                if not (_is_safe_verify_page(q) or _is_account_risk_page(q)):
+                    _st("安全验证已关闭，继续流程")
+                    return True
+            _st("安全验证界面关不掉，已停止")
+            return False
+
+        # 2) 人脸识别验证弹窗：慢一点，先等弹窗稳定，再点右侧灰色「暂不」
+        if first_kind == "face":
+            _st("人脸验证：等待弹窗稳定…")
+            _time.sleep(0.9)
+            if _stop():
+                return False
+            for attempt in range(3):
+                if _stop():
+                    return False
+                img = _shot()
+                if img is None:
+                    _time.sleep(0.5)
+                    continue
+                q = _q(img)
+                gi = _ocr_find_green_btn_rgb(q)
+                if gi is None:
+                    break
+                gx, gy = gi[0]
+                fy = max(0.50, min(0.90, float(gy) / max(1, img.height())))
+                _st("人脸验证：点暂不" if attempt == 0 else "人脸验证：暂不未点中，重试")
+                _time.sleep(0.6)
+                _tapf(0.674, fy)
+                _st("人脸验证：已点暂不，慢慢等待温馨提示出现…")
+                # 温馨提示可能延迟几秒才弹出：这里给足 12 秒，绝不急着判失败
+                q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq) or _ocr_is_user_center_q(qq),
+                                 12.0)
+                if q2 is not None:
+                    break
+                img2 = _shot()
+                if img2 is not None and _ocr_find_green_btn_rgb(_q(img2)) is not None:
+                    _st("人脸验证：暂不未生效，等 1.5 秒后重试")
+                    _time.sleep(1.5)
+                    continue
+                break
+            # 点完暂不后若人脸弹窗还在，先给一次额外慢等，仍不消失才停止
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    _st("人脸验证：弹窗仍在，继续慢等温馨提示…")
+                    q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq)
+                                     or _ocr_is_user_center_q(qq), 6.0)
+                    if q2 is None:
+                        _st("人脸验证弹窗未关闭，已停止")
+                        return False
+        if _stop():
+            return False
+
+        # 3) 温馨提示弹窗：可能连续弹多个（普通温馨提示 + 防沉迷温馨提示），逐个点「我知道了」，
+        #    每次点完重新识别，直到真正稳定停在标题页/用户中心/账号登录页
+        if first_kind == "face":
+            _st("等待温馨提示弹窗…")
+        tips_clicked = 0
+        arrived_title = False
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 60.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is None:
+                _time.sleep(0.35)
+                continue
+            q = _q(img)
+            # 先认「当前设备有风险」：这是设备问题，直接停，绝不走温馨提示/异常账号那套
+            if _is_device_risk_page(q):
+                _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                return False
+            if _is_tips(q):
+                tips_btn = _tips_btn(q)
+                if tips_btn is not None:
+                    tips_clicked += 1
+                    _st("温馨提示：点我知道了" if tips_clicked == 1
+                        else "又弹出一个温馨提示（第%d个）：点我知道了" % tips_clicked)
+                    _time.sleep(0.8 if tips_clicked == 1 else 0.5)  # 放慢：看清弹窗再点
+                    _tapf(tips_btn[0], tips_btn[1])
+                    _st("温馨提示：已点我知道了，等待弹窗关闭/下一个提示…")
+                    _time.sleep(1.0)
+                    continue
+            if _ocr_is_user_center_q(q) or _ocr_is_switched_login(q):
+                arrived_title = True
+                break
+            if _is_title(q):
+                # 标题页要稳定：刚点完温馨提示，等 0.9 秒看会不会又弹一个提示
+                _time.sleep(0.9)
+                img2 = _shot()
+                q2 = _q(img2) if img2 is not None else None
+                if q2 is not None and (_is_tips(q2) or _is_device_risk_page(q2)):
+                    continue
+                arrived_title = True
+                break
+            _time.sleep(0.3)
+        if not arrived_title:
+            _st("温馨提示未关闭，已停止" if tips_clicked else "未识别到温馨提示，已停止")
+            return False
+        if tips_clicked:
+            _st("温馨提示已关闭（共点了%d个）" % tips_clicked)
+        if _stop():
+            return False
+
+        # 4) 回标题页后，慢一点：点右上角「用户」→ 打开用户中心（或直接弹出账号登录框）
+        _time.sleep(0.9)
+        img = _shot()
+        q = _q(img) if img is not None else None
+        if q is None:
+            _st("读取画面失败，已停止")
+            return False
+        if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+            if not _is_title(q):
+                q = _wait_state(lambda qq: _is_title(qq) or _ocr_is_user_center_q(qq)
+                                or _ocr_is_switched_login(qq), 5.0)
+                if q is None:
+                    _st("未回到标题页，无法打开用户中心，已停止")
+                    return False
+            if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+                opened = None
+                for attempt in range(3):
+                    if _stop():
+                        return False
+                    _st("标题页：点右上角用户" if attempt == 0 else "用户中心/登录框：未打开，重试点用户")
+                    _time.sleep(0.6)
+                    _tapf(0.943, 0.082)
+                    opened = _wait_state(lambda qq: _ocr_is_user_center_q(qq)
+                                         or _ocr_is_switched_login(qq), 4.0)
+                    if opened is not None:
+                        break
+                if opened is None:
+                    _st("未打开用户中心或账号登录框，已停止")
+                    return False
+                q = opened
+        if _stop():
+            return False
+
+        # 4.5) 用户中心页：先识别红色「易」图标后面显示的账号，识别完直接移入 WPS「盒子无效」，再继续后面的切换账号流程
+        try:
+            if _ocr_is_user_center_q(q):
+                _uc_acct = _user_center_ocr_account(q)
+                if _uc_acct:
+                    _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct)
+                    _uc_ok, _uc_msg = _wps_move_account_invalid(_uc_acct)
+                    if _uc_ok:
+                        _uc_invalid_remember(w, _uc_acct)
+                        _st("用户中心：账号 %s 已直接移入「盒子无效」%s" % (
+                            _uc_acct, ("（%s）" % _uc_msg) if _uc_msg else ""))
+                    else:
+                        _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct, _uc_msg))
+                else:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+        except Exception as _e_uc:
+            _log("invalid flow user center step err %r" % (_e_uc,))
+        if _stop():
+            return False
+
+        # 5) 用户中心：慢一点，点「切换账号」，确认进入账号登录界面后立即停止本流程
+        if not _ocr_is_switched_login(q):
+            _st("用户中心：点切换账号")
+            _time.sleep(0.7)
+            switched = None
+            for attempt in range(3):
+                if _stop():
+                    return False
+                if attempt > 0:
+                    _st("用户中心：切换账号未进入登录界面，重试")
+                    _time.sleep(0.9)
+                _tapf(0.764, 0.316)
+                switched = _wait_state(_ocr_is_switched_login, 5.0)
+                if switched is not None:
+                    break
+            if switched is None:
+                _st("未进入账号登录界面，已停止")
+                return False
+        _st("已切换到账号登录界面（等待移入盒子无效，再登录下一账号）")
+        _time.sleep(0.5)
+        return not _stop()
+    except Exception as e:
+        _log("invalid flow err %r" % (e,))
+        _st("异常清号流程出错：%s" % str(e)[:40])
+        return False
 
 
 # ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
