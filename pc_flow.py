@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23az"
+FLOW_VER = "2026-12-23ba"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1286,6 +1286,7 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
 
 
 def _clean_account_list(w, stop_fn=None, status_fn=None):
+    _CLEAN_DIAG = True
     """清理账号列表：删除不在当前设备后台「换号数据」中的登录记录。
     从当前界面开始（已记账号登录页→点账号右侧箭头展开列表）→ 上滑到列表底部点「删除记录」
     → 上滑逐屏识别，后台换号数据里没有的账号点红色减号→确认删除 → 删完点「完成」→ 点右上角 ✕ 关闭。"""
@@ -1350,6 +1351,50 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             if not _stop():
                 _st("清理失败：未进入删除记录模式")
             return False
+
+        if _CLEAN_DIAG:
+            def _dbg(tag, img):
+                if img is None:
+                    _log("cdbg %s img=None" % tag)
+                    return
+                try:
+                    img.save(r"C:\wxsniff\clean_dbg_%s.png" % tag)
+                except Exception:
+                    pass
+                try:
+                    rows = _aux_ocr_q(img) or []
+                    for _d in sorted(rows, key=lambda z: float(z.get("fy") or 0)):
+                        _log("cdbg %s txt=%r fx=%.2f fy=%.2f sc=%.2f" % (
+                            tag, str(_d.get("text"))[:44], float(_d.get("fx") or 0),
+                            float(_d.get("fy") or 0), float(_d.get("score") or 0)))
+                except Exception as e:
+                    _log("cdbg err %r" % (e,))
+            _st("清理诊断：抓取删除模式画面（本轮不删）")
+            _dbg("a", q)
+            _swipe_screen_frac(w, 0.50, 0.25, 0.50, 0.85, dur=0.10)
+            _time.sleep(0.9)
+            _dbg("b", _clean_q(w))
+            _swipe_screen_frac(w, 0.50, 0.85, 0.50, 0.25, dur=0.10)
+            _time.sleep(0.9)
+            _dbg("c", _clean_q(w))
+            _swipe_screen_frac(w, 0.30, 0.30, 0.30, 0.80, dur=0.90, hold=0.25)
+            _time.sleep(0.7)
+            _dbg("d", _clean_q(w))
+            _swipe_screen_frac(w, 0.42, 0.86, 0.42, 0.26, dur=0.10)
+            _time.sleep(0.8)
+            _dbg("e", _clean_q(w))
+            _st("清理诊断完成，退出")
+            q9 = _clean_q(w)
+            if q9 is not None:
+                try:
+                    _clean_tap_norm(w, 0.500, 0.765, q9)
+                    _time.sleep(0.9)
+                    q8 = _clean_q(w)
+                    if q8 is not None and _ocr_login_state_q(q8) != "title":
+                        _clean_tap_norm(w, 0.702, 0.264, q8)
+                except Exception:
+                    pass
+            return True
 
         deleted = [0, []]
         fails = {}
