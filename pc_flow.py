@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cx"
+FLOW_VER = "2026-12-23cy"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2098,70 +2098,82 @@ def _mh_pick_play(blocks):
 
 
 def _mh_icons(a, cx, cy):
-    """悬浮球右侧那排图标（停止/设置/暂停）的中心 x 列表；不像一排等间距图标就返回空。"""
+    """悬浮球右侧那排图标（停止/设置/暂停）：返回 (中心x列表, 图标y) ；不像一排等间距图标就返回 ([], None)。"""
     try:
         H, W = a.shape[0], a.shape[1]
-        y0 = max(0, int(cy - 13))
-        y1 = min(H, int(cy + 14))
-        x0 = max(0, int(cx + 40))
-        x1 = min(W, int(cx + 460))
-        if x1 - x0 < 40 or y1 - y0 < 8:
-            return []
-        sub = a[y0:y1, x0:x1]
-        white = ((sub[:, :, 0] > 195) & (sub[:, :, 1] > 195) & (sub[:, :, 2] > 195))
-        col = white.sum(axis=0)
-        runs = []
-        s = None
-        for i, v in enumerate(col):
-            if v >= 5:
-                if s is None:
-                    s = i
-            else:
-                if s is not None:
-                    runs.append((s, i))
-                    s = None
-        if s is not None:
-            runs.append((s, len(col)))
-        merged = []
-        for s, e in runs:
-            if merged and s - merged[-1][1] <= 8:
-                merged[-1] = (merged[-1][0], e)
-            else:
-                merged.append((s, e))
-        cands = [x0 + (s + e) / 2.0 for s, e in merged if 2 <= (e - s) <= 62]
-        _log("icons cx=%d cy=%d runs=%r cands=%r" % (
-            cx, cy, [(x0 + aa, x0 + bb) for aa, bb in merged], [round(c, 0) for c in cands]))
-        W = float(W)
-        best = []
-        for i in range(len(cands)):
-            d0 = cands[i] - cx
-            if not (0.040 * W <= d0 <= 0.115 * W):
+        Wf = float(W)
+        x0 = max(0, int(cx + 0.030 * Wf))
+        x1 = min(W, int(cx + 0.46 * Wf))
+        if x1 - x0 < 40:
+            return [], None
+        best = None
+        for dy in (-32, -26, -20, -14, -8, 0, 8, 14, 20):
+            yc = int(cy + dy)
+            y0 = max(0, yc - 8)
+            y1 = min(H, yc + 8)
+            if y1 - y0 < 8:
                 continue
-            chain = [cands[i]]
-            for c in cands[i + 1:]:
-                d = c - chain[-1]
-                if 0.045 * W <= d <= 0.105 * W:
-                    chain.append(c)
-                elif d > 0.11 * W:
-                    break
-            if len(chain) > len(best):
-                best = chain
-        if len(best) >= 2:
-            step = (best[-1] - best[0]) / float(len(best) - 1)
-            while len(best) < 3 and best[-1] + step < W - 2:
-                best.append(best[-1] + step)
-            _log("icons chain=%r step=%.1f" % ([round(c, 0) for c in best], step))
-            return best
-        return []
+            sub = a[y0:y1, x0:x1]
+            white = ((sub[:, :, 0] > 195) & (sub[:, :, 1] > 195) & (sub[:, :, 2] > 195))
+            col = white.sum(axis=0)
+            runs = []
+            s = None
+            for i, v in enumerate(col):
+                if v >= 4:
+                    if s is None:
+                        s = i
+                else:
+                    if s is not None:
+                        runs.append((s, i))
+                        s = None
+            if s is not None:
+                runs.append((s, len(col)))
+            merged = []
+            for s, e in runs:
+                if merged and s - merged[-1][1] <= 8:
+                    merged[-1] = (merged[-1][0], e)
+                else:
+                    merged.append((s, e))
+            cands = [x0 + (s + e) / 2.0 for s, e in merged if 2 <= (e - s) <= 62]
+            chain = []
+            for i in range(len(cands)):
+                d0 = cands[i] - cx
+                if not (0.036 * Wf <= d0 <= 0.120 * Wf):
+                    continue
+                one = [cands[i]]
+                for c in cands[i + 1:]:
+                    d = c - one[-1]
+                    if 0.042 * Wf <= d <= 0.108 * Wf:
+                        one.append(c)
+                    elif d > 0.11 * Wf:
+                        break
+                if len(one) > len(chain):
+                    chain = one
+            _log("icons dy=%d cx=%d runs=%r chain=%r" % (
+                dy, cx, [(x0 + aa, x0 + bb) for aa, bb in merged],
+                [round(c, 0) for c in chain]))
+            if len(chain) >= 2:
+                score = len(chain) * 100 - abs(dy)
+                if best is None or score > best[0]:
+                    best = (score, chain, yc)
+        if best is None:
+            return [], None
+        chain = best[1]
+        step = (chain[-1] - chain[0]) / float(len(chain) - 1)
+        while len(chain) < 3 and chain[-1] + step < Wf - 2:
+            chain.append(chain[-1] + step)
+        _log("icons OK chain=%r step=%.1f y=%d" % (
+            [round(c, 0) for c in chain], step, best[2]))
+        return chain, best[2]
     except Exception:
-        return []
+        return [], None
 
 
 def _mh_play_x(a, cx, cy, idx=1):
     """返回这排图标里第 idx 个的位置；认不出整排返回 None（调用方负责先点球呼出）。"""
-    icons = _mh_icons(a, cx, cy)
-    if len(icons) >= idx:
-        return (icons[idx - 1], cy)
+    icons, iy = _mh_icons(a, cx, cy)
+    if iy is not None and len(icons) >= idx:
+        return (icons[idx - 1], float(iy))
     return None
 
 
