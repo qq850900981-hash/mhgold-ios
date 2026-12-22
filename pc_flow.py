@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cy"
+FLOW_VER = "2026-12-23cz"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2143,7 +2143,7 @@ def _mh_icons(a, cx, cy):
                 one = [cands[i]]
                 for c in cands[i + 1:]:
                     d = c - one[-1]
-                    if 0.042 * Wf <= d <= 0.108 * Wf:
+                    if 0.042 * Wf <= d <= 0.108 * Wf and len(one) < 3:
                         one.append(c)
                     elif d > 0.11 * Wf:
                         break
