@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bj"
+FLOW_VER = "2026-12-23bk"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1976,6 +1976,15 @@ try:
             return _mh_orig_scan()
 
         _scan._mh_script_wrapped = True
+    _T0 = globals().get("_T")
+    _tm = _T0.get("timer") if isinstance(_T0, dict) else None
+    if _tm is not None:
+        try:
+            _tm.timeout.disconnect()
+        except Exception:
+            pass
+        _tm.timeout.connect(globals().get("_scan"))
+        _log("script btns: scan timer rebound")
 except Exception as _e0:
     _log("script btns wrap err %r" % (_e0,))
 
