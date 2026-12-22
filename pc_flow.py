@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23df"
+FLOW_VER = "2026-12-23dg"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2148,7 +2148,7 @@ def _mh_icons(a, cx, cy):
                 xx0 = max(0, int(x) - 9); xx1 = min(W, int(x) + 10)
                 yy0 = max(0, int(y) - 9); yy1 = min(H, int(y) + 10)
                 reg = _teal[yy0:yy1, xx0:xx1]
-                return reg.size > 0 and float(reg.mean()) > 0.25
+                return reg.size > 0 and float(reg.mean()) > 0.06
             except Exception:
                 return False
 
@@ -2316,7 +2316,9 @@ def _mh_script_btn_click(w, action):
                 except Exception:
                     pass
                 b2 = _mh_find_ball(a2)
-                if b2 is None or b2["score"] < 1.0:
+                # 呼出后球不会动：重识别偏太远就沿用一个球位置（否则会把图标里的白块当球）
+                if b2 is None or b2["score"] < 1.0 or (
+                        abs(b2["px"] - ball["px"]) + abs(b2["py"] - ball["py"]) > 40):
                     b2 = ball
                 cx, cy = b2["px"], b2["py"]
                 q = q2
