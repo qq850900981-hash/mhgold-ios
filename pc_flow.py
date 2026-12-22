@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23o"
+FLOW_VER = "2026-12-23p"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1697,6 +1697,76 @@ def _mh_unstick_modal(tag=""):
         return fixed
     except Exception:
         return 0
+
+
+
+# ==================== 卡死看门狗 ====================
+
+_FLOW_BEAT = {"started": False}
+
+
+def _dev_shot_image(w):
+    """取设备截图（原函数），顺手打一个「这台窗口还在跑」的心跳，给看门狗用。"""
+    try:
+        w._flow_beat = _time.time()
+    except Exception:
+        pass
+    return _dev_shot_image_orig(w)
+
+
+def _flow_watchdog_start():
+    """后台看门狗：某个窗口标着「连登/登录中」但 75 秒毫无动作（线程卡死），
+    就清掉运行标记，让窗口能关、按钮能点；不碰其它正常跑着的窗口。"""
+    if _FLOW_BEAT.get("started"):
+        return
+    _FLOW_BEAT["started"] = True
+
+    def _loop():
+        while True:
+            try:
+                _time.sleep(8.0)
+                from PySide6.QtWidgets import QApplication as _QApp
+                app = _QApp.instance()
+                if app is None:
+                    continue
+                now = _time.time()
+                for w in list(app.topLevelWidgets()):
+                    try:
+                        busy = bool(getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False))
+                        if not busy:
+                            continue
+                        beat = float(getattr(w, "_flow_beat", 0.0) or 0.0)
+                        if not beat:
+                            continue
+                        if now - beat < 75.0:
+                            continue
+                        w._mh_lian_running = False
+                        w._mh_pasting = False
+                        w._mh_lian_paused = False
+                        _log("flow watchdog unlock dev=%s idle=%.0fs（卡死自动解锁运行标记）"
+                             % (_live_dev_no(w), now - beat))
+                        try:
+                            _lian_sync_window(w)
+                        except Exception:
+                            pass
+                    except Exception:
+                        continue
+            except Exception as e:
+                _log("flow watchdog err %r" % (e,))
+
+    try:
+        _th.Thread(target=_loop, daemon=True, name="flow_wd").start()
+        _log("flow watchdog started")
+    except Exception as e:
+        _log("flow watchdog start err %r" % (e,))
+
+
+try:
+    _dev_shot_image_orig
+except NameError:
+    _dev_shot_image_orig = _dev_shot_image
+
+_flow_watchdog_start()
 
 
 
