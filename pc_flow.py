@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23de"
+FLOW_VER = "2026-12-23df"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2139,6 +2139,19 @@ def _mh_icons(a, cx, cy):
     try:
         H, W = a.shape[0], a.shape[1]
         Wf = float(W)
+        # 球本身是青绿底，剔除它，别把球当成第 3 个图标
+        _rr, _gg, _bb = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+        _teal = (_gg > 85) & ((_gg - _rr) > 20) & ((_gg - _bb) > -5) & (_bb > 60) & (_rr < 130)
+
+        def _is_ball_pt(x, y):
+            try:
+                xx0 = max(0, int(x) - 9); xx1 = min(W, int(x) + 10)
+                yy0 = max(0, int(y) - 9); yy1 = min(H, int(y) + 10)
+                reg = _teal[yy0:yy1, xx0:xx1]
+                return reg.size > 0 and float(reg.mean()) > 0.25
+            except Exception:
+                return False
+
         band = 13
         dmin = max(28.0, 0.038 * Wf)
         dmax = max(90.0, 0.125 * Wf)
@@ -2170,6 +2183,8 @@ def _mh_icons(a, cx, cy):
                     for s, e in runs:
                         if 2 <= (e - s) <= 62:
                             x = x0 + (s + e) / 2.0
+                            if _is_ball_pt(x, cy):
+                                continue
                             cands.append((x, float(cy)))
                     if sign < 0:
                         cands = cands[::-1]
@@ -2195,6 +2210,8 @@ def _mh_icons(a, cx, cy):
                     for s, e in runs:
                         if 2 <= (e - s) <= 62:
                             y = y0 + (s + e) / 2.0
+                            if _is_ball_pt(cx, y):
+                                continue
                             cands.append((float(cx), y))
                     if sign < 0:
                         cands = cands[::-1]
