@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ci"
+FLOW_VER = "2026-12-23cj"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2246,6 +2246,19 @@ def _mh_place_script_btns(w):
             b.show()
         except Exception:
             pass
+    try:
+        if not globals().get("_MH_PLACE_LOGGED"):
+            globals()["_MH_PLACE_LOGGED"] = True
+            _b0 = getattr(w, "b_script_start", None)
+            _log("place dbg w=%r side=%r sideGeo=%r btn0=%r p=%r vis=%r en=%r" % (
+                type(w).__name__, type(side).__name__,
+                side.geometry() if side is not None else None,
+                _b0.geometry() if _b0 is not None else None,
+                type(_b0.parentWidget()).__name__ if _b0 is not None else None,
+                _b0.isVisible() if _b0 is not None else None,
+                _b0.isEnabled() if _b0 is not None else None))
+    except Exception:
+        pass
 
 
 def _mh_ensure_script_btns():
