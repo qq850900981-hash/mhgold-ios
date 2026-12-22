@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23an"
+FLOW_VER = "2026-12-23ao"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1453,16 +1453,17 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 stable = 0
                 prev_sig = None
                 continue
-            sig = (tuple(e[0] for e in entries), _clean_img_sig(q))
+            sig = tuple(e[0] for e in entries)
             if sig == prev_sig:
                 stable += 1
                 if stable >= 2:
+                    _st("清理：已到列表最上方，全部核对完")
                     break
             else:
                 stable = 0
                 prev_sig = sig
-            # 往上翻：手指自上往下滑，列表往顶部回滚（滑大一点，少翻几屏）
-            _swipe_screen_frac(w, 0.50, 0.28, 0.50, 0.78, dur=0.30)
+            # 往上翻：手指在列表区域内自上往下滑，列表往顶部回滚
+            _swipe_screen_frac(w, 0.50, 0.45, 0.50, 0.80, dur=0.30)
             _time.sleep(0.30)
 
         if _stop():
