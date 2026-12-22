@@ -8,8 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dn"
-_MH_DEBUG_TAP = [(658,27)]
+FLOW_VER = "2026-12-23dp"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2630,6 +2629,38 @@ def _mh_script_tick():
         _mh_ensure_script_btns()
     except Exception:
         pass
+    try:
+        # 调试通道：C:\wxsniff\tap_req.json 写 [[x,y],...]，tick 里依次点一次后删掉该文件
+        import os as _os9
+        import json as _js9
+        _rq9 = r"C:\wxsniff\tap_req.json"
+        if _os9.path.exists(_rq9):
+            _pts9 = None
+            try:
+                with open(_rq9, "r", encoding="utf-8") as _f9:
+                    _pts9 = _js9.load(_f9)
+            finally:
+                try:
+                    _os9.remove(_rq9)
+                except Exception:
+                    pass
+            if _pts9:
+                from PySide6.QtWidgets import QApplication as _QA9
+                _ap9 = _QA9.instance()
+                _tg9 = None
+                for _w9 in (_ap9.topLevelWidgets() if _ap9 is not None else []):
+                    if getattr(_w9, "canvas", None) is not None and _w9.isVisible():
+                        _tg9 = _w9
+                        break
+                if _tg9 is not None:
+                    _q9, _a9 = _mh_shot_arr(_tg9)
+                    if _q9 is not None:
+                        for _p9 in _pts9:
+                            _mh_tap_px(_tg9, _q9, float(_p9[0]), float(_p9[1]), 0.08)
+                            _time.sleep(0.7)
+                        _log("dbg req tap %r" % (_pts9,))
+    except Exception as _e9:
+        _log("dbg req err %r" % (_e9,))
     try:
         # 热载入换了实现后，按钮的 clicked 必须重连一次，否则还指向旧命名空间里的老函数
         from PySide6.QtWidgets import QApplication, QPushButton
