@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23p"
+FLOW_VER = "2026-12-23q"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1737,6 +1737,8 @@ def _flow_watchdog_start():
                             continue
                         beat = float(getattr(w, "_flow_beat", 0.0) or 0.0)
                         if not beat:
+                            # 第一次看到它就记个起点，75 秒后还没动作就解锁
+                            w._flow_beat = now
                             continue
                         if now - beat < 75.0:
                             continue
