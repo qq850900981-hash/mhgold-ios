@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23v"
+FLOW_VER = "2026-12-23w"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1688,6 +1688,28 @@ def _mh_unstick_modal(tag=""):
                     fixed += 1
             except Exception:
                 continue
+        # 没有可见模态框但窗口还是被 Windows 禁用（模态残留）→ 强制 EnableWindow，避免整个程序点不动
+        try:
+            import ctypes as _ct_w
+            _u32 = _ct_w.windll.user32
+            _pid_w = _ct_w.windll.kernel32.GetCurrentProcessId()
+            _healed = [0]
+            def _en_cb(h_, l_):
+                try:
+                    _p_ = _ct_w.c_ulong(0)
+                    _u32.GetWindowThreadProcessId(h_, _ct_w.byref(_p_))
+                    if _p_.value == _pid_w and _u32.IsWindowVisible(h_) and not _u32.IsWindowEnabled(h_):
+                        _u32.EnableWindow(h_, True)
+                        _healed[0] += 1
+                except Exception:
+                    pass
+                return 1
+            _CB = _ct_w.WINFUNCTYPE(_ct_w.c_int, _ct_w.c_void_p, _ct_w.c_void_p)
+            _u32.EnumWindows(_CB(_en_cb), 0)
+            if _healed[0]:
+                _log("ui re-enable windows=%d %s" % (_healed[0], tag))
+        except Exception:
+            pass
         if fixed or closed:
             _log("unstick modal fixed=%d closed=%d %s" % (fixed, closed, tag))
             try:
