@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23af"
+FLOW_VER = "2026-12-23ag"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2885,13 +2885,11 @@ def _role_dlg_frame_patch():
 _role_dlg_frame_patch()
 
 
-# ==================== 步骤日志实时刷新 v2 ====================
+# ==================== 步骤日志实时刷新 ====================
 try:
     _lian_sync_window_orig
 except NameError:
     _lian_sync_window_orig = _lian_sync_window
-
-_LOGSYNC = {"n": 0, "last": 0.0, "hits": 0}
 
 
 def _lian_sync_window(w):
@@ -2904,27 +2902,19 @@ def _lian_sync_window(w):
         panel = getattr(w, "b_lian_panel", None)
         if box is None:
             return
-        _LOGSYNC["n"] += 1
-        if _LOGSYNC["n"] % 125 == 1:
-            _log("logsync tick n=%d vis=%s" % (_LOGSYNC["n"], box.isVisible()))
         if panel is not None and panel.isVisible():
             try:
                 avail = int(panel.height()) - int(box.y()) - 4
                 if avail > 70 and abs(int(box.height()) - avail) > 2:
                     box.setFixedHeight(avail)
-                    _log("logsync box h=%d -> %d" % (int(box.height()), avail))
             except Exception:
                 pass
         if box.isVisible():
             sb = box.verticalScrollBar()
-            v, mx = int(sb.value()), int(sb.maximum())
-            if v != mx:
-                sb.setValue(mx)
-                _LOGSYNC["hits"] += 1
-                if _LOGSYNC["hits"] % 40 == 1:
-                    _log("logsync scroll %d->%d" % (v, mx))
-    except Exception as _e:
-        _log("logsync err %r" % (_e,))
+            if int(sb.value()) != int(sb.maximum()):
+                sb.setValue(sb.maximum())
+    except Exception:
+        pass
 
 
 
