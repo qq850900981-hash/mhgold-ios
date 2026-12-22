@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ce"
+FLOW_VER = "2026-12-23cf"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2114,6 +2114,7 @@ def _mh_play_x(a, cx, cy):
                     s = None
         if s is not None:
             runs.append((s, len(col)))
+        _log("playx cx=%d cy=%d runs=%r" % (cx, cy, [(x0 + a, x0 + b) for a, b in runs]))
         for s, e in runs:
             wd = e - s
             if 6 <= wd <= 55:
@@ -2146,6 +2147,7 @@ def _mh_script_btn_click(w, action):
                 if a2 is not None:
                     try:
                         q2.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+                        q2.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_exp.png")
                     except Exception:
                         pass
                     b2 = _mh_find_ball(a2)
