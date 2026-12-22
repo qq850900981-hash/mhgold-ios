@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23k"
+FLOW_VER = "2026-12-23l"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1211,6 +1211,28 @@ def _is_safe_verify_risk_page(q):
         return False
 
 
+def _is_safe_verify_phone_page(q):
+    """「安全验证：请输入任意手机进行安全验证 + 输入框 + 下一步」这一页：
+    长得跟手机号登录页很像（+86 + 下一步），会被判成 phone_login 于是傻点「网易邮箱」，
+    这里按正文「任意手机 / 进行安全验证」认成安全验证页。"""
+    try:
+        if q is None:
+            return False
+        try:
+            items = _ocr_region_q(q, 0.05, 0.22, 0.80, 0.50)
+        except Exception:
+            items = []
+        txt = "".join(str(it.get("text") or "") for it in (items or []))
+        txt = txt.replace(" ", "").replace("　", "")
+        if not txt:
+            return False
+        if ("任意手机" in txt) or ("进行安全验证" in txt):
+            return True
+        return ("安全验证" in txt) and ("手机" in txt) and ("+86" not in txt)
+    except Exception:
+        return False
+
+
 try:
     _is_safe_verify_page_orig
 except NameError:
@@ -1220,11 +1242,31 @@ except NameError:
 def _is_safe_verify_page(img):
     """安全验证页识别（含：请输入任意手机验证 / 账号存在被盗风险·通过修改密码）。"""
     try:
-        if _is_safe_verify_page_orig(img):
+        if _is_safe_verify_phone_page(img) or _is_safe_verify_risk_page(img):
             return True
     except Exception:
         pass
-    return _is_safe_verify_risk_page(img)
+    try:
+        return _is_safe_verify_page_orig(img)
+    except Exception:
+        return False
+
+
+try:
+    _ocr_login_state_q_orig
+except NameError:
+    _ocr_login_state_q_orig = _ocr_login_state_q
+
+
+def _ocr_login_state_q(img):
+    """界面识别：安全验证（任意手机验证页 / 被盗风险页 / 账号风险页）优先判成 safe_verify，
+    避免被手机号登录页/其他登录页抢走，从而傻乎乎继续点「网易邮箱」登录。"""
+    try:
+        if _is_safe_verify_page(img) or _is_account_risk_page(img):
+            return "safe_verify"
+    except Exception:
+        pass
+    return _ocr_login_state_q_orig(img)
 
 
 
