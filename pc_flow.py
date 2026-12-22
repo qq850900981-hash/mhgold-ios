@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bq"
+FLOW_VER = "2026-12-23br"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1943,14 +1943,28 @@ def _mh_ensure_script_btns():
             if btn is None or not isinstance(btn, QPushButton):
                 continue
             if isinstance(getattr(w, "b_script_stop", None), QPushButton):
-                for _o, _t, _tip, _a1, _a2, _a3 in (
-                        ("b_script_start", "启", "点手机里脚本悬浮窗的「启动」",
+                for _o, _t, _tip, _act, _a1, _a2, _a3 in (
+                        ("b_script_start", "启", "点手机里脚本悬浮窗的「启动」", "start",
                          "#2ecc40", "#41d857", "#25b337"),
-                        ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」",
+                        ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」", "pause",
                          "#ff9500", "#ffa726", "#e08600"),
-                        ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」",
+                        ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」", "stop",
                          "#ff3b30", "#ff5b52", "#e0342a")):
-                    _mh_style_script_btn(getattr(w, _o, None), _t, _tip, _a1, _a2, _a3)
+                    _b = getattr(w, _o, None)
+                    _mh_style_script_btn(_b, _t, _tip, _a1, _a2, _a3)
+                    if isinstance(_b, QPushButton):
+                        try:
+                            _b.clicked.disconnect()
+                        except Exception:
+                            pass
+                        _b.clicked.connect(
+                            lambda _=False, ww=w, aa=_act: _mh_script_btn_click(ww, aa))
+                        try:
+                            _b.raise_()
+                            _b.setEnabled(True)
+                            _b.show()
+                        except Exception:
+                            pass
                 continue
             side = getattr(w, "_side", None) or btn.parentWidget() or w
             if side is None:
