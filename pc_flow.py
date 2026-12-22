@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cv"
+FLOW_VER = "2026-12-23cw"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1743,7 +1743,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             e0 = entries0
             if e0 is None:
                 e0 = _grab()[2]
-            for _try in range(2):
+            for _try in range(1):
                 if cv is None or getattr(cv, "_mh_wheel_busy", False):
                     break
                 try:
@@ -2182,14 +2182,14 @@ def _mh_script_btn_click(w, action):
             cx, cy = ball["px"], ball["py"]
             hit = _mh_play_x(a, cx, cy, idx)
             # 认不出一整排图标就点球呼出；最多两轮（第一下可能只是把已展开的收起）
-            for _try in range(2):
+            for _try in range(1):
                 if hit is not None:
                     break
                 if not _mh_tap_px(w, q, cx, cy, 0.08):
                     _log("script btn %s: 点悬浮球失败" % action)
                     return False
                 _log("script btn %s: 点悬浮球呼出 try=%d" % (action, _try + 1))
-                _time.sleep(0.95)
+                _time.sleep(1.20)
                 q2, a2 = _mh_shot_arr(w)
                 if a2 is None:
                     break
