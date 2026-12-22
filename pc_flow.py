@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cl"
+FLOW_VER = "2026-12-23cm"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1896,8 +1896,8 @@ def _mh_find_ball(a):
         return None
     H, W, _ = a.shape
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
-    teal = (g > 105) & ((g - r) > 55) & ((g - b) > 6) & (b > 85) & (r < 105)
-    if int(teal.sum()) < 90:
+    teal = (g > 85) & ((g - r) > 20) & ((g - b) > -5) & (b > 60) & (r < 130)
+    if int(teal.sum()) < 60:
         return None
     ii = _np.zeros((H + 1, W + 1), _np.int32)
     ii[1:, 1:] = _np.cumsum(_np.cumsum(teal.astype(_np.int32), 0), 1)
