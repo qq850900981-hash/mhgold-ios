@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bm"
+FLOW_VER = "2026-12-23bn"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1901,6 +1901,27 @@ def _mh_script_btn_click(w, action):
         return False
 
 
+def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
+    """统一设置脚本按钮的文字/尺寸/配色；改文字后必须重绘，否则自绘缓存还是旧字。"""
+    try:
+        from PySide6.QtWidgets import QPushButton
+        if not isinstance(b, QPushButton):
+            return
+        b.setToolTip(tip)
+        wd = int(b.width() or 0)
+        if wd < 20 or wd > 120:
+            wd = 40
+        ht = max(20, int(round(wd * 0.62)))
+        if b.width() != wd or b.height() != ht:
+            b.setFixedSize(wd, ht)
+        if b.text() != txt:
+            b.setText(txt)
+        _smooth_paint_btn(b, c1, c2, c3, "#ffffff", 12, None)
+        b.update()
+    except Exception:
+        pass
+
+
 def _mh_ensure_script_btns():
     """给每个大屏侧栏补「启动/暂停/停止」三个按钮：只新增，不动原有按钮位置。"""
     try:
@@ -1917,14 +1938,14 @@ def _mh_ensure_script_btns():
             if btn is None or not isinstance(btn, QPushButton):
                 continue
             if isinstance(getattr(w, "b_script_stop", None), QPushButton):
-                for _o, _t, _tip in (("b_script_start", "启", "点手机里脚本悬浮窗的「启动」"),
-                                     ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」"),
-                                     ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」")):
-                    _b = getattr(w, _o, None)
-                    if isinstance(_b, QPushButton):
-                        if _b.text() != _t:
-                            _b.setText(_t)
-                        _b.setToolTip(_tip)
+                for _o, _t, _tip, _a1, _a2, _a3 in (
+                        ("b_script_start", "启动", "点手机里脚本悬浮窗的「启动」",
+                         "#2ecc40", "#41d857", "#25b337"),
+                        ("b_script_pause", "暂停", "点手机里脚本悬浮窗的「暂停」",
+                         "#ff9500", "#ffa726", "#e08600"),
+                        ("b_script_stop", "停止", "点手机里脚本悬浮窗的「停止」",
+                         "#ff3b30", "#ff5b52", "#e0342a")):
+                    _mh_style_script_btn(getattr(w, _o, None), _t, _tip, _a1, _a2, _a3)
                 continue
             side = getattr(w, "_side", None) or btn.parentWidget() or w
             if side is None:
@@ -1937,18 +1958,16 @@ def _mh_ensure_script_btns():
             if not isinstance(prev, QPushButton):
                 prev = btn
             for obj, txt, tip, act, c1, c2, c3 in (
-                    ("b_script_start", "启", "点手机里脚本悬浮窗的「启动」", "start",
+                    ("b_script_start", "启动", "点手机里脚本悬浮窗的「启动」", "start",
                      "#2ecc40", "#41d857", "#25b337"),
-                    ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」", "pause",
+                    ("b_script_pause", "暂停", "点手机里脚本悬浮窗的「暂停」", "pause",
                      "#ff9500", "#ffa726", "#e08600"),
-                    ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」", "stop",
+                    ("b_script_stop", "停止", "点手机里脚本悬浮窗的「停止」", "stop",
                      "#ff3b30", "#ff5b52", "#e0342a")):
                 sb = QPushButton(side)
                 sb.setObjectName(obj)
                 sb.setCursor(Qt.PointingHandCursor)
-                sb.setFixedSize(size, size)
-                sb.setText(txt)
-                sb.setToolTip(tip)
+                _mh_style_script_btn(sb, txt, tip, c1, c2, c3)
                 sb.clicked.connect(lambda _=False, ww=w, aa=act: _mh_script_btn_click(ww, aa))
                 if lay is not None:
                     try:
@@ -1959,10 +1978,6 @@ def _mh_ensure_script_btns():
                             lay.addWidget(sb, 0, Qt.AlignHCenter)
                     except Exception:
                         pass
-                try:
-                    _smooth_paint_btn(sb, c1, c2, c3, "#ffffff", 12, None)
-                except Exception:
-                    pass
                 setattr(w, obj, sb)
                 sb.show()
                 sb.raise_()
