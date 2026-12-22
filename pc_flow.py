@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23z"
+FLOW_VER = "2026-12-23ab"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1640,8 +1640,8 @@ _MH_MODAL_SEEN = {}
 
 
 def _mh_unstick_modal(tag=""):
-    """兜底解模态：隐藏的模态框直接关掉；可见的模态框（登录/绑定自动呼出的「换号数据」等）
-    先改成非模态（不再吞掉鼠标键盘），露满 5 秒后自动关掉，避免多开大屏时助手点不动。"""
+    """兜底解模态：模态框（登录/绑定自动呼出的「换号数据」「绑定数据」等）露满 5 秒就 reject 掉，
+    让 Qt 自己把窗口重新启用（不能手动改 NonModal，会把 Qt 的启用簿记弄乱，整程序永久点不动）。"""
     try:
         from PySide6.QtCore import Qt as _QtM
         from PySide6.QtWidgets import QApplication as _QAm
@@ -1653,7 +1653,7 @@ def _mh_unstick_modal(tag=""):
         closed = 0
         for tl in list(app.topLevelWidgets()):
             try:
-                if tl is None or not hasattr(tl, "setWindowModality"):
+                if tl is None or not hasattr(tl, "windowModality"):
                     continue
                 if not (tl.isModal() or tl.windowModality() != _QtM.NonModal):
                     continue
@@ -1661,27 +1661,27 @@ def _mh_unstick_modal(tag=""):
                 if tl.isVisible():
                     t0 = _MH_MODAL_SEEN.get(key)
                     if t0 is None:
-                        t0 = now
                         _MH_MODAL_SEEN[key] = now
+                        fixed += 1
+                        continue
+                    if now - t0 < 5.0:
+                        continue
                     try:
-                        tl.setWindowModality(_QtM.NonModal)
-                        tl.setModal(False)
+                        if hasattr(tl, "reject"):
+                            tl.reject()
+                        else:
+                            tl.close()
+                        closed += 1
                     except Exception:
                         pass
-                    fixed += 1
-                    if now - t0 >= 5.0:
-                        try:
-                            tl.close()
-                            closed += 1
-                        except Exception:
-                            pass
-                        _MH_MODAL_SEEN.pop(key, None)
-                        _log("modal auto close %s" % tag)
+                    _MH_MODAL_SEEN.pop(key, None)
+                    _log("modal auto close %s" % tag)
                 else:
                     try:
-                        tl.setWindowModality(_QtM.NonModal)
-                        tl.setModal(False)
-                        tl.close()
+                        if hasattr(tl, "reject"):
+                            tl.reject()
+                        else:
+                            tl.close()
                     except Exception:
                         pass
                     _MH_MODAL_SEEN.pop(key, None)
