@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cg"
+FLOW_VER = "2026-12-23ch"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2134,6 +2134,7 @@ def _mh_play_x(a, cx, cy):
 
 def _mh_script_btn_click(w, action):
     """点脚本悬浮窗：收起状态先点悬浮球呼出，再点 ▶（停止走长按）。"""
+    _log("script btn click %s" % action)
     try:
         q, a = _mh_shot_arr(w)
         if a is None:
@@ -2208,8 +2209,7 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
 
 
 def _mh_place_script_btns(w):
-    """三个脚本按钮挂在窗口上（不进侧栏容器），视觉落在侧栏内「锁」那一行起的左侧，
-    这样侧栏原生按钮的排布完全不受影响。"""
+    """三个脚本按钮放在侧栏容器内、「锁」那一行左侧竖排：不进布局，原生按钮位置一律不动。"""
     try:
         from PySide6.QtWidgets import QPushButton
         from PySide6.QtCore import QPoint
@@ -2220,13 +2220,12 @@ def _mh_place_script_btns(w):
         ref = getattr(w, "b_ip", None)
     if not isinstance(ref, QPushButton):
         return
-    side = ref.parentWidget()
+    side = ref.parentWidget() or getattr(w, "_side", None) or w
+    if side is None:
+        return
+    lay = side.layout() if side is not None else None
     try:
-        sx = side.mapTo(w, QPoint(0, 0)).x() if side is not None else ref.mapTo(w, QPoint(0, 0)).x()
-    except Exception:
-        sx = 0
-    try:
-        ly = ref.mapTo(w, QPoint(0, 0)).y()
+        ly = ref.mapTo(side, QPoint(0, 0)).y()
     except Exception:
         ly = 40
     size = 30
@@ -2236,15 +2235,13 @@ def _mh_place_script_btns(w):
         if not isinstance(b, QPushButton):
             continue
         try:
-            if side is not None:
-                lay = side.layout()
-                if lay is not None and lay.indexOf(b) >= 0:
-                    lay.removeWidget(b)
-            if b.parentWidget() is not w:
-                b.setParent(w)
+            if lay is not None and lay.indexOf(b) >= 0:
+                lay.removeWidget(b)
+            if b.parentWidget() is not side:
+                b.setParent(side)
             if b.width() != size or b.height() != size:
                 b.setFixedSize(size, size)
-            b.move(sx + 1, ly + i * (size + gap))
+            b.move(1, ly + i * (size + gap))
             b.raise_()
             b.show()
         except Exception:
