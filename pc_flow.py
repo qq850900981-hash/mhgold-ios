@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bc"
+FLOW_VER = "2026-12-23bd"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1545,10 +1545,32 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             out.sort()
             return tuple(out)
 
+        def _sdelta(s0, s1, tol=0.03):
+            """两屏签名是否真的不同：文字一致且位置抖动在容差内＝没滚（到顶/到底）。"""
+            if not s0 and not s1:
+                return False
+            d0, d1 = {}, {}
+            for t, f in s0:
+                d0.setdefault(t, []).append(float(f))
+            for t, f in s1:
+                d1.setdefault(t, []).append(float(f))
+            if set(d0) != set(d1):
+                return True
+            for t in d0:
+                a = sorted(d0[t])
+                b = sorted(d1[t])
+                if len(a) != len(b):
+                    return True
+                for x, y in zip(a, b):
+                    if abs(x - y) > tol:
+                        return True
+            return False
+
         def _scroll(up):
-            # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过
+            # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
+            # 两次都判没动就到顶/到底，直接返回，不再反复拉。
             cv = getattr(w, "canvas", None)
-            for _try in range(3):
+            for _try in range(2):
                 if cv is None or getattr(cv, "_mh_wheel_busy", False):
                     break
                 s0 = _esig(_clean_q(w))
@@ -1559,22 +1581,9 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     break
                 _time.sleep(0.62)
                 s1 = _esig(_clean_q(w))
-                _moved = bool(s0 and s1 and s1 != s0)
+                _moved = _sdelta(s0, s1)
                 _log("clean wheel up=%s try=%d moved=%s n0=%d n1=%d" % (up, _try, _moved, len(s0), len(s1)))
                 if _moved:
-                    return True
-            modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3, 4]
-            for m in modes:
-                s0 = _esig(_clean_q(w))
-                _scroll_try(up, m)
-                _time.sleep(0.70)
-                s1 = _esig(_clean_q(w))
-                _moved = bool(s0 and s1 and s1 != s0)
-                _log("clean scroll up=%s mode=%d moved=%s" % (up, m, _moved))
-                if _moved:
-                    if _SCMODE.get("m") != m:
-                        _SCMODE["m"] = m
-                        _st("清理：滑动方式%d可用" % (m + 1))
                     return True
             return False
 
