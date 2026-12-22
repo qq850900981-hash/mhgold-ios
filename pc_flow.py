@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cd"
+FLOW_VER = "2026-12-23ce"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2089,76 +2089,87 @@ def _mh_pick_play(blocks):
     return px, py
 
 
+def _mh_play_x(a, cx, cy):
+    """悬浮球右侧找第一段白色竖块（▶ 启动图标），返回 (px, py) 或 None。"""
+    try:
+        H, W = a.shape[0], a.shape[1]
+        y0 = max(0, int(cy - 18))
+        y1 = min(H, int(cy + 19))
+        x0 = max(0, int(cx + 16))
+        x1 = min(W, int(cx + 230))
+        if x1 - x0 < 12 or y1 - y0 < 8:
+            return None
+        sub = a[y0:y1, x0:x1]
+        white = ((sub[:, :, 0] > 195) & (sub[:, :, 1] > 195) & (sub[:, :, 2] > 195))
+        col = white.sum(axis=0)
+        runs = []
+        s = None
+        for i, v in enumerate(col):
+            if v >= 4:
+                if s is None:
+                    s = i
+            else:
+                if s is not None:
+                    runs.append((s, i))
+                    s = None
+        if s is not None:
+            runs.append((s, len(col)))
+        for s, e in runs:
+            wd = e - s
+            if 6 <= wd <= 55:
+                return (x0 + (s + e) / 2.0, cy)
+    except Exception:
+        pass
+    return None
+
+
 def _mh_script_btn_click(w, action):
-    """先呼出悬浮窗，再点 启动/暂停/停止：认字优先，认不出就按机器人方块的位置推算。"""
+    """点脚本悬浮窗：收起状态先点悬浮球呼出，再点 ▶（停止走长按）。"""
     try:
         q, a = _mh_shot_arr(w)
         if a is None:
             _log("script btn %s: 截不到画面" % action)
             return False
-        p = _mh_btn_label(q, action, dump=True)
-        if p is not None:
-            hold = 1.40 if action == "stop" else 0.08
-            ok = _mh_tap_px(w, q, p[0], p[1], hold)
-            _log("script btn %s tap 认字 (%.0f,%.0f) hold=%.2f ok=%r" % (action, p[0], p[1], hold, ok))
-            return bool(ok)
         ball = _mh_find_ball(a)
         _log("script btn %s ball=%r" % (action, ball))
-        if ball is None or ball["score"] < 1.0:
+        hit = None
+        if ball is not None and ball["score"] >= 1.0:
+            cx, cy = ball["px"], ball["py"]
+            hit = _mh_play_x(a, cx, cy)
+            if hit is None:
+                if not _mh_tap_px(w, q, cx, cy, 0.08):
+                    _log("script btn %s: 点悬浮球失败" % action)
+                    return False
+                _log("script btn %s: 已点悬浮球呼出" % action)
+                _time.sleep(0.95)
+                q2, a2 = _mh_shot_arr(w)
+                if a2 is not None:
+                    try:
+                        q2.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+                    except Exception:
+                        pass
+                    b2 = _mh_find_ball(a2)
+                    if b2 is None or b2["score"] < 1.0:
+                        b2 = ball
+                    hit = _mh_play_x(a2, b2["px"], b2["py"])
+                    _log("script btn %s: 呼出后 play=%r" % (action, hit))
+                    if hit is not None:
+                        q = q2
+        if hit is None:
+            p = _mh_btn_label(q, action, dump=True)
+            if p is not None:
+                hit = p
+        if hit is None:
             try:
                 q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
             except Exception:
                 pass
-            _log("script btn %s: 认不出悬浮窗，不点" % action)
+            _log("script btn %s: 找不到启动图标，不点" % action)
             return False
-        cx, cy = ball["px"], ball["py"]
-        base = max(ball["W"], ball["H"])
-        gap = base * 0.150
-        rad = max(14.0, gap * 0.45)
-        right = cx < ball["W"] / 2.0
-        d = gap if right else -gap
-        blocks = _mh_icon_blocks(a)
-        _log("script btn %s blocks=%r" % (action, blocks[:6]))
-        cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
-        if not blocks and cand < 60:
-            if not _mh_tap_px(w, q, cx, cy, 0.08):
-                _log("script btn %s: 点机器人方块失败" % action)
-                return False
-            _time.sleep(0.85)
-            q2, a2 = _mh_shot_arr(w)
-            if a2 is not None:
-                try:
-                    q2.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
-                except Exception:
-                    pass
-                p2 = _mh_btn_label(q2, action, dump=True)
-                if p2 is not None:
-                    hold = 1.40 if action == "stop" else 0.08
-                    ok = _mh_tap_px(w, q2, p2[0], p2[1], hold)
-                    _log("script btn %s tap 呼出后认字 (%.0f,%.0f) ok=%r"
-                         % (action, p2[0], p2[1], ok))
-                    return bool(ok)
-                b2 = _mh_find_ball(a2)
-                if b2 is not None:
-                    cx, cy = b2["px"], b2["py"]
-                a = a2
-                q = q2
-                blocks = _mh_icon_blocks(a)
-                _log("script btn %s: 呼出后 blocks=%r" % (action, blocks[:6]))
-        play = _mh_pick_play(blocks)
-        if play is None:
-            _log("script btn %s: 认不出一排图标，不点" % action)
-            try:
-                q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
-            except Exception:
-                pass
-            return False
-        tx = play["cx"]
-        ty = cy
         hold = 1.40 if action == "stop" else 0.08
-        ok = _mh_tap_px(w, q, tx, ty, hold)
-        _log("script btn %s tap 图标 (%.0f,%.0f) 块宽=%d 白=%d hold=%.2f ok=%r"
-             % (action, tx, ty, play["w"], play["white"], hold, ok))
+        ok = _mh_tap_px(w, q, hit[0], hit[1], hold)
+        _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r"
+             % (action, hit[0], hit[1], hold, ok))
         return bool(ok)
     except Exception as e:
         _log("script btn err %r" % (e,))
