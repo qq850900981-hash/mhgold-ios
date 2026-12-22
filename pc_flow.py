@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bi"
+FLOW_VER = "2026-12-23bj"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1163,7 +1163,6 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
         return False
 
 
-
 def _clean_email_in_targets(el, targets):
     """是否是后台换号数据里的账号：宁可多留（判 True 就不删），绝不因 OCR 误读把正确账号当无效删掉。"""
     el = str(el or "").strip().lower()
@@ -1865,6 +1864,120 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
         except Exception:
             pass
         return False
+
+
+
+
+def _mh_script_btn_click(w, action):
+    """点手机画面里脚本悬浮窗的 启动/暂停/停止：按标签文字定位，图标在文字正上方。"""
+    try:
+        q = _dev_shot_image(w)
+        if q is None:
+            return False
+        items = list(_aux_ocr_q(q) or [])
+        names = {"start": ("启动", "运行", "开始"),
+                 "pause": ("暂停",),
+                 "stop": ("停止", "结束")}.get(action, ())
+        hit = None
+        for it in items:
+            t = str(it.get("text") or "")
+            if not t or not any(n in t for n in names):
+                continue
+            fy = float(it.get("fy") or 0)
+            if fy < 0.55:
+                continue
+            if hit is None or fy > float(hit.get("fy") or 0):
+                hit = it
+        if hit is None:
+            _log("script btn %s: no label %r" % (action, names))
+            return False
+        fx = float(hit.get("fx") or 0)
+        fy = max(0.30, float(hit.get("fy") or 0) - 0.075)
+        _log("script btn %s tap (%.3f,%.3f) label=%r" % (action, fx, fy, hit.get("text")))
+        _clean_tap_norm(w, fx, fy, q)
+        return True
+    except Exception as e:
+        _log("script btn err %r" % (e,))
+        return False
+
+
+def _mh_ensure_script_btns():
+    """给每个大屏侧栏补「启动/暂停/停止」三个按钮：只新增，不动原有按钮位置。"""
+    try:
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from PySide6.QtCore import Qt
+    except Exception:
+        return
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in app.topLevelWidgets():
+        try:
+            btn = getattr(w, "b_home", None)
+            if btn is None or not isinstance(btn, QPushButton):
+                continue
+            if isinstance(getattr(w, "b_script_stop", None), QPushButton):
+                continue
+            side = getattr(w, "_side", None) or btn.parentWidget() or w
+            if side is None:
+                continue
+            size = int(btn.width() or 40)
+            if size < 20 or size > 120:
+                size = 40
+            lay = side.layout() if side is not None else None
+            prev = getattr(w, "b_ip", None)
+            if not isinstance(prev, QPushButton):
+                prev = btn
+            for obj, txt, tip, act, c1, c2, c3 in (
+                    ("b_script_start", "启动", "点手机里脚本悬浮窗的「启动」", "start",
+                     "#2ecc40", "#41d857", "#25b337"),
+                    ("b_script_pause", "暂停", "点手机里脚本悬浮窗的「暂停」", "pause",
+                     "#ff9500", "#ffa726", "#e08600"),
+                    ("b_script_stop", "停止", "点手机里脚本悬浮窗的「停止」", "stop",
+                     "#ff3b30", "#ff5b52", "#e0342a")):
+                sb = QPushButton(side)
+                sb.setObjectName(obj)
+                sb.setCursor(Qt.PointingHandCursor)
+                sb.setFixedSize(size, size)
+                sb.setText(txt)
+                sb.setToolTip(tip)
+                sb.clicked.connect(lambda _=False, ww=w, aa=act: _mh_script_btn_click(ww, aa))
+                if lay is not None:
+                    try:
+                        ix = lay.indexOf(prev)
+                        if ix >= 0:
+                            lay.insertWidget(ix + 1, sb, 0, Qt.AlignHCenter)
+                        else:
+                            lay.addWidget(sb, 0, Qt.AlignHCenter)
+                    except Exception:
+                        pass
+                try:
+                    _smooth_paint_btn(sb, c1, c2, c3, "#ffffff", 12, None)
+                except Exception:
+                    pass
+                setattr(w, obj, sb)
+                sb.show()
+                sb.raise_()
+                prev = sb
+            _log("script btns added dev=%s" % _live_dev_no(w))
+        except Exception as e:
+            _log("script btns err %r" % (e,))
+
+
+try:
+    if not getattr(globals().get("_scan"), "_mh_script_wrapped", False):
+        _mh_orig_scan = _scan
+
+        def _scan():
+            try:
+                _mh_ensure_script_btns()
+            except Exception:
+                pass
+            return _mh_orig_scan()
+
+        _scan._mh_script_wrapped = True
+except Exception as _e0:
+    _log("script btns wrap err %r" % (_e0,))
 
 
 
