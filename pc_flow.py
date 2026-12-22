@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23au"
+FLOW_VER = "2026-12-23av"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3379,58 +3379,63 @@ def _uc_detect_user_center(w):
 
 
 def _uc_role_custom_val(w):
-    """登录助手「角色」框的自定义值：只有用户改过（有保存记录）或明显不是默认 1 才返回，否则返回空串（保持模板原样）。"""
+    """登录助手「角色」框里的数字（框里改了就按框里的写，默认 1）。"""
     try:
-        dev = str(_live_dev_no(w) or "")
+        v = ""
         try:
-            _role_count_load()
+            v = _role_count_value(w)
         except Exception:
-            pass
-        txt = ""
-        ed = getattr(w, "b_role_count_ed", None)
+            ed = getattr(w, "b_role_count_ed", None)
+            v = _re.sub(r"\D", "", str(ed.text() or "")) if ed is not None else ""
+        v = _re.sub(r"\D", "", str(v or ""))
+        return v or "1"
+    except Exception:
+        return "1"
+
+
+def _uc_region_val(w):
+    """读登录助手「区：」框里用户当前填的字（如 暖阳）；没填返回空串。"""
+    try:
+        ed = getattr(w, "b_region_ed", None)
+        v = str(ed.text() or "").strip() if ed is not None else ""
+        if v:
+            return v
         try:
-            txt = _re.sub(r"\D", "", str(ed.text() or "")) if ed is not None else ""
+            return str(_REGION_LABEL_CACHE.get("text") or "").strip()
         except Exception:
-            txt = ""
-        saved = ""
-        try:
-            saved = str(_ROLE_COUNT_CACHE.get("map", {}).get(dev, "") or "")
-        except Exception:
-            saved = ""
-        if not txt:
             return ""
-        if saved or txt != "1":
-            return txt
-        return ""
     except Exception:
         return ""
 
 
-def _uc_build_bind_line(old, email, role_val=""):
-    """按现有换号数据行的格式，只把邮箱替换成识别到的邮箱，其余字段不变；角色框自定义了角色数量则替换末位数字。"""
+def _uc_build_bind_line(old, email, role_val="", region_val=""):
+    """按现有换号数据行的格式：账号段换成识别到的账号，区段（第4段）换成「区」框里的字，
+    角色数量段换成「角色」框里的数；其余字段原样不变。"""
     tpl = ""
     for ln in _re.split(r"[\r\n]+", str(old or "")):
         ln = ln.strip()
-        if ln and "=" in ln:
-            parts = ln.split("=")
-            if len(parts) >= 4 and "@" in parts[1]:
+        if ln and ln.count("=") >= 3:
+            tpl = ln
+    if not tpl:
+        for ln in _re.split(r"[\r\n]+", str(old or "")):
+            ln = ln.strip()
+            if ln and "=" in ln and len(ln.split("=")) >= 2:
                 tpl = ln
-    line = ""
-    if tpl:
-        parts = tpl.split("=")
-        parts[1] = email
-        line = "=".join(parts)
-    if not line:
-        line = "历史=%s=1=已有角色=1" % email
     rv = _re.sub(r"\D", "", str(role_val or ""))
-    if rv:
-        if _re.search(r"(=\s*)\d+\s*$", line):
-            line = _re.sub(r"(=\s*)\d+\s*$", lambda m: m.group(1) + rv, line)
-        elif _re.search(r"\d+\s*$", line):
-            line = _re.sub(r"\d+\s*$", rv, line)
-        else:
-            line = line + ("" if line.endswith("=") else "=") + rv
-    return line
+    reg = str(region_val or "").strip()
+    if tpl:
+        parts = [p for p in tpl.split("=")]
+        if len(parts) >= 2:
+            parts[1] = email
+        if reg and len(parts) >= 4:
+            parts[3] = reg
+        if rv:
+            if len(parts) >= 5:
+                parts[-1] = rv
+            else:
+                parts.append(rv)
+        return "=".join(parts)
+    return "历史=%s=1=%s=%s" % (email, reg or "已有角色", rv or "1")
 
 
 def _uc_email_in_old(old, email):
@@ -3479,6 +3484,7 @@ def _fill_bind_data(w, btn):
             _show_btn_tip(btn, "取不到当前设备号")
             return
         role_val = _uc_role_custom_val(w)
+        region_val = _uc_region_val(w)
         rows0 = list(getattr(panel, "bind_rows", None) or [])
 
         def _find_row(seq):
@@ -3494,7 +3500,8 @@ def _fill_bind_data(w, btn):
         w._mh_fill_busy = True
         w._mh_fill_result = None
         _show_btn_tip(btn, "识别到 %s，正在写入…" % em_uc)
-        _log("fill uc start dev=%s key=%s email=%s role=%r" % (dev, key, em_uc, role_val))
+        _log("fill uc start dev=%s key=%s email=%s role=%r region=%r"
+             % (dev, key, em_uc, role_val, region_val))
 
         def _worker():
             res = {"ok": False, "btn": btn, "panel": panel, "dev": dev, "key": key, "uc": True}
@@ -3531,11 +3538,19 @@ def _fill_bind_data(w, btn):
                     w._mh_fill_result = res
                     return
                 line = _uc_build_bind_line(old, em_uc, role_val)
-                # 「区」框里填的字（如 暖阳）替换换号数据里的「已有角色」；框里为空则不替换
+                # 「区」框里填的字（如 暖阳/破风）替换换号数据里的区段；框里为空则不换
+                if region_val:
+                    try:
+                        _pp = line.split("=")
+                        if len(_pp) >= 4:
+                            _pp[3] = region_val
+                            line = "=".join(_pp)
+                    except Exception as e:
+                        _log("fill uc region err %r" % (e,))
                 try:
                     line = _apply_bind_region(w, line)
-                except Exception as e:
-                    _log("fill uc region err %r" % (e,))
+                except Exception:
+                    pass
                 _log("fill uc line=%s" % line)
                 if old.strip():
                     new = old.rstrip("\r\n") + "\n" + line
