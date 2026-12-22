@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23u"
+FLOW_VER = "2026-12-23v"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2154,6 +2154,37 @@ def _fama_send_worker(w, code, cfg):
             return
     except Exception:
         pass
+    # 直走 HTTP 接口发送（网页 CDP 点击每次都失败，白耗 10 多秒）
+    _ok = False
+    _msg = ""
+    try:
+        _url = str(cfg.get("url") or "").strip()
+        _key = str(cfg.get("key") or "").strip()
+        if not _url:
+            _ok, _msg = False, "未设网址"
+        elif not _key:
+            _ok, _msg = False, "未填卡密"
+        else:
+            try:
+                _ok, _msg = _fama_http_send(_url, _key, code)
+            except Exception as _e:
+                _ok, _msg = False, "请求失败:" + str(_e)
+    except Exception as _e:
+        _ok, _msg = False, "异常:" + str(_e)
+    if _ok:
+        _log("fama send code=%s ok=True clicked=False msg=%r" % (code, str(_msg)[:160]))
+        try:
+            w._mh_fama_sending = False
+            w._mh_fama_status = "发送成功"
+            w._mh_vsent = {"code": str(code), "t": _time.monotonic()}
+        except Exception:
+            pass
+        try:
+            _th.Thread(target=_fama_open_worker, daemon=True).start()
+        except Exception:
+            pass
+        return
+    _log("fama http fail code=%s msg=%r，改走网页点击" % (code, str(_msg)[:120]))
     _fama_send_worker_once(w, code, cfg)
     try:
         if str(getattr(w, "_mh_fama_status", "") or "") == "发送成功":
