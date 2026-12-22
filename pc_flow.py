@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ay"
+FLOW_VER = "2026-12-23az"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1433,7 +1433,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
         def _extras_of(entries):
             ex = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
                   and float(e[3] if len(e) > 3 else 0) >= 0.72
-                  and 0.26 <= e[2] <= 0.78
+                  and 0.12 <= float(e[2]) <= 0.97
                   and int(fails.get(e[0], 0)) < 2]
             ex.sort(key=lambda e: e[2])
             return ex
@@ -1463,22 +1463,28 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             return tuple(out)
 
         def _scroll_try(up, mode):
-            y0, y1 = (0.30, 0.78) if up else (0.78, 0.30)
+            top, bot = 0.25, 0.85
+            y0, y1 = (top, bot) if up else (bot, top)
             try:
                 if mode == 0:
-                    _swipe_screen_frac(w, 0.50, y0, 0.50, y1, dur=0.12)
+                    _swipe_screen_frac(w, 0.50, y0, 0.50, y1, dur=0.10)
                 elif mode == 1:
-                    _swipe_screen_frac(w, 0.50, y0 + 0.04, 0.50, y1 - 0.04, dur=0.42)
+                    _swipe_screen_frac(w, 0.50, 0.30 if up else 0.78, 0.50, 0.78 if up else 0.30, dur=0.12)
                 elif mode == 2:
                     _swipe_screen_frac(w, 0.66, y0, 0.66, y1, dur=0.12)
+                elif mode == 3:
+                    # 先反方向轻滑一下把列表"唤醒"，再长距离滑
+                    _swipe_screen_frac(w, 0.50, y1 - 0.14, 0.50, y1 - 0.02, dur=0.10)
+                    _time.sleep(0.12)
+                    _swipe_screen_frac(w, 0.50, y0 + 0.05, 0.50, y1 - 0.03, dur=0.12)
                 else:
-                    _swipe_screen_frac(w, 0.50, y0 + 0.06, 0.50, y1 - 0.10, dur=0.20)
+                    _swipe_screen_frac(w, 0.50, y0 + 0.06, 0.50, y1 - 0.10, dur=0.55, hold=0.15)
             except Exception as e:
                 _log("clean scroll try err %r" % (e,))
             return True
 
         def _scroll(up):
-            modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3]
+            modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3, 4]
             for m in modes:
                 q0 = _clean_q(w)
                 if q0 is None:
@@ -1490,7 +1496,9 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 if q1 is None:
                     return False
                 s1 = _page_sig(_clean_ocr_q(q1))
-                if s0 and s1 and s1 != s0:
+                _moved = bool(s0 and s1 and s1 != s0)
+                _log("clean scroll up=%s mode=%d moved=%s" % (up, m, _moved))
+                if _moved:
                     if _SCMODE.get("m") != m:
                         _SCMODE["m"] = m
                         _st("清理：滑动方式%d可用" % (m + 1))
