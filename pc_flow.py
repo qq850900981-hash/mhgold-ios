@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23f"
+FLOW_VER = "2026-12-23g"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -169,6 +169,311 @@ except Exception:
 
 
 # ==================== 覆盖后的流程（原函数拷贝 + verify_code 分支） ====================
+# ==================== 异常账号安全验证：左上角关闭按钮 ====================
+try:
+    _TOPL_OCR
+except NameError:
+    _TOPL_OCR = {'obj': None, 'err': ''}
+
+
+def _ocr_region_q(qimg, x0, y0, x1, y1):
+    """只对指定区域做 OCR（归一化坐标），返回 [{text,score,fx,fy,x0,x1,y0,y1}]。"""
+    try:
+        from PySide6.QtGui import QImage
+        import numpy as _np
+        if qimg is None or qimg.isNull():
+            return []
+        W, H = qimg.width(), qimg.height()
+        ax0 = max(0, int(W * float(x0))); ax1 = min(W, int(W * float(x1)))
+        ay0 = max(0, int(H * float(y0))); ay1 = min(H, int(H * float(y1)))
+        if ax1 - ax0 < 12 or ay1 - ay0 < 12:
+            return []
+        sub = qimg.copy(ax0, ay0, ax1 - ax0, ay1 - ay0).convertToFormat(QImage.Format_RGB888)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        arr = _np.frombuffer(bytes(sub.constBits()), dtype=_np.uint8,
+                             count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        arr = _np.ascontiguousarray(arr[:, :, ::-1])
+        if _TOPL_OCR["obj"] is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                _TOPL_OCR["obj"] = RapidOCR()
+            except Exception as e:
+                if _TOPL_OCR["err"] != str(e):
+                    _TOPL_OCR["err"] = str(e)
+                    _log("topl ocr init err %r" % (e,))
+                return []
+        res, _el = _TOPL_OCR["obj"](arr)
+        out = []
+        for it in (res or []):
+            try:
+                box = it[0]; txt = str(it[1] or "").strip(); sc = float(it[2] or 0)
+                xs = [float(p[0]) + ax0 for p in box]
+                ys = [float(p[1]) + ay0 for p in box]
+                out.append({"text": txt, "score": sc,
+                            "fx": (min(xs) + max(xs)) / 2.0 / W,
+                            "fy": (min(ys) + max(ys)) / 2.0 / H,
+                            "x0": min(xs) / W, "x1": max(xs) / W,
+                            "y0": min(ys) / H, "y1": max(ys) / H})
+            except Exception:
+                continue
+        return out
+    except Exception as e:
+        _log("ocr region err %r" % (e,))
+        return []
+
+
+def _find_x_icon(qimg, rx1=0.11, ry1=0.13):
+    """左上角按像素找 ✕ 图标：返回归一化中心 (fx, fy) 或 None。"""
+    try:
+        from PySide6.QtGui import QImage
+        import numpy as _np
+        if qimg is None or qimg.isNull():
+            return None
+        W, H = qimg.width(), qimg.height()
+        x1 = max(18, int(W * float(rx1))); y1 = max(18, int(H * float(ry1)))
+        sub = qimg.copy(0, 0, x1, y1).convertToFormat(QImage.Format_RGB888)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        arr = _np.frombuffer(bytes(sub.constBits()), dtype=_np.uint8,
+                             count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        r = arr[:, :, 0].astype(_np.float32)
+        g = arr[:, :, 1].astype(_np.float32)
+        b = arr[:, :, 2].astype(_np.float32)
+        gray = 0.299 * r + 0.587 * g + 0.114 * b
+        mask = gray < 120
+        ys, xs = _np.nonzero(mask)
+        if len(xs) < 20:
+            return None
+        bx0, bx1, by0, by1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+        bw = bx1 - bx0 + 1
+        bh = by1 - by0 + 1
+        if bw < 8 or bh < 8 or bw > 34 or bh > 34:
+            return None
+        if not (0.65 <= float(bw) / float(bh) <= 1.55):
+            return None
+        fill = float(len(xs)) / float(bw * bh)
+        if fill < 0.12 or fill > 0.62:
+            return None
+        n = max(6, min(bw, bh))
+        d1 = d2 = 0
+        for i in range(n):
+            px = bx0 + int(i * (bw - 1) / float(n - 1))
+            py = by0 + int(i * (bh - 1) / float(n - 1))
+            if mask[py, px]:
+                d1 += 1
+            qx = bx0 + (bw - 1) - int(i * (bw - 1) / float(n - 1))
+            if mask[py, qx]:
+                d2 += 1
+        if d1 / float(n) < 0.55 or d2 / float(n) < 0.55:
+            return None
+        return ((bx0 + bx1) / 2.0 / float(W), (by0 + by1) / 2.0 / float(H))
+    except Exception as e:
+        _log("find x icon err %r" % (e,))
+        return None
+
+
+def _topleft_close_pos(qimg):
+    """左上角关闭按钮：先认「关闭 / ✕」文字，再按像素认 ✕ 图标，返回 (fx, fy) 或 None。"""
+    try:
+        for it in _ocr_region_q(qimg, 0.0, 0.0, 0.34, 0.16):
+            t = str(it.get("text") or "")
+            if ("关闭" in t) or (t in ("✕", "×", "╳", "X", "x")):
+                return (it.get("fx"), it.get("fy"))
+    except Exception:
+        pass
+    return _find_x_icon(qimg)
+
+
+def _safe_verify_invalid_flow(w, stop_fn=None, status_fn=None, acct=""):
+    """登录后遇到「安全验证」网页或「账号使用存在安全风险」网页，都视为异常账号：
+    点左上角返回箭头 → 如仍在验证网页则点「关闭」→ 点邮箱登录框左上角返回箭头，
+    回到其他账号登录页/快速登录页即结束。调用方随后先移入 WPS「盒子无效」，再登录下一账号。"""
+    def _st(s):
+        _log("safe[%s] %s" % (acct, s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    def _shot_q():
+        from PySide6.QtGui import QImage
+        img = _dev_shot_image(w)
+        if img is None:
+            return None
+        return img.convertToFormat(QImage.Format_RGB888)
+
+    def _tapf(fx, fy):
+        img = _dev_shot_image(w)
+        sw, sh = (img.width(), img.height()) if img is not None else (736, 414)
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.15)
+
+    def _is_on_verify(q):
+        return q is not None and (_is_safe_verify_page(q) or _is_account_risk_page(q))
+
+    def _is_account_login(q):
+        return q is not None and (_ocr_is_other_login_page(q) or _ocr_is_quick_login_page(q)
+                                  or _ocr_is_quick_login_dialog_q(q))
+
+    def _wait_account_login(timeout=4.0):
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < timeout:
+            if _stop():
+                return None
+            q = _shot_q()
+            if _is_account_login(q):
+                return q
+            _time.sleep(0.3)
+        return None
+
+    try:
+        # 0) 「安全验证」滑块拼图弹窗（请完成安全验证 + 向右拖动滑块填充拼图）：异常登录页，
+        #    先点弹窗右上角 ✕ 关掉弹窗；关掉后是「安全验证/输入账号」页，再按下面的安全验证流程走
+        for _pcap in range(3):
+            if _stop():
+                return False
+            _qcap = _shot_q()
+            if _qcap is None:
+                break
+            try:
+                _cap_kind = _safe_verify_text_kind(_clean_ocr_q(_qcap))
+            except Exception:
+                _cap_kind = ""
+            if _cap_kind != "captcha":
+                break
+            _st("安全验证：点弹窗右上角 ✕ 关掉滑块拼图%s" % ("（补点）" if _pcap else ""))
+            _tapf(0.703, 0.274)
+            _time.sleep(1.2)
+
+        # 1) 安全验证/账号风险页：只点最上面那条导航栏的箭头/「关闭」，
+        #    不要点网页内容里的「< 返回」（那层退不出去，会一直在页面里打转）
+        q0 = _shot_q()
+        fx, fy = 0.050, 0.068
+        _cpos = None
+        try:
+            _cpos = _topleft_close_pos(q0)
+        except Exception:
+            _cpos = None
+        if _cpos is not None:
+            _st("安全验证：识别到左上角关闭按钮，点击关闭")
+            _time.sleep(0.3)
+            _tapf(_cpos[0], _cpos[1])
+        else:
+            _st("安全验证：点最上面的返回箭头")
+            _time.sleep(0.5)
+            _tapf(fx, fy)
+        _time.sleep(1.4)
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None or not _is_on_verify(q):
+                break
+            _cp2 = None
+            try:
+                _cp2 = _topleft_close_pos(q)
+            except Exception:
+                _cp2 = None
+            if _cp2 is not None:
+                _st("安全验证：识别到左上角关闭按钮，点击关闭%s" % ("（补点）" if attempt else ""))
+                _tapf(_cp2[0], _cp2[1])
+                _time.sleep(1.4)
+                continue
+            has_close = False
+            try:
+                for it in (_clean_ocr_q(q) or []):
+                    if "关闭" in str(it.get("text") or ""):
+                        has_close = True
+                        break
+            except Exception:
+                pass
+            if has_close:
+                _st("安全验证：点左上角「关闭」")
+                _tapf(0.085, 0.068)
+            else:
+                _st("安全验证：再点一次返回箭头")
+                _tapf(fx, fy)
+            _time.sleep(1.4)
+
+        # 2) 关闭后会回到邮箱账号密码登录框：点登录框右上角 ✕ 把登录框叉掉
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None:
+                break
+            if _is_account_login(q):
+                _st("已回到账号登录页")
+                return True
+            if _ocr_is_email_login_page(q):
+                _st("邮箱登录框：点右上角 ✕ 叉掉登录框" if attempt == 0 else "邮箱登录框：补点 ✕")
+                _time.sleep(0.4)
+                _tapf(0.724, 0.274)
+                _time.sleep(1.3)
+                continue
+            break
+
+        # 3) 叉掉后回到标题页：点右上角「用户」，继续后面的登录流程
+        #    走到「用户中心」页：识别「易」图标后面的账号 → 直接移入 WPS「盒子无效」→ 再继续后面流程
+        def _uc_mark(qq_):
+            try:
+                if qq_ is None or not _ocr_is_user_center_q(qq_):
+                    return False
+                _uc_acct_ = _user_center_ocr_account(qq_)
+                if not _uc_acct_:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                    return True
+                _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct_)
+                _uc_ok_, _uc_msg_ = _wps_move_account_invalid(_uc_acct_)
+                if _uc_ok_:
+                    _uc_invalid_remember(w, _uc_acct_)
+                    _st("用户中心：账号 %s 已直接移入「盒子无效」%s" % (
+                        _uc_acct_, ("（%s）" % _uc_msg_) if _uc_msg_ else ""))
+                else:
+                    _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct_, _uc_msg_))
+                return True
+            except Exception as _e_uc_:
+                _log("safe verify user center step err %r" % (_e_uc_,))
+                return False
+
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None:
+                break
+            st = _ocr_login_state_q(q)
+            if st == "user_center":
+                _uc_mark(q)
+                break
+            if st in ("title", "settings") or _ocr_find_login_game_btn_rgb(q) is not None:
+                _st("回标题页：点右上角「用户」继续登录流程")
+                _tapf(0.943, 0.082)
+                _time.sleep(1.3)
+                # 等用户中心弹出来，识别「易」图标后面的账号直接移入「盒子无效」
+                _t_uc = _time.monotonic()
+                while _time.monotonic() - _t_uc < 4.0:
+                    if _stop():
+                        return False
+                    _q_uc = _shot_q()
+                    if _q_uc is not None and _uc_mark(_q_uc):
+                        break
+                    _time.sleep(0.35)
+                break
+            _time.sleep(0.5)
+        _st("安全验证处理完成")
+        return True
+    except Exception as e:
+        _log("safe verify flow err %r" % (e,))
+        _st("安全验证关闭流程出错：%s" % str(e)[:40])
+        return False
+
+
 def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
     """识别当前界面并继续走到邮箱账号密码页：
     标题页→右上角用户→用户中心→切换账号→快速登录页点「其他账号登录」→
