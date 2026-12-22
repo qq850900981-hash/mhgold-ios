@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dw"
+FLOW_VER = "2026-12-23dx"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1897,6 +1897,14 @@ try:
             _log("script btns removed n=%d" % n)
 
     _mh_drop_script_btns()
+    # 旧版 scan 每轮还会把按钮加回来，挂到定时器上每轮清一次（没按钮时零开销）
+    _T1 = globals().get("_T")
+    _tm1 = _T1.get("timer") if isinstance(_T1, dict) else None
+    if _tm1 is not None:
+        try:
+            _tm1.timeout.connect(_mh_drop_script_btns)
+        except Exception:
+            pass
 except Exception as _e6:
     _log("script btns drop err %r" % (_e6,))
 
