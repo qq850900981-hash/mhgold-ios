@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bf"
+FLOW_VER = "2026-12-23bg"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1679,11 +1679,32 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             except Exception:
                 return False
 
-        def _scroll(up, q0=None):
-            # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
-            # 用像素差判断有没有真的滚，两次都没动就到顶/到底，立即返回，不再反复拉。
+        def _ent_moved(e0, e1, tol=0.06):
+            """按账号行判断是否真的滚了：账号集合相同且位置抖动在容差内＝没动（到顶/到底）。"""
+            if not e0 or not e1:
+                return False
+            s0 = set(x[0] for x in e0)
+            s1 = set(x[0] for x in e1)
+            if s0 != s1:
+                return True
+            d0 = {}
+            for x in e0:
+                d0[x[0]] = float(x[2])
+            d1 = {}
+            for x in e1:
+                d1[x[0]] = float(x[2])
+            for k in d0:
+                if k in d1 and abs(d0[k] - d1[k]) > tol:
+                    return True
+            return False
+
+        def _scroll(up, entries0=None):
+            # 滚轮能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
+            # 用"账号行是否位移"判断有没有滚，两次没动就到顶/到底，立即返回，不再反复拉。
             cv = getattr(w, "canvas", None)
-            _p = _pix(q0 if q0 is not None else _clean_q(w))
+            e0 = entries0
+            if e0 is None:
+                e0 = _grab()[2]
             for _try in range(2):
                 if cv is None or getattr(cv, "_mh_wheel_busy", False):
                     break
@@ -1692,13 +1713,17 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 except Exception as _e:
                     _log("clean wheel err %r" % (_e,))
                     break
-                _time.sleep(0.45)
-                p1 = _pix(_clean_q(w))
-                _moved = _pmoved(_p, p1)
-                _log("clean wheel up=%s try=%d moved=%s" % (up, _try, _moved))
+                _time.sleep(0.50)
+                q1, it1, e1 = _grab()
+                if not e1 and e0:
+                    _time.sleep(0.30)
+                    q1, it1, e1 = _grab()
+                _moved = _ent_moved(e0, e1)
+                _log("clean wheel up=%s try=%d moved=%s e0=[%s] e1=[%s]" % (
+                    up, _try, _moved, ",".join(x[0] for x in e0), ",".join(x[0] for x in e1)))
                 if _moved:
                     return True
-                _p = p1
+                e0 = e1
             return False
 
         def _scan(up=True, max_step=140):
@@ -1730,7 +1755,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                         break
                 if did:
                     continue
-                if not _scroll(up, q):
+                if not _scroll(up, entries):
                     _st("清理：%s滑不动了，认定已到列表%s"
                         % ("向上" if up else "向下", "顶部" if up else "底部"))
                     return
@@ -1741,14 +1766,18 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             _st("清理已停止")
             return False
         _mark2 = deleted[0]
-        _st("清理：已到列表最上方，再从上往下复核一遍（防漏行）")
-        _scan(up=False)
-        if _stop():
-            _st("清理已停止")
-            return False
-        if deleted[0] > _mark2:
-            _st("清理：复核时又清掉 %d 个，再向上收一遍" % (deleted[0] - _mark2))
-            _scan(up=True)
+        if deleted[0] > 0:
+            # 只有这轮真删了账号（列表位移容易漏行）才做第二遍复核，没删就直接收工，省一半时间
+            _st("清理：已到列表最上方，再从上往下复核一遍（防漏行）")
+            _scan(up=False)
+            if _stop():
+                _st("清理已停止")
+                return False
+            if deleted[0] > _mark2:
+                _st("清理：复核时又清掉 %d 个，再向上收一遍" % (deleted[0] - _mark2))
+                _scan(up=True)
+        else:
+            _st("清理：列表里没有多余账号，跳过复核")
         # 点「完成」退出删除模式
         q = _clean_q(w)
         c = None
