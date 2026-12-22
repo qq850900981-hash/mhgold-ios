@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dy"
+FLOW_VER = "2026-12-23dz"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1910,6 +1910,51 @@ try:
             pass
 except Exception as _e6:
     _log("script btns drop err %r" % (_e6,))
+
+# 侧栏控件几何自检：打印布局 spacing 和每个子控件的 geometry
+try:
+    def _mh_dbg_side():
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        for _w in app.topLevelWidgets():
+            if _w.__class__.__name__ != "LiveWindow":
+                continue
+            _side = getattr(_w, "_side", None)
+            if _side is None:
+                continue
+            _lay = _side.layout()
+            _parts = ["side=%dx%d" % (_side.width(), _side.height())]
+            if _lay is None:
+                _parts.append("no-layout")
+            else:
+                _parts.append("spacing=%s" % (_lay.spacing(),))
+                for _i in range(_lay.count()):
+                    _it = _lay.itemAt(_i)
+                    _cw = _it.widget() if _it is not None else None
+                    if _cw is None:
+                        _parts.append("#%d spacer" % _i)
+                        continue
+                    _g = _cw.geometry()
+                    _nm = ""
+                    try:
+                        _nm = _cw.objectName() or ""
+                    except Exception:
+                        _nm = ""
+                    _parts.append("#%d %s %dx%d@(%d,%d)" % (
+                        _i, _nm or _cw.__class__.__name__,
+                        _g.width(), _g.height(), _g.x(), _g.y()))
+                for _o in ("b_home", "b_gold", "b_ip", "b_lock"):
+                    _b2 = getattr(_w, _o, None)
+                    if _b2 is not None:
+                        _g2 = _b2.geometry()
+                        _parts.append("attr %s %dx%d@(%d,%d)" % (
+                            _o, _g2.width(), _g2.height(), _g2.x(), _g2.y()))
+            _log("side dbg %s | %s" % (_w.windowTitle(), " ; ".join(_parts)))
+    _mh_dbg_side()
+except Exception as _e5:
+    _log("side dbg err %r" % (_e5,))
 
 
 
