@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23q"
+FLOW_VER = "2026-12-23r"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1704,19 +1704,34 @@ def _mh_unstick_modal(tag=""):
 
 _FLOW_BEAT = {"started": False}
 
+def _dev_shot_image_real(w):
+    """取设备实时截图并解码成 QImage，失败返回 None。"""
+    try:
+        from PySide6.QtGui import QImage
+        data = _dev_screenshot_bytes(w)
+        if not data:
+            return None
+        img = QImage.fromData(data)
+        if img.isNull() or img.width() < 100 or img.height() < 100:
+            return None
+        return img
+    except Exception as e:
+        _log("dev shot image err %r" % (e,))
+        return None
+
 
 def _dev_shot_image(w):
-    """取设备截图（原函数），顺手打一个「这台窗口还在跑」的心跳，给看门狗用。"""
+    """取设备截图（调真实实现），顺手打心跳给看门狗用。"""
     try:
         w._flow_beat = _time.time()
     except Exception:
         pass
-    return _dev_shot_image_orig(w)
+    return _dev_shot_image_real(w)
 
 
 def _flow_watchdog_start():
     """后台看门狗：某个窗口标着「连登/登录中」但 75 秒毫无动作（线程卡死），
-    就清掉运行标记，让窗口能关、按钮能点；不碰其它正常跑着的窗口。"""
+    就清掉运行标记，让窗口能关、按钮能点；只清标记，不碰界面控件。"""
     if _FLOW_BEAT.get("started"):
         return
     _FLOW_BEAT["started"] = True
@@ -1737,7 +1752,6 @@ def _flow_watchdog_start():
                             continue
                         beat = float(getattr(w, "_flow_beat", 0.0) or 0.0)
                         if not beat:
-                            # 第一次看到它就记个起点，75 秒后还没动作就解锁
                             w._flow_beat = now
                             continue
                         if now - beat < 75.0:
@@ -1745,12 +1759,7 @@ def _flow_watchdog_start():
                         w._mh_lian_running = False
                         w._mh_pasting = False
                         w._mh_lian_paused = False
-                        _log("flow watchdog unlock dev=%s idle=%.0fs（卡死自动解锁运行标记）"
-                             % (_live_dev_no(w), now - beat))
-                        try:
-                            _lian_sync_window(w)
-                        except Exception:
-                            pass
+                        _log("flow watchdog unlock dev=%s idle=%.0fs" % (_live_dev_no(w), now - beat))
                     except Exception:
                         continue
             except Exception as e:
@@ -1763,12 +1772,9 @@ def _flow_watchdog_start():
         _log("flow watchdog start err %r" % (e,))
 
 
-try:
-    _dev_shot_image_orig
-except NameError:
-    _dev_shot_image_orig = _dev_shot_image
-
-_flow_watchdog_start()
+_existing_wd = _FLOW_BEAT.get("started") or False
+if not _existing_wd:
+    _flow_watchdog_start()
 
 
 
