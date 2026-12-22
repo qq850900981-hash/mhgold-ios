@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bw"
+FLOW_VER = "2026-12-23bx"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2203,8 +2203,8 @@ def _mh_place_script_btns(w):
         rw = int(ref.width() or 26)
     except Exception:
         return
-    size = int(max(38, round(rw * 1.55)))
-    gap = 5
+    size = int(max(28, min(32, round(rw * 1.15))))
+    gap = 4
     x = pt.x() - size - 7
     if x < 2:
         x = 2
