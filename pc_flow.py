@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dp"
+FLOW_VER = "2026-12-23dq"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2633,7 +2633,7 @@ def _mh_script_tick():
         # 调试通道：C:\wxsniff\tap_req.json 写 [[x,y],...]，tick 里依次点一次后删掉该文件
         import os as _os9
         import json as _js9
-        _rq9 = r"C:\wxsniff\tap_req.json"
+        _rq9 = r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\tap_req.json"
         if _os9.path.exists(_rq9):
             _pts9 = None
             try:
