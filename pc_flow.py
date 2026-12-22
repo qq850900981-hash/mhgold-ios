@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bv"
+FLOW_VER = "2026-12-23bw"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2010,7 +2010,55 @@ def _mh_tap_px(w, q, px, py, hold=0.06):
         return False
 
 
-def _mh_btn_label(q, action, dump=False):
+def _mh_icon_blocks(a):
+    """在画面底部找出悬浮窗那一排图标方块（深灰底+白图案），返回按 x 排序的列表。"""
+    import numpy as _np
+    try:
+        H, W, _ = a.shape
+        y0 = int(H * 0.78)
+        band = a[y0:int(H * 0.998)]
+        bh = band.shape[0]
+        r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+        mx = band.max(axis=2); mn = band.min(axis=2); lum = band.mean(axis=2)
+        gray = (mx - mn < 34) & (lum > 40) & (lum < 132)
+        white = (r > 190) & (g > 190) & (b > 190)
+        teal = (g > 100) & ((g - r) > 50) & (b > 80) & (r < 105)
+        gc = gray.sum(axis=0)
+        hi = max(6, int(bh * 0.16))
+        lo = max(3, int(bh * 0.07))
+        out = []
+        x = 0
+        while x < W:
+            if gc[x] >= hi:
+                s = x
+                while x < W and gc[x] >= lo:
+                    x += 1
+                e = x - 1
+                if 16 <= (e - s + 1) <= 120:
+                    wc = int(white[:, s:e + 1].sum())
+                    tc = int(teal[:, s:e + 1].sum())
+                    if wc >= 40 or tc >= 150:
+                        out.append({"x0": s, "x1": e, "cx": (s + e) / 2.0,
+                                    "w": e - s + 1, "white": wc, "teal": tc})
+            else:
+                x += 1
+        return out
+    except Exception:
+        return []
+
+
+def _mh_pick_play(blocks):
+    """从方块里挑出「启动」那个：机器人（青绿最多）右边第一个白图标块。"""
+    if not blocks:
+        return None
+    b0 = max(blocks, key=lambda d: d["teal"])
+    right = [d for d in blocks if d["x0"] > b0["x1"]]
+    if right:
+        return right[0]
+    left = [d for d in blocks if d["x1"] < b0["x0"]]
+    if left:
+        return left[-1]
+    return None
     """在展开后的悬浮窗底部找「启动/暂停/停止」文字，返回图标位置 (px,py) 或 None。"""
     try:
         items = list(_aux_ocr_q(q) or [])
@@ -2065,12 +2113,14 @@ def _mh_script_btn_click(w, action):
             return False
         cx, cy = ball["px"], ball["py"]
         base = max(ball["W"], ball["H"])
-        gap = base * 0.122
-        rad = max(12.0, gap * 0.42)
+        gap = base * 0.150
+        rad = max(14.0, gap * 0.45)
         right = cx < ball["W"] / 2.0
         d = gap if right else -gap
+        blocks = _mh_icon_blocks(a)
+        _log("script btn %s blocks=%r" % (action, blocks[:6]))
         cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
-        if cand < 60:
+        if not blocks and cand < 60:
             if not _mh_tap_px(w, q, cx, cy, 0.08):
                 _log("script btn %s: 点机器人方块失败" % action)
                 return False
@@ -2091,22 +2141,24 @@ def _mh_script_btn_click(w, action):
                 b2 = _mh_find_ball(a2)
                 if b2 is not None:
                     cx, cy = b2["px"], b2["py"]
-                    base = max(b2["W"], b2["H"])
-                    gap = base * 0.122
-                    rad = max(12.0, gap * 0.42)
-                    right = cx < b2["W"] / 2.0
-                    d = gap if right else -gap
-                    a = a2
-                    q = q2
-                cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
-            _log("script btn %s: 呼出后图标白像素=%d gap=%.0f" % (action, cand, gap))
-        if cand < 60:
-            _log("script btn %s: 呼出后仍认不出图标，不点" % action)
+                a = a2
+                q = q2
+                blocks = _mh_icon_blocks(a)
+                _log("script btn %s: 呼出后 blocks=%r" % (action, blocks[:6]))
+        play = _mh_pick_play(blocks)
+        if play is None:
+            _log("script btn %s: 认不出一排图标，不点" % action)
+            try:
+                q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+            except Exception:
+                pass
             return False
-        tx, ty = cx + d, cy
+        tx = play["cx"]
+        ty = cy
         hold = 1.40 if action == "stop" else 0.08
         ok = _mh_tap_px(w, q, tx, ty, hold)
-        _log("script btn %s tap 位置 (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, ty, hold, ok))
+        _log("script btn %s tap 图标 (%.0f,%.0f) 块宽=%d 白=%d hold=%.2f ok=%r"
+             % (action, tx, ty, play["w"], play["white"], hold, ok))
         return bool(ok)
     except Exception as e:
         _log("script btn err %r" % (e,))
@@ -2132,6 +2184,46 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
         b.update()
     except Exception:
         pass
+
+
+def _mh_place_script_btns(w):
+    """三个脚本按钮浮在大屏窗口上，竖排在「锁」那一排的左侧，尺寸放大。"""
+    try:
+        from PySide6.QtWidgets import QPushButton
+        from PySide6.QtCore import QPoint
+    except Exception:
+        return
+    ref = getattr(w, "b_lock", None)
+    if not isinstance(ref, QPushButton):
+        ref = getattr(w, "b_ip", None)
+    if not isinstance(ref, QPushButton):
+        return
+    try:
+        pt = ref.mapTo(w, QPoint(0, 0))
+        rw = int(ref.width() or 26)
+    except Exception:
+        return
+    size = int(max(38, round(rw * 1.55)))
+    gap = 5
+    x = pt.x() - size - 7
+    if x < 2:
+        x = 2
+    y = pt.y()
+    for i, o in enumerate(("b_script_start", "b_script_pause", "b_script_stop")):
+        b = getattr(w, o, None)
+        if not isinstance(b, QPushButton):
+            continue
+        try:
+            if b.parentWidget() is not w:
+                b.setParent(w)
+            if b.width() != size or b.height() != size:
+                b.setFixedSize(size, size)
+            b.move(x, y + i * (size + gap))
+            b.raise_()
+            if not b.isVisible():
+                b.show()
+        except Exception:
+            pass
 
 
 def _mh_ensure_script_btns():
@@ -2167,11 +2259,10 @@ def _mh_ensure_script_btns():
                         _b.clicked.connect(
                             lambda _=False, ww=w, aa=_act: _mh_script_btn_click(ww, aa))
                         try:
-                            _b.raise_()
                             _b.setEnabled(True)
-                            _b.show()
                         except Exception:
                             pass
+                _mh_place_script_btns(w)
                 continue
             side = getattr(w, "_side", None) or btn.parentWidget() or w
             if side is None:
@@ -2190,24 +2281,15 @@ def _mh_ensure_script_btns():
                      "#ff9500", "#ffa726", "#e08600"),
                     ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」", "stop",
                      "#ff3b30", "#ff5b52", "#e0342a")):
-                sb = QPushButton(side)
+                sb = QPushButton(w)
                 sb.setObjectName(obj)
                 sb.setCursor(Qt.PointingHandCursor)
                 _mh_style_script_btn(sb, txt, tip, c1, c2, c3)
                 sb.clicked.connect(lambda _=False, ww=w, aa=act: _mh_script_btn_click(ww, aa))
-                if lay is not None:
-                    try:
-                        ix = lay.indexOf(prev)
-                        if ix >= 0:
-                            lay.insertWidget(ix + 1, sb, 0, Qt.AlignHCenter)
-                        else:
-                            lay.addWidget(sb, 0, Qt.AlignHCenter)
-                    except Exception:
-                        pass
                 setattr(w, obj, sb)
                 sb.show()
-                sb.raise_()
                 prev = sb
+            _mh_place_script_btns(w)
             _log("script btns added dev=%s" % _live_dev_no(w))
         except Exception as e:
             _log("script btns err %r" % (e,))
