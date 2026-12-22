@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bh"
+FLOW_VER = "2026-12-23bi"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1222,22 +1222,37 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
         if _clean_dmode(q, items):
             return q, items
         allit = list(items or [])
-        c = _clean_find_word(allit, ("删除记录", "除记录"), fy0=0.40, fy1=0.95)
+        _cands = []
+        for _it in allit:
+            _t = str(_it.get("text") or "")
+            if ("删除" in _t) or ("添加" in _t):
+                _cands.append((_t, round(float(_it.get("fx") or 0), 3), round(float(_it.get("fy") or 0), 3)))
+        _log("clean del cands=%r" % (_cands,))
+        c = _clean_find_word(allit, ("删除记录", "除记录", "删除"), fy0=0.35, fy1=0.98)
         if c is None:
-            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.40, fy1=0.95)
+            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.35, fy1=0.98)
             if c2 is not None:
-                c = (min(0.70, c2[0] + 0.19), c2[1])
+                c = (min(0.72, c2[0] + 0.18), c2[1])
         if c is None:
             return None
         _st("清理：点击「删除记录」进入删除模式")
+        try:
+            q.save(r"C:\wxsniff\clean_pre_del.png")
+        except Exception:
+            pass
+        _log("clean tap del at (%.3f,%.3f)" % (c[0], c[1]))
         _clean_tap_norm(w, c[0], c[1], q)
         _time.sleep(1.10)
-        for _wait in (0, 0.9):
+        for _wi, _wait in enumerate((0, 0.9)):
             if _wait:
                 _time.sleep(_wait)
             q2 = _clean_q(w)
             if q2 is None:
                 return None
+            try:
+                q2.save(r"C:\wxsniff\clean_post_del_%d.png" % _wi)
+            except Exception:
+                pass
             items2 = list(_clean_ocr_wide(q2) or [])
             if _clean_dmode(q2, items2):
                 return q2, items2
@@ -1263,6 +1278,14 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
                 got = _try_click_delete(q, items)
                 if got is not None:
                     return got
+                q9 = _clean_q(w)
+                if q9 is not None:
+                    try:
+                        q9.save(r"C:\wxsniff\clean_del_fail.png")
+                    except Exception:
+                        pass
+                    _log("clean del fail items=%r" % (
+                        [str(x.get("text"))[:24] for x in (_clean_ocr_wide(q9) or [])],))
                 _st("清理：已到底没找到「删除记录」，跳过账号清理")
                 return None, []
             if _time.monotonic() - t0 > 20.0:
