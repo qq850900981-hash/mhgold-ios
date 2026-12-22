@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23al"
+FLOW_VER = "2026-12-23am"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1413,29 +1413,8 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             _st("清理：已删除 %s（累计 %d）" % (hit[0], deleted[0]))
             return True
 
-        # 进入删除模式（账号后面出现红色减号）后：先回滚到列表最上方
-        _st("清理：回到列表最上方，准备逐屏往下识别")
-        prev_sig = None
-        stable = 0
-        for _up in range(30):
-            if _stop():
-                break
-            q = _clean_q(w)
-            if q is None:
-                break
-            items = _clean_ocr_q(q)
-            sig = tuple(e[0] for e in _clean_email_entries(items))
-            if sig == prev_sig:
-                stable += 1
-                if stable >= 2:
-                    break
-            else:
-                stable = 0
-                prev_sig = sig
-            _swipe_screen_frac(w, 0.50, 0.34, 0.50, 0.74, dur=0.32)
-            _time.sleep(0.35)
-
-        # 上滑逐屏识别：后台换号数据里没有的账号 → 点红色减号 → 确认删除
+        # 点击「删除记录」后当前位置不动，直接从这里往上逐屏对比识别：
+        # 后台换号数据里没有的账号 → 点红色减号 → 确认删除，直到滑到列表最上方为止
         prev_sig = None
         stable = 0
         for _step in range(90):
@@ -1467,16 +1446,17 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 stable = 0
                 prev_sig = None
                 continue
-            sig = tuple(e[0] for e in entries)
+            sig = (tuple(e[0] for e in entries), _clean_img_sig(q))
             if sig == prev_sig:
                 stable += 1
-                if stable >= 3:
+                if stable >= 2:
                     break
             else:
                 stable = 0
                 prev_sig = sig
-            _swipe_screen_frac(w, 0.50, 0.70, 0.50, 0.36, dur=0.35)
-            _time.sleep(0.38)
+            # 往上翻：手指自上往下滑，列表往顶部回滚
+            _swipe_screen_frac(w, 0.50, 0.32, 0.50, 0.74, dur=0.32)
+            _time.sleep(0.35)
 
         if _stop():
             _st("清理已停止")
