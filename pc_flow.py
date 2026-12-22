@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23aw"
+FLOW_VER = "2026-12-23ax"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1454,6 +1454,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             stable = 0
             bad_mode = 0
             last_set = None
+            no_move = 0
             step_i = 0
             while step_i < max_step:
                 if _stop():
@@ -1487,16 +1488,28 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     continue
                 sig = tuple(e[0] for e in entries)
                 if sig == prev_sig:
+                    if no_move < 2:
+                        # 内容一模一样＝刚才那步没滚起来，加大步长再滑一次，别误判成到顶
+                        no_move += 1
+                        _st("清理：画面没动，加大步长再滑（第%d次）" % no_move)
+                        if up:
+                            _swipe_screen_frac(w, 0.50, 0.30, 0.50, 0.76, dur=0.22)
+                        else:
+                            _swipe_screen_frac(w, 0.50, 0.76, 0.50, 0.30, dur=0.22)
+                        _time.sleep(0.55)
+                        continue
                     stable += 1
                     if stable >= 2:
                         return
                 else:
                     stable = 0
+                    no_move = 0
                     prev_sig = sig
                 # 相邻两屏没有任何共同账号＝这一步跨过了整行，往回补一屏（用全屏 OCR 兜底）
                 if up and last_set and cur_set and not (last_set & cur_set):
                     _st("清理：这一步跳过头，回滑补一屏")
-                    _swipe_screen_frac(w, 0.50, 0.46, 0.50, 0.60, dur=0.26)
+                    # 往上翻过头了：手指往回（向上）滑一小段，把跨过的那行拉回来
+                    _swipe_screen_frac(w, 0.50, 0.58, 0.50, 0.46, dur=0.26)
                     _time.sleep(0.40)
                     q2, it2, en2 = _grab(full=True)
                     for ent in _extras_of(en2):
@@ -1506,9 +1519,11 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     cur_set = cur_set | set(e[0] for e in en2)
                 last_set = cur_set
                 if up:
-                    _swipe_screen_frac(w, 0.50, 0.60, 0.50, 0.38, dur=0.28)
+                    # 看更上面的账号：手指在列表区域里往下滑（y 变大），列表内容往上滚
+                    _swipe_screen_frac(w, 0.50, 0.36, 0.50, 0.58, dur=0.30)
                 else:
-                    _swipe_screen_frac(w, 0.50, 0.38, 0.50, 0.60, dur=0.28)
+                    # 看更下面的账号：手指往上滑（y 变小）
+                    _swipe_screen_frac(w, 0.50, 0.58, 0.50, 0.36, dur=0.30)
                 _time.sleep(0.42)
 
         _st("清理：开始向上逐屏核对")
