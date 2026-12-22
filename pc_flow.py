@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bd"
+FLOW_VER = "2026-12-23be"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1566,23 +1566,49 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                         return True
             return False
 
+        def _pix(qimg):
+            """缩略灰度像素，用来判断画面是否真的位移（OCR 会漏识/抖动，不可靠）。"""
+            try:
+                import numpy as _np
+                from PySide6.QtGui import QImage
+                if qimg is None or qimg.isNull():
+                    return None
+                im = qimg.convertToFormat(QImage.Format_Grayscale8).scaled(96, 54)
+                bpl = im.bytesPerLine()
+                raw = bytes(im.constBits())
+                arr = _np.frombuffer(raw, dtype=_np.uint8, count=54 * bpl).reshape(54, bpl)[:, :96]
+                return arr.astype("float32")
+            except Exception:
+                return None
+
+        def _pmoved(a, b, thr=2.6):
+            try:
+                if a is None or b is None or getattr(a, "shape", None) != getattr(b, "shape", None):
+                    return False
+                import numpy as _np
+                d = float(_np.abs(a - b).mean())
+                _log("clean pixdiff=%.2f" % d)
+                return d > thr
+            except Exception:
+                return False
+
         def _scroll(up):
             # 滚轮通道已验证能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
-            # 两次都判没动就到顶/到底，直接返回，不再反复拉。
+            # 用像素差判断有没有真的滚，两次都没动就到顶/到底，立即返回，不再反复拉。
             cv = getattr(w, "canvas", None)
             for _try in range(2):
                 if cv is None or getattr(cv, "_mh_wheel_busy", False):
                     break
-                s0 = _esig(_clean_q(w))
+                p0 = _pix(_clean_q(w))
                 try:
                     _start_wheel(cv, 45 if up else -45)
                 except Exception as _e:
                     _log("clean wheel err %r" % (_e,))
                     break
                 _time.sleep(0.62)
-                s1 = _esig(_clean_q(w))
-                _moved = _sdelta(s0, s1)
-                _log("clean wheel up=%s try=%d moved=%s n0=%d n1=%d" % (up, _try, _moved, len(s0), len(s1)))
+                p1 = _pix(_clean_q(w))
+                _moved = _pmoved(p0, p1)
+                _log("clean wheel up=%s try=%d moved=%s" % (up, _try, _moved))
                 if _moved:
                     return True
             return False
