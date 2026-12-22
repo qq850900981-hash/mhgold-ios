@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23at"
+FLOW_VER = "2026-12-23au"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3531,6 +3531,12 @@ def _fill_bind_data(w, btn):
                     w._mh_fill_result = res
                     return
                 line = _uc_build_bind_line(old, em_uc, role_val)
+                # 「区」框里填的字（如 暖阳）替换换号数据里的「已有角色」；框里为空则不替换
+                try:
+                    line = _apply_bind_region(w, line)
+                except Exception as e:
+                    _log("fill uc region err %r" % (e,))
+                _log("fill uc line=%s" % line)
                 if old.strip():
                     new = old.rstrip("\r\n") + "\n" + line
                 else:
