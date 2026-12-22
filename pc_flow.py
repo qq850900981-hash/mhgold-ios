@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23x"
+FLOW_VER = "2026-12-23y"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1688,28 +1688,6 @@ def _mh_unstick_modal(tag=""):
                     fixed += 1
             except Exception:
                 continue
-        # 没有可见模态框但窗口还是被 Windows 禁用（模态残留）→ 强制 EnableWindow，避免整个程序点不动
-        try:
-            import ctypes as _ct_w
-            _u32 = _ct_w.windll.user32
-            _pid_w = _ct_w.windll.kernel32.GetCurrentProcessId()
-            _healed = [0]
-            def _en_cb(h_, l_):
-                try:
-                    _p_ = _ct_w.c_ulong(0)
-                    _u32.GetWindowThreadProcessId(h_, _ct_w.byref(_p_))
-                    if _p_.value == _pid_w and _u32.IsWindowVisible(h_) and not _u32.IsWindowEnabled(h_):
-                        _u32.EnableWindow(h_, True)
-                        _healed[0] += 1
-                except Exception:
-                    pass
-                return 1
-            _CB = _ct_w.WINFUNCTYPE(_ct_w.c_int, _ct_w.c_void_p, _ct_w.c_void_p)
-            _u32.EnumWindows(_CB(_en_cb), 0)
-            if _healed[0]:
-                _log("ui re-enable windows=%d %s" % (_healed[0], tag))
-        except Exception:
-            pass
         if fixed or closed:
             _log("unstick modal fixed=%d closed=%d %s" % (fixed, closed, tag))
             try:
@@ -2801,55 +2779,6 @@ def _wps_move_sync(acct, raw, dst, reason=""):
 
 # ==================== 异常账号移入盒子无效写异常原因（J列备注） ====================
 
-
-# ==================== 界面点不动自愈：清掉 Qt 模态残留 ====================
-try:
-    from PySide6.QtCore import Qt as _QtU
-    from PySide6.QtWidgets import QApplication as _QAU
-    _apU = _QAU.instance()
-    if _apU is not None:
-        _amU = _apU.activeModalWidget()
-        _ppU = _apU.activePopupWidget()
-        _tis = []
-        for _tU in _apU.topLevelWidgets():
-            try:
-                if _tU is None:
-                    continue
-                if _tU.isVisible() or _tU.isModal() or _tU.windowModality() != _QtU.NonModal:
-                    _tis.append("%s vis=%s en=%s mod=%s wm=%s t=%r" % (
-                        type(_tU).__name__, _tU.isVisible(), _tU.isEnabled(), _tU.isModal(),
-                        int(_tU.windowModality()), (_tU.windowTitle() or "")[:16]))
-            except Exception:
-                pass
-        _log("uifix probe activeModal=%r popup=%r n=%d %r" % (_amU, _ppU, len(_tis), _tis[:14]))
-        # 1) 有活动模态框：先解模态再关掉
-        for _mU in (_amU, _ppU):
-            try:
-                if _mU is not None:
-                    _mU.setWindowModality(_QtU.NonModal)
-                    _mU.setModal(False)
-                    _mU.hide()
-                    _mU.close()
-            except Exception:
-                pass
-        # 2) 所有顶层窗口：清模态、恢复 enabled
-        for _tU in _apU.topLevelWidgets():
-            try:
-                if _tU is None or not hasattr(_tU, "setWindowModality"):
-                    continue
-                if _tU.isModal() or _tU.windowModality() != _QtU.NonModal:
-                    _tU.setWindowModality(_QtU.NonModal)
-                    _tU.setModal(False)
-                if not _tU.isEnabled():
-                    _tU.setEnabled(True)
-            except Exception:
-                pass
-        try:
-            _apU.processEvents()
-        except Exception:
-            pass
-except Exception as _eU:
-    _log("uifix err %r" % (_eU,))
 
 
 
