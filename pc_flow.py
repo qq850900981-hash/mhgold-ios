@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bs"
+FLOW_VER = "2026-12-23bt"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1939,11 +1939,11 @@ def _mh_find_ball(a):
             "W": W, "H": H}
 
 
-def _mh_icon_at(a, px, py, s):
+def _mh_icon_at(a, px, py, rad):
     """判断某处是不是悬浮窗的图标方块（深灰底 + 大片白色图形），返回白色像素数。"""
     try:
         H, W, _ = a.shape
-        r = int(max(10, s * 0.55))
+        r = int(max(10, rad))
         x0, y0 = max(0, int(px - r)), max(0, int(py - r))
         x1, y1 = min(W, int(px + r)), min(H, int(py + r))
         if x1 - x0 < 8 or y1 - y0 < 8:
@@ -1999,41 +1999,72 @@ def _mh_script_btn_click(w, action):
                 pass
             _log("script btn %s: 没找到悬浮球，不点" % action)
             return False
-        cx, cy, s = ball["px"], ball["py"], ball["size"]
-        gap = s * 1.30
+        cx, cy = ball["px"], ball["py"]
+        base = max(ball["W"], ball["H"])
+        gap = base * 0.122
+        rad = max(12.0, gap * 0.40)
         right = cx < ball["W"] / 2.0
         d = gap if right else -gap
-        # 已经展开了吗：球旁边那格有没有图标方块
-        cand = max(_mh_icon_at(a, cx + d, cy, s), _mh_icon_at(a, cx - d, cy, s))
+        cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
         if cand < 60:
             if not _mh_tap_px(w, q, cx, cy, 0.08):
                 _log("script btn %s: 点悬浮球失败" % action)
                 return False
-            _time.sleep(0.75)
+            _time.sleep(0.80)
             q, a = _mh_shot_arr(w)
             if a is None:
                 return False
             b2 = _mh_find_ball(a)
             if b2 is not None:
-                cx, cy, s = b2["px"], b2["py"], b2["size"]
+                cx, cy = b2["px"], b2["py"]
+                base = max(b2["W"], b2["H"])
+                gap = base * 0.122
+                rad = max(12.0, gap * 0.40)
                 right = cx < b2["W"] / 2.0
-                gap = s * 1.30
                 d = gap if right else -gap
-            cand = max(_mh_icon_at(a, cx + d, cy, s), _mh_icon_at(a, cx - d, cy, s))
-            _log("script btn %s: 呼出后图标白像素=%d" % (action, cand))
+            cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
+            _log("script btn %s: 呼出后图标白像素=%d gap=%.0f" % (action, cand, gap))
         try:
             q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
         except Exception:
             pass
-        if cand < 60:
-            _log("script btn %s: 呼出后仍没认出图标，不点" % action)
-            return False
-        tx = cx + d
-        hold = 0.08
-        if action == "stop":
-            hold = 1.40
-        ok = _mh_tap_px(w, q, tx, cy, hold)
-        _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, cy, hold, ok))
+        # 展开后用底部文字「启动/暂停/停止」定位图标（文字正上方就是按钮）
+        items = []
+        try:
+            items = list(_aux_ocr_q(q) or [])
+        except Exception:
+            items = []
+        _log("script btn %s exp ocr n=%d %r" % (
+            action, len(items),
+            [(str(it.get("text") or ""), round(float(it.get("fx") or 0), 3),
+              round(float(it.get("fy") or 0), 3)) for it in items][:30]))
+        want = {"start": ("启动", "运行", "开始"),
+                "pause": ("暂停", "继续"),
+                "stop": ("停止", "结束")}.get(action, ())
+        lab = None
+        for it in items:
+            t = str(it.get("text") or "")
+            if not t or not any(n in t for n in want):
+                continue
+            fy = float(it.get("fy") or 0)
+            if fy < 0.80:
+                continue
+            if lab is None or fy > float(lab.get("fy") or 0):
+                lab = it
+        if lab is not None:
+            tx = float(lab.get("fx") or 0) * q.width()
+            ty = max(0.0, (float(lab.get("fy") or 0) - 0.045)) * q.height()
+            _log("script btn %s: 按标签点 (%.0f,%.0f) %r" % (action, tx, ty, lab.get("text")))
+        else:
+            if cand < 60:
+                _log("script btn %s: 没认出图标也不认字，不点" % action)
+                return False
+            tx = cx + d
+            ty = cy
+            _log("script btn %s: 按位置点 (%.0f,%.0f)" % (action, tx, ty))
+        hold = 1.40 if action == "stop" else 0.08
+        ok = _mh_tap_px(w, q, tx, ty, hold)
+        _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, ty, hold, ok))
         return bool(ok)
     except Exception as e:
         _log("script btn err %r" % (e,))
