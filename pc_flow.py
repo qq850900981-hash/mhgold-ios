@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ch"
+FLOW_VER = "2026-12-23ci"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2274,12 +2274,14 @@ def _mh_ensure_script_btns():
                     _b = getattr(w, _o, None)
                     _mh_style_script_btn(_b, _t, _tip, _a1, _a2, _a3)
                     if isinstance(_b, QPushButton):
-                        try:
-                            _b.clicked.disconnect()
-                        except Exception:
-                            pass
-                        _b.clicked.connect(
-                            lambda _=False, ww=w, aa=_act: _mh_script_btn_click(ww, aa))
+                        # 只在第一次挂事件：每 tick 断开重连会让按下与抬起跨 tick 时丢掉 clicked
+                        if not getattr(_b, "_mh_script_hooked", False):
+                            try:
+                                _b.clicked.connect(
+                                    lambda _=False, ww=w, aa=_act: _mh_script_btn_click(ww, aa))
+                                _b._mh_script_hooked = True
+                            except Exception:
+                                pass
                         try:
                             _b.setEnabled(True)
                         except Exception:
