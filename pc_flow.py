@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bu"
+FLOW_VER = "2026-12-23bv"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1967,21 +1967,41 @@ def _mh_icon_at(a, px, py, rad):
 
 
 def _mh_tap_px(w, q, px, py, hold=0.06):
-    """在设备画面像素坐标处点一下（hold 秒后抬起）。"""
-    canvas = getattr(w, "canvas", None)
-    touch = getattr(canvas, "touch", None) if canvas is not None else None
-    if touch is None or q is None:
-        return False
+    """在设备画面像素坐标处点一下；hold>0.15 时按住那么久（长按）。坐标换算与清理流程一致。"""
     try:
-        ox, oy, dw, dh = _image_rect(canvas)
-        dx = ox + dw * (float(px) / max(1, q.width()))
-        dy = oy + dh * (float(py) / max(1, q.height()))
-        pt = _to_dev(canvas, dx, dy)
-        if not pt:
+        if q is None:
             return False
+        if hold <= 0.15:
+            return bool(_tap_screen_xy(w, px, py, q.width(), q.height()))
+        canvas = getattr(w, "canvas", None)
+        touch = getattr(canvas, "touch", None) if canvas is not None else None
+        if canvas is None or touch is None:
+            return False
+        sw, sh = float(q.width()), float(q.height())
+        dx = dy = None
+        try:
+            ox, oy, dw, dh = _image_rect(canvas)
+            if dw >= 20.0 and dh >= 20.0:
+                pt = _to_dev(canvas, ox + dw * (px / sw), oy + dh * (py / sh))
+                if pt:
+                    dx, dy = float(pt[0]), float(pt[1])
+        except Exception:
+            pass
+        if dx is None or dy is None:
+            lw, lh = _logical_size(canvas)
+            lw = float(lw or sw); lh = float(lh or sh)
+            if (sw > sh) != (lw > lh):
+                dx = py * lw / max(1.0, sh)
+                dy = px * lh / max(1.0, sw)
+            else:
+                dx = px * lw / max(1.0, sw)
+                dy = py * lh / max(1.0, sh)
+        lw, lh = _logical_size(canvas)
+        dx = max(1.0, min(float(lw) - 2.0, dx))
+        dy = max(1.0, min(float(lh) - 2.0, dy))
         with _GEST_LOCK:
             _send_cmd(touch, {"cmd": "touchdown", "id": 1,
-                              "x": int(round(pt[0])), "y": int(round(pt[1]))})
+                              "x": int(round(dx)), "y": int(round(dy))})
             _time.sleep(hold)
             _send_cmd(touch, {"cmd": "touchup", "id": 1})
         return True
