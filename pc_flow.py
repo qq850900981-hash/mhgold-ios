@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23g"
+FLOW_VER = "2026-12-23h"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -474,6 +474,35 @@ def _safe_verify_invalid_flow(w, stop_fn=None, status_fn=None, acct=""):
         return False
 
 
+# ==================== 从当前界面继续（跳过账号清理） ====================
+
+_CONTINUE_STATES = {"title", "user_center", "quick_login", "other_login", "phone_login",
+                    "email_pw", "verify_code", "in_game", "menu", "settings",
+                    "logout_confirm", "face", "safe_verify"}
+
+
+def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
+    """识别到哪个界面就从哪个界面继续：已经在登录流程的任一界面时，跳过账号列表清理，
+    交给后面的界面状态机从当前页继续；识别不出来才走原来的账号列表清理。"""
+    try:
+        from PySide6.QtGui import QImage
+        img = _dev_shot_image(w)
+        if img is not None:
+            q = img.convertToFormat(QImage.Format_RGB888)
+            st = _ocr_login_state_q(q)
+            if st in _CONTINUE_STATES:
+                _log("clean skip: already on %s" % st)
+                if status_fn is not None:
+                    try:
+                        status_fn("识别到当前界面：%s，跳过账号清理，直接从该界面继续" % _login_state_cn(st))
+                    except Exception:
+                        pass
+                return True
+    except Exception as e:
+        _log("clean skip check err %r" % (e,))
+    return _flow_clean_nav_inner(w, stop_fn=stop_fn, status_fn=status_fn, timeout=timeout)
+
+
 def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
     """识别当前界面并继续走到邮箱账号密码页：
     标题页→右上角用户→用户中心→切换账号→快速登录页点「其他账号登录」→
@@ -649,7 +678,7 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
         return False
 
 
-def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
+def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
     """从当前游戏界面走到账号列表展开状态（标题页/用户中心/切换账号/登录页/游戏内均可）。"""
     def _st(s):
         if status_fn is not None:
