@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23s"
+FLOW_VER = "2026-12-23t"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1841,6 +1841,91 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
     except Exception as e:
         _log("clean enter delete mode err %r" % (e,))
         return None, []
+
+
+
+# ==================== 角色总数实时刷新 ====================
+
+_ROLE_TOT_LIVE = {"sig": None, "val": {}, "busy": False}
+
+
+def _role_total_refresh(force=True):
+    '''实时统计各设备角色总数：绑数据签名一变就重算，并打日志。'''
+    try:
+        import hashlib as _hl2
+        panel = _find_gold_panel()
+        rows = list(getattr(panel, "bind_rows", None) or [])
+        mp = {}
+        sig_parts = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            d = r.get("d") if isinstance(r.get("d"), dict) else {}
+            key = _bind_match_key(d.get("设备名", d.get("设备", "")))
+            if not key:
+                continue
+            txt = str(d.get("换号数据") or "")
+            mp[key] = _role_total_rows_text(txt)
+            sig_parts.append(key + "" + txt)
+        sig = _hl2.md5("".join(sig_parts).encode("utf-8", "ignore")).hexdigest()
+        if sig != _ROLE_TOT_LIVE["sig"]:
+            old = _ROLE_TOT_LIVE["val"] or {}
+            diff = [k for k in set(list(mp) + list(old))
+                    if int(mp.get(k, 0) or 0) != int(old.get(k, 0) or 0)]
+            _ROLE_TOT_LIVE["sig"] = sig
+            _ROLE_TOT_LIVE["val"] = dict(mp)
+            if diff:
+                _log("role total live " + ", ".join(
+                    "%s:%s->%s" % (k, old.get(k, 0), mp.get(k, 0)) for k in sorted(diff)[:10]))
+        _ROLE_TOTAL["map"] = mp
+        _ROLE_TOTAL["last"] = _time.time()
+        return mp
+    except Exception as e:
+        _log("role total live err %r" % (e,))
+        return _ROLE_TOTAL.get("map") or {}
+
+
+def _role_total_apply(w):
+    '''刷新大屏侧栏「角色总数」框：每次都按最新绑数据重算，数字变立刻重画。'''
+    try:
+        if w is None:
+            return 0
+        try:
+            _role_total_refresh(True)
+        except Exception:
+            pass
+        dev = _live_dev_no(w)
+        total = int((_ROLE_TOT_LIVE["val"] or {}).get(_bind_match_key(dev), 0) or 0)
+        txt = str(total)
+        show = _role_show_enabled()
+        lb = getattr(w, "b_role_total_ed", None)
+        if lb is not None:
+            try:
+                if str(lb.text() or "") != txt:
+                    lb.setText(txt)
+                    lb.update()
+            except Exception:
+                pass
+            try:
+                lb.setVisible(show)
+            except Exception:
+                pass
+        # 定时器提速到 0.6 秒一次（只在 GUI 线程里改，避免跨线程动 QTimer）
+        try:
+            if getattr(w, "_role_total_fast", False) is not True:
+                from PySide6.QtCore import QThread as _QTh, QCoreApplication as _QCA
+                app = _QCA.instance()
+                if app is not None and _QTh.currentThread() is app.thread():
+                    tm = getattr(w, "b_role_total_timer", None)
+                    if tm is not None:
+                        tm.setInterval(600)
+                    w._role_total_fast = True
+        except Exception:
+            pass
+        return total
+    except Exception as e:
+        _log("role total apply err %r" % (e,))
+        return 0
 
 
 
