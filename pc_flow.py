@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ds"
+FLOW_VER = "2026-12-23dt"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2395,6 +2395,11 @@ def _mh_script_btn_click(w, action):
         if a is None:
             _log("script btn %s: 截不到画面" % action)
             return False
+        try:
+            q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\btn_before.png")
+            _log("script btn %s: 分析帧 %dx%d" % (action, a.shape[1], a.shape[0]))
+        except Exception:
+            pass
         ball = _mh_find_ball(a)
         _log("script btn %s ball=%r" % (action, ball))
         if ball is None or ball.get("score", 0) < 1.0:
