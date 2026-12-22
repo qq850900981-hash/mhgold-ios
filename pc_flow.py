@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cj"
+FLOW_VER = "2026-12-23ck"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2125,8 +2125,10 @@ def _mh_play_x(a, cx, cy):
         _log("playx cx=%d cy=%d runs=%r" % (cx, cy, [(x0 + a, x0 + b) for a, b in runs]))
         for s, e in runs:
             wd = e - s
-            if 6 <= wd <= 55:
-                return (x0 + (s + e) / 2.0, cy)
+            mid = x0 + (s + e) / 2.0
+            # 紧贴悬浮球的那几段是机器人图标自身的高光，跳过
+            if 6 <= wd <= 55 and mid >= cx + 60:
+                return (mid, cy)
     except Exception:
         pass
     return None
