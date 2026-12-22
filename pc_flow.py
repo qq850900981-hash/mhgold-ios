@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ao"
+FLOW_VER = "2026-12-23ap"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1432,13 +1432,16 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 _time.sleep(0.4)
                 continue
             bad_mode = 0
-            _st("清理：向上逐屏核对（第%d屏，已删%d个）" % (_step + 1, deleted[0]))
             entries = _clean_email_entries(items)
             extras = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
-                      and float(e[3] if len(e) > 3 else 0) >= 0.80
-                      and 0.30 <= e[2] <= 0.72
+                      and float(e[3] if len(e) > 3 else 0) >= 0.72
+                      and 0.26 <= e[2] <= 0.78
                       and int(fails.get(e[0], 0)) < 2]
             extras.sort(key=lambda e: e[2])
+            _st("清理：向上逐屏核对（第%d屏，看到[%s]，待删[%s]，已删%d个）" % (
+                _step + 1,
+                ",".join("%s(%.2f)" % (e[0], float(e[3] if len(e) > 3 else 0)) for e in entries),
+                ",".join(e[0] for e in extras), deleted[0]))
             did = False
             for ent in extras:
                 if _stop():
