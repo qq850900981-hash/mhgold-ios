@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23av"
+FLOW_VER = "2026-12-23aw"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1413,65 +1413,118 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             _st("清理：已删除 %s（累计 %d）" % (hit[0], deleted[0]))
             return True
 
-        # 点击「删除记录」后当前位置不动，直接从这里往上逐屏对比识别：
-        # 后台换号数据里没有的账号 → 点红色减号 → 确认删除，直到滑到列表最上方为止
-        prev_sig = None
-        stable = 0
-        bad_mode = 0
-        for _step in range(90):
-            if _stop():
-                break
-            q = _clean_q(w)
-            if q is None:
-                break
-            items = _clean_ocr_q(q)
-            if not _clean_is_delete_mode(q, items):
-                bad_mode += 1
-                if bad_mode >= 3:
-                    break
-                _time.sleep(0.4)
-                continue
-            bad_mode = 0
-            entries = _clean_email_entries(items)
-            extras = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
-                      and float(e[3] if len(e) > 3 else 0) >= 0.72
-                      and 0.26 <= e[2] <= 0.78
-                      and int(fails.get(e[0], 0)) < 2]
-            extras.sort(key=lambda e: e[2])
-            _st("清理：向上逐屏核对（第%d屏，看到[%s]，待删[%s]，已删%d个）" % (
-                _step + 1,
-                ",".join("%s(%.2f)" % (e[0], float(e[3] if len(e) > 3 else 0)) for e in entries),
-                ",".join(e[0] for e in extras), deleted[0]))
-            did = False
-            for ent in extras:
-                if _stop():
-                    break
-                if _delete_one(ent):
-                    did = True
-                    break
-                fails[ent[0]] = int(fails.get(ent[0], 0)) + 1
-                if fails[ent[0]] >= 2:
-                    _st("清理：%s 删除未成功，跳过不动（防误删）" % ent[0])
-            if did:
-                stable = 0
-                prev_sig = None
-                continue
-            sig = tuple(e[0] for e in entries)
-            if sig == prev_sig:
-                stable += 1
-                if stable >= 2:
-                    _st("清理：已到列表最上方，全部核对完")
-                    break
-            else:
-                stable = 0
-                prev_sig = sig
-            # 往上翻：手指在列表区域内自上往下滑，列表往顶部回滚
-            _swipe_screen_frac(w, 0.50, 0.45, 0.50, 0.80, dur=0.30)
-            _time.sleep(0.30)
+        # 点击「删除记录」后当前位置不动，直接从这里往上逐屏对比识别。
+        # 一屏只露 2~3 行，步子一大中间行就永远看不到（之前 tujsrfw@163.com 就是这么漏的）：
+        # 步长压到约 0.2 屏高，并要求相邻两屏至少有一个共同账号，否则回滑补扫。
+        def _grab(full=False):
+            qq = _clean_q(w)
+            if qq is None:
+                return None, [], []
+            it = list(_clean_ocr_q(qq) or [])
+            if full:
+                try:
+                    it2 = _aux_ocr_q(qq) or []
+                    if it2:
+                        it = it + list(it2)
+                except Exception:
+                    pass
+            return qq, it, _clean_email_entries(it)
 
+        def _extras_of(entries):
+            ex = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
+                  and float(e[3] if len(e) > 3 else 0) >= 0.72
+                  and 0.26 <= e[2] <= 0.78
+                  and int(fails.get(e[0], 0)) < 2]
+            ex.sort(key=lambda e: e[2])
+            return ex
+
+        def _try_delete(ent, tag=""):
+            if _stop():
+                return False
+            if _delete_one(ent):
+                fails.pop(ent[0], None)
+                return True
+            fails[ent[0]] = int(fails.get(ent[0], 0)) + 1
+            if fails[ent[0]] >= 2:
+                _st("清理：%s 删除未成功，跳过不动（防误删）" % ent[0])
+            return False
+
+        def _scan(up=True, max_step=160):
+            prev_sig = None
+            stable = 0
+            bad_mode = 0
+            last_set = None
+            step_i = 0
+            while step_i < max_step:
+                if _stop():
+                    return
+                step_i += 1
+                q, items, entries = _grab()
+                if q is None:
+                    return
+                if not _clean_is_delete_mode(q, _clean_ocr_q(q)):
+                    bad_mode += 1
+                    if bad_mode >= 3:
+                        return
+                    _time.sleep(0.4)
+                    continue
+                bad_mode = 0
+                ex = _extras_of(entries)
+                cur_set = set(e[0] for e in entries)
+                _st("清理：%s逐屏核对（第%d屏，看到[%s]，待删[%s]，已删%d个）" % (
+                    "向上" if up else "向下", step_i,
+                    ",".join("%s(%.2f)" % (e[0], float(e[3] if len(e) > 3 else 0)) for e in entries),
+                    ",".join(e[0] for e in ex), deleted[0]))
+                did = False
+                for ent in ex:
+                    if _try_delete(ent):
+                        did = True
+                        break
+                if did:
+                    stable = 0
+                    prev_sig = None
+                    last_set = None
+                    continue
+                sig = tuple(e[0] for e in entries)
+                if sig == prev_sig:
+                    stable += 1
+                    if stable >= 2:
+                        return
+                else:
+                    stable = 0
+                    prev_sig = sig
+                # 相邻两屏没有任何共同账号＝这一步跨过了整行，往回补一屏（用全屏 OCR 兜底）
+                if up and last_set and cur_set and not (last_set & cur_set):
+                    _st("清理：这一步跳过头，回滑补一屏")
+                    _swipe_screen_frac(w, 0.50, 0.46, 0.50, 0.60, dur=0.26)
+                    _time.sleep(0.40)
+                    q2, it2, en2 = _grab(full=True)
+                    for ent in _extras_of(en2):
+                        if _try_delete(ent):
+                            break
+                    en2 = _clean_email_entries(it2)
+                    cur_set = cur_set | set(e[0] for e in en2)
+                last_set = cur_set
+                if up:
+                    _swipe_screen_frac(w, 0.50, 0.60, 0.50, 0.38, dur=0.28)
+                else:
+                    _swipe_screen_frac(w, 0.50, 0.38, 0.50, 0.60, dur=0.28)
+                _time.sleep(0.42)
+
+        _st("清理：开始向上逐屏核对")
+        _scan(up=True)
         if _stop():
             _st("清理已停止")
             return False
+        _mark2 = deleted[0]
+        _st("清理：已到列表最上方，再从上往下复核一遍（防漏行）")
+        _scan(up=False)
+        if _stop():
+            _st("清理已停止")
+            return False
+        if deleted[0] > _mark2:
+            _st("清理：复核时又清掉 %d 个，再向上收一遍" % (deleted[0] - _mark2))
+            _scan(up=True)
         # 点「完成」退出删除模式
         q = _clean_q(w)
         c = None
