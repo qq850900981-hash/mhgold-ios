@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ah"
+FLOW_VER = "2026-12-23ai"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2727,7 +2727,9 @@ def _wps_used_date_write(cdp, email):
               "if(String(row[c]||'').trim().toLowerCase()===" + _json.dumps(em) + "){hit=r+1;break;}}if(hit)break;}"
               "if(!hit)return 'norow';"
               "try{const h=await (await s.Range('J1')).Value;if(!String(h||'').trim()){await ((await s.Range('J1')).Value='放入日期');}}catch(e){}"
-              "await ((await s.Range('J'+hit)).Value=" + _json.dumps([[d]]) + ");"
+              "const rg=await s.Range('J'+hit);"
+              "await (rg.Value=" + _json.dumps([[d]]) + ");"
+              "try{await (rg.Font.Color=255);}catch(e){}\n"
               "return 'ok '+hit;}catch(e){return 'err '+String(e&&e.message||e)}})()")
         r = cdp.ev(js)
         _log("wps used date acct=%s res=%s date=%s" % (email, r, d))
