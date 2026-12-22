@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dj"
+FLOW_VER = "2026-12-23dk"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2504,25 +2504,6 @@ def _mh_ensure_script_btns():
 
 def _mh_script_tick():
     """定时刷新用：每次热载入都重新定义，保证绑定的是最新实现。"""
-    try:
-        _dbg = globals().get("_MH_DEBUG_TAP")
-        if _dbg:
-            globals()["_MH_DEBUG_TAP"] = None
-            from PySide6.QtWidgets import QApplication as _QA
-            _app = _QA.instance()
-            for _w in (_app.topLevelWidgets() if _app is not None else []):
-                if not hasattr(_w, "b_script_stop"):
-                    continue
-                for _pt in (_dbg if isinstance(_dbg, (list, tuple)) else [_dbg]):
-                    _q, _aimg = _mh_shot_arr(_w)
-                    if _aimg is None:
-                        continue
-                    _ok = _mh_tap_px(_w, _q, float(_pt[0]), float(_pt[1]), 0.08)
-                    _log("dbg tap %r ok=%r" % (_pt, _ok))
-                    _time.sleep(0.7)
-                break
-    except Exception as _e:
-        _log("dbg tap err %r" % (_e,))
     try:
         _mh_ensure_script_btns()
     except Exception:
