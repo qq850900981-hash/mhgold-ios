@@ -9,7 +9,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23a"
+FLOW_VER = "2026-12-23b"
 
 # 原始函数只备份一次（重复载入时不把自己套自己）
 if not callable(globals().get("_flow_orig_quick_login_page")):
