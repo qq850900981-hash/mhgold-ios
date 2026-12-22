@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23j"
+FLOW_VER = "2026-12-23k"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1182,6 +1182,50 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
         _log("invalid flow err %r" % (e,))
         _st("异常清号流程出错：%s" % str(e)[:40])
         return False
+
+
+# ==================== 安全验证识别：含「账号存在被盗风险」页 ====================
+
+_RISK_TXT_WORDS = ("存在被盗风险", "通过修改密码", "反馈登录问题", "需要进行安全验证",
+                   "为保障您的账号安全")
+
+
+def _is_safe_verify_risk_page(q):
+    """「安全验证：经检测您的账号xxx存在被盗风险…通过修改密码[推荐] / 反馈登录问题」这一页，
+    没有大蓝「下一步」，老判据认不出来，这里按正文文字认成安全验证页。"""
+    try:
+        if q is None:
+            return False
+        try:
+            items = _ocr_region_q(q, 0.02, 0.26, 0.78, 0.64)
+        except Exception:
+            items = []
+        txt = "".join(str(it.get("text") or "") for it in (items or []))
+        txt = txt.replace(" ", "").replace("　", "")
+        if not txt:
+            return False
+        if ("安全验证" in txt) and any(wd in txt for wd in _RISK_TXT_WORDS):
+            return True
+        return any(wd in txt for wd in ("存在被盗风险", "通过修改密码", "反馈登录问题"))
+    except Exception:
+        return False
+
+
+try:
+    _is_safe_verify_page_orig
+except NameError:
+    _is_safe_verify_page_orig = _is_safe_verify_page
+
+
+def _is_safe_verify_page(img):
+    """安全验证页识别（含：请输入任意手机验证 / 账号存在被盗风险·通过修改密码）。"""
+    try:
+        if _is_safe_verify_page_orig(img):
+            return True
+    except Exception:
+        pass
+    return _is_safe_verify_risk_page(img)
+
 
 
 # ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
