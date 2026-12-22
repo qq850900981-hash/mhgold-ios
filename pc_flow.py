@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ab"
+FLOW_VER = "2026-12-23ac"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2801,6 +2801,55 @@ try:
                 pass
 except Exception as _eZ:
     _log("uifixz err %r" % (_eZ,))
+
+
+# ==================== 绑定数据/换号数据对话框：标题栏实时显示角色数量 ====================
+def _role_dlg_patch():
+    try:
+        import sys as _sys
+        gp = _sys.modules.get("gold_panel")
+        if gp is None:
+            return
+        cls = getattr(gp, "BatchEditDialog", None)
+        if cls is None or getattr(cls, "_mh_role_cnt_patched", False):
+            return
+        _orig_init = cls.__init__
+
+        def _init(self, cols, data, types, title="批量编辑数据", parent=None):
+            _orig_init(self, cols, data, types, title=title, parent=parent)
+            try:
+                ed = (getattr(self, "editors", None) or {}).get("换号数据")
+                if ed is None:
+                    return
+                from PySide6.QtWidgets import QLabel as _QLD
+                from PySide6.QtCore import Qt as _QtD
+                lbl = _QLD(self)
+                lbl.setStyleSheet("font-size:13px;font-weight:700;color:#ffd166;background:transparent;")
+                lbl.setAttribute(_QtD.WA_TransparentForMouseEvents, True)
+                tb = getattr(self, "_title_bar", None)
+                if tb is not None and tb.layout() is not None:
+                    lay = tb.layout()
+                    lay.insertWidget(max(0, lay.count() - 1), lbl)
+                self._role_cnt_lbl = lbl
+
+                def _upd():
+                    try:
+                        n = int(_role_total_rows_text(ed.toPlainText()))
+                        lbl.setText("角色数量：%d" % n)
+                    except Exception:
+                        pass
+                ed.textChanged.connect(_upd)
+                _upd()
+            except Exception as _e:
+                _log("role dlg patch err %r" % (_e,))
+        cls.__init__ = _init
+        cls._mh_role_cnt_patched = True
+        _log("role dlg counter patched")
+    except Exception as _e:
+        _log("role dlg patch err0 %r" % (_e,))
+
+
+_role_dlg_patch()
 
 
 
