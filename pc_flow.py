@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cw"
+FLOW_VER = "2026-12-23cx"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2124,27 +2124,35 @@ def _mh_icons(a, cx, cy):
             runs.append((s, len(col)))
         merged = []
         for s, e in runs:
-            if merged and s - merged[-1][1] <= 4:
+            if merged and s - merged[-1][1] <= 8:
                 merged[-1] = (merged[-1][0], e)
             else:
                 merged.append((s, e))
-        cands = [x0 + (s + e) / 2.0 for s, e in merged if 8 <= (e - s) <= 62]
+        cands = [x0 + (s + e) / 2.0 for s, e in merged if 2 <= (e - s) <= 62]
         _log("icons cx=%d cy=%d runs=%r cands=%r" % (
             cx, cy, [(x0 + aa, x0 + bb) for aa, bb in merged], [round(c, 0) for c in cands]))
-        if len(cands) < 2:
-            return []
+        W = float(W)
         best = []
         for i in range(len(cands)):
+            d0 = cands[i] - cx
+            if not (0.040 * W <= d0 <= 0.115 * W):
+                continue
             chain = [cands[i]]
             for c in cands[i + 1:]:
                 d = c - chain[-1]
-                if 80 <= d <= 155:
+                if 0.045 * W <= d <= 0.105 * W:
                     chain.append(c)
-                elif d > 155:
+                elif d > 0.11 * W:
                     break
             if len(chain) > len(best):
                 best = chain
-        return best if len(best) >= 2 else []
+        if len(best) >= 2:
+            step = (best[-1] - best[0]) / float(len(best) - 1)
+            while len(best) < 3 and best[-1] + step < W - 2:
+                best.append(best[-1] + step)
+            _log("icons chain=%r step=%.1f" % ([round(c, 0) for c in best], step))
+            return best
+        return []
     except Exception:
         return []
 
