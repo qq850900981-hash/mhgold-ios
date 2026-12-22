@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ba"
+FLOW_VER = "2026-12-23bb"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1286,7 +1286,7 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
 
 
 def _clean_account_list(w, stop_fn=None, status_fn=None):
-    _CLEAN_DIAG = True
+    _CLEAN_DIAG = False
     """清理账号列表：删除不在当前设备后台「换号数据」中的登录记录。
     从当前界面开始（已记账号登录页→点账号右侧箭头展开列表）→ 上滑到列表底部点「删除记录」
     → 上滑逐屏识别，后台换号数据里没有的账号点红色减号→确认删除 → 删完点「完成」→ 点右上角 ✕ 关闭。"""
@@ -1529,6 +1529,24 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             return True
 
         def _scroll(up):
+            # 先走"鼠标滚轮"通道：这是程序自带的滚画面逻辑（用户平时就这么滚），
+            # 手势滑动在这个弹窗里被吞掉，滚轮往往还能生效。
+            cv = getattr(w, "canvas", None)
+            if cv is not None and not getattr(cv, "_mh_wheel_busy", False):
+                _q0 = _clean_q(w)
+                _s0 = _page_sig(_clean_ocr_q(_q0)) if _q0 is not None else ()
+                try:
+                    _start_wheel(cv, 120 if up else -120)
+                except Exception as _e:
+                    _log("clean wheel err %r" % (_e,))
+                _time.sleep(0.65)
+                _q1 = _clean_q(w)
+                if _q1 is not None:
+                    _s1 = _page_sig(_clean_ocr_q(_q1))
+                    _moved = bool(_s0 and _s1 and _s1 != _s0)
+                    _log("clean wheel up=%s moved=%s" % (up, _moved))
+                    if _moved:
+                        return True
             modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3, 4]
             for m in modes:
                 q0 = _clean_q(w)
