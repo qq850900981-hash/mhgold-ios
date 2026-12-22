@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ap"
+FLOW_VER = "2026-12-23aq"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3251,6 +3251,288 @@ def _role_dlg_frame_patch():
 
 
 _role_dlg_frame_patch()
+
+
+# ==================== 绑定按钮：用户中心界面识别邮箱 → 按后台换号数据格式换邮箱追加一行 ====================
+try:
+    _orig_fill_bind_data_uc
+except NameError:
+    _orig_fill_bind_data_uc = _fill_bind_data
+
+try:
+    _orig_poll_pending_bind_uc
+except NameError:
+    _orig_poll_pending_bind_uc = _poll_pending_bind
+
+_UC_PENDING_SKIP = {"n": 0}
+
+
+def _poll_pending_bind(w):
+    """用户中心识别绑定（不是从 WPS 盒子登录的）不移动 WPS 盒子（全新）行。"""
+    if _UC_PENDING_SKIP.get("n", 0) > 0:
+        _UC_PENDING_SKIP["n"] -= 1
+        try:
+            _log("uc bind: 用户中心绑定，不移动 WPS 盒子行 dev=%s" % _live_dev_no(w))
+        except Exception:
+            pass
+        return
+    return _orig_poll_pending_bind_uc(w)
+
+
+def _uc_flat(t):
+    s = str(t or "")
+    for ch in (" ", "\u3000", "\t", "\n", "\r"):
+        s = s.replace(ch, "")
+    return s
+
+
+def _uc_find_emails(items):
+    """从 OCR 结果里提取邮箱候选（小写）。"""
+    out = []
+    joined = "".join(_uc_flat(it.get("text")) for it in (items or []))
+    srcs = [joined] + [_uc_flat(it.get("text")) for it in (items or [])]
+    pat = r"[A-Za-z0-9][A-Za-z0-9._%+\-]{2,40}@[A-Za-z0-9\-]{2,24}(?:\.[A-Za-z]{2,6})+"
+    for s in srcs:
+        for m in _re.finditer(pat, s):
+            e = m.group(0).strip(".").lower()
+            if e and e not in out:
+                out.append(e)
+    return out
+
+
+def _uc_detect_user_center(w):
+    """当前设备画面是不是「用户中心」界面；是则返回 (True, 页面上的邮箱)。"""
+    try:
+        q = _clean_q(w)
+        if q is None:
+            return False, ""
+        items = []
+        try:
+            items = _aux_ocr_q(q) or []
+        except Exception:
+            items = []
+        if not items:
+            try:
+                items = _ocr_region_q(q, 0.0, 0.0, 1.0, 1.0) or []
+            except Exception:
+                items = []
+        alltxt = "".join(_uc_flat(it.get("text")) for it in items)
+        is_uc = ("用户中心" in alltxt) or (("切换账号" in alltxt) and ("账号管理" in alltxt))
+        if not is_uc:
+            return False, ""
+        reg = []
+        for it in items:
+            try:
+                fx = float(it.get("fx") or 0)
+                fy = float(it.get("fy") or 0)
+            except Exception:
+                continue
+            if 0.10 <= fx <= 0.86 and 0.20 <= fy <= 0.44:
+                reg.append(it)
+        cands = _uc_find_emails(reg) or _uc_find_emails(items)
+        if not cands:
+            # 区域放大 3 倍再 OCR 一次，提升小字号邮箱识别精度
+            try:
+                from PySide6.QtCore import Qt as _QtUC
+                W, H = q.width(), q.height()
+                cx0 = max(0, int(W * 0.10)); cy0 = max(0, int(H * 0.20))
+                cx1 = min(W, int(W * 0.88)); cy1 = min(H, int(H * 0.44))
+                if cx1 - cx0 > 20 and cy1 - cy0 > 12:
+                    crop = q.copy(cx0, cy0, cx1 - cx0, cy1 - cy0)
+                    big = crop.scaled(crop.width() * 3, crop.height() * 3,
+                                      _QtUC.KeepAspectRatio, _QtUC.SmoothTransformation)
+                    cands = _uc_find_emails(_ocr_region_q(big, 0.0, 0.0, 1.0, 1.0))
+            except Exception as e:
+                _log("uc big ocr err %r" % (e,))
+        return True, (cands[0] if cands else "")
+    except Exception as e:
+        _log("uc detect err %r" % (e,))
+        return False, ""
+
+
+def _uc_role_custom_val(w):
+    """登录助手「角色」框的自定义值：只有用户改过（有保存记录）或明显不是默认 1 才返回，否则返回空串（保持模板原样）。"""
+    try:
+        dev = str(_live_dev_no(w) or "")
+        try:
+            _role_count_load()
+        except Exception:
+            pass
+        txt = ""
+        ed = getattr(w, "b_role_count_ed", None)
+        try:
+            txt = _re.sub(r"\D", "", str(ed.text() or "")) if ed is not None else ""
+        except Exception:
+            txt = ""
+        saved = ""
+        try:
+            saved = str(_ROLE_COUNT_CACHE.get("map", {}).get(dev, "") or "")
+        except Exception:
+            saved = ""
+        if not txt:
+            return ""
+        if saved or txt != "1":
+            return txt
+        return ""
+    except Exception:
+        return ""
+
+
+def _uc_build_bind_line(old, email, role_val=""):
+    """按现有换号数据行的格式，只把邮箱替换成识别到的邮箱，其余字段不变；角色框自定义了角色数量则替换末位数字。"""
+    tpl = ""
+    for ln in _re.split(r"[\r\n]+", str(old or "")):
+        ln = ln.strip()
+        if ln and "=" in ln:
+            parts = ln.split("=")
+            if len(parts) >= 4 and "@" in parts[1]:
+                tpl = ln
+    line = ""
+    if tpl:
+        parts = tpl.split("=")
+        parts[1] = email
+        line = "=".join(parts)
+    if not line:
+        line = "历史=%s=1=已有角色=1" % email
+    rv = _re.sub(r"\D", "", str(role_val or ""))
+    if rv:
+        if _re.search(r"(=\s*)\d+\s*$", line):
+            line = _re.sub(r"(=\s*)\d+\s*$", lambda m: m.group(1) + rv, line)
+        elif _re.search(r"\d+\s*$", line):
+            line = _re.sub(r"\d+\s*$", rv, line)
+        else:
+            line = line + ("" if line.endswith("=") else "=") + rv
+    return line
+
+
+def _uc_email_in_old(old, email):
+    e = str(email or "").strip().lower()
+    if not e:
+        return False
+    for ln in _re.split(r"[\r\n]+", str(old or "")):
+        if e in ln.lower():
+            return True
+    return False
+
+
+def _fill_bind_data(w, btn):
+    """绑定：停在「用户中心」界面时识别页面邮箱，按后台换号数据格式换邮箱追加一行；
+    其他界面走原来的剪贴板/WPS 盒子（全新）流程。"""
+    try:
+        ok_uc, em_uc = _uc_detect_user_center(w)
+    except Exception:
+        ok_uc, em_uc = False, ""
+    if not ok_uc:
+        return _orig_fill_bind_data_uc(w, btn)
+    dev = _live_dev_no(w)
+    if not em_uc:
+        _log("fill uc: 用户中心界面但没识别到邮箱 dev=%s" % dev)
+        _show_btn_tip(btn, "用户中心没识别到邮箱")
+        return
+    try:
+        if getattr(w, "_mh_fill_busy", False):
+            _show_btn_tip(btn, "正在填入…")
+            return
+        panel = _find_gold_panel()
+        if panel is None:
+            _show_btn_tip(btn, "未找到金币板块")
+            return
+        api = getattr(panel, "api", None)
+        if api is None or not str(getattr(api, "token", "") or "").strip():
+            _show_btn_tip(btn, "金币板块未登录")
+            return
+        key = _bind_match_key(dev)
+        if not key:
+            _show_btn_tip(btn, "取不到当前设备号")
+            return
+        role_val = _uc_role_custom_val(w)
+        rows0 = list(getattr(panel, "bind_rows", None) or [])
+
+        def _find_row(seq):
+            for r in seq or []:
+                d = r.get("d") if isinstance(r, dict) else None
+                if not isinstance(d, dict):
+                    continue
+                val = d.get("设备名", d.get("设备", ""))
+                if _bind_match_key(val) == key:
+                    return r
+            return None
+
+        w._mh_fill_busy = True
+        w._mh_fill_result = None
+        _show_btn_tip(btn, "识别到 %s，正在写入…" % em_uc)
+        _log("fill uc start dev=%s key=%s email=%s role=%r" % (dev, key, em_uc, role_val))
+
+        def _worker():
+            res = {"ok": False, "btn": btn, "panel": panel, "dev": dev, "key": key, "uc": True}
+            try:
+                row = _find_row(rows0)
+                fetched = None
+                if row is None:
+                    try:
+                        rows2, _tot = api.rows("绑定数据")
+                    except Exception as e:
+                        _log("fill uc rows err %r" % (e,))
+                        res["msg"] = "读取绑定数据失败"
+                        w._mh_fill_result = res
+                        return
+                    fetched = rows2
+                    row = _find_row(rows2)
+                if row is None:
+                    res["msg"] = "绑定数据未找到设备%s" % key
+                    w._mh_fill_result = res
+                    return
+                rid = row.get("_id") if isinstance(row, dict) else None
+                if not rid:
+                    res["msg"] = "绑定数据缺少记录ID"
+                    w._mh_fill_result = res
+                    return
+                d = row.get("d") if isinstance(row, dict) else None
+                if not isinstance(d, dict):
+                    d = {}
+                old = "" if d.get("换号数据") is None else str(d.get("换号数据"))
+                if _uc_email_in_old(old, em_uc):
+                    _log("fill uc dup skip dev=%s email=%s" % (dev, em_uc))
+                    res.update({"ok": True, "row": row, "rows": fetched, "new": old,
+                                "len": 0, "dup": True})
+                    w._mh_fill_result = res
+                    return
+                line = _uc_build_bind_line(old, em_uc, role_val)
+                if old.strip():
+                    new = old.rstrip("\r\n") + "\n" + line
+                else:
+                    new = line
+                try:
+                    r = api.edit_data("绑定数据", [rid], {"换号数据": {"value": new, "valueType": "字符串"}})
+                except Exception as e:
+                    _log("fill uc edit err %r" % (e,))
+                    res["msg"] = "写入绑定数据失败"
+                    w._mh_fill_result = res
+                    return
+                try:
+                    code = int((r or {}).get("code", 0))
+                except Exception:
+                    code = 0
+                if code != 200:
+                    msg = ""
+                    if isinstance(r, dict):
+                        msg = str(r.get("msg") or r.get("message") or "")
+                    _log("fill uc bad res=%r" % (r,))
+                    res["msg"] = "写入失败" + (("：" + msg) if msg else "")
+                    w._mh_fill_result = res
+                    return
+                _log("fill uc ok dev=%s email=%s line=%s" % (dev, em_uc, line))
+                _UC_PENDING_SKIP["n"] = 1
+                res.update({"ok": True, "row": row, "rows": fetched, "new": new, "len": len(line)})
+            except Exception as e:
+                _log("fill uc err %r" % (e,))
+                res["msg"] = "填入失败"
+            w._mh_fill_result = res
+
+        _th.Thread(target=_worker, daemon=True).start()
+    except Exception as e:
+        _log("fill uc outer err %r" % (e,))
+        _show_btn_tip(btn, "填入失败")
 
 
 # ==================== 步骤日志实时刷新 ====================
