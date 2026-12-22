@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bk"
+FLOW_VER = "2026-12-23bl"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1929,11 +1929,11 @@ def _mh_ensure_script_btns():
             if not isinstance(prev, QPushButton):
                 prev = btn
             for obj, txt, tip, act, c1, c2, c3 in (
-                    ("b_script_start", "启动", "点手机里脚本悬浮窗的「启动」", "start",
+                    ("b_script_start", "启", "点手机里脚本悬浮窗的「启动」", "start",
                      "#2ecc40", "#41d857", "#25b337"),
-                    ("b_script_pause", "暂停", "点手机里脚本悬浮窗的「暂停」", "pause",
+                    ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」", "pause",
                      "#ff9500", "#ffa726", "#e08600"),
-                    ("b_script_stop", "停止", "点手机里脚本悬浮窗的「停止」", "stop",
+                    ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」", "stop",
                      "#ff3b30", "#ff5b52", "#e0342a")):
                 sb = QPushButton(side)
                 sb.setObjectName(obj)
