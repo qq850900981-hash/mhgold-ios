@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ax"
+FLOW_VER = "2026-12-23ay"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1449,12 +1449,56 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 _st("清理：%s 删除未成功，跳过不动（防误删）" % ent[0])
             return False
 
-        def _scan(up=True, max_step=160):
-            prev_sig = None
-            stable = 0
+        # 设备上「手指往上滑」能滚（进列表时已验证），「手指往下滑」常被弹窗下拉手势吃掉。
+        # 这里做几种手势轮换试点，哪种能让画面真的变就用哪种并记住，滑不动才算到顶/到底。
+        _SCMODE = {"m": None}
+
+        def _page_sig(items):
+            out = []
+            for it in (items or []):
+                try:
+                    out.append((str(it.get("text") or "")[:40], round(float(it.get("fy") or 0), 2)))
+                except Exception:
+                    continue
+            return tuple(out)
+
+        def _scroll_try(up, mode):
+            y0, y1 = (0.30, 0.78) if up else (0.78, 0.30)
+            try:
+                if mode == 0:
+                    _swipe_screen_frac(w, 0.50, y0, 0.50, y1, dur=0.12)
+                elif mode == 1:
+                    _swipe_screen_frac(w, 0.50, y0 + 0.04, 0.50, y1 - 0.04, dur=0.42)
+                elif mode == 2:
+                    _swipe_screen_frac(w, 0.66, y0, 0.66, y1, dur=0.12)
+                else:
+                    _swipe_screen_frac(w, 0.50, y0 + 0.06, 0.50, y1 - 0.10, dur=0.20)
+            except Exception as e:
+                _log("clean scroll try err %r" % (e,))
+            return True
+
+        def _scroll(up):
+            modes = [_SCMODE["m"]] if _SCMODE.get("m") is not None else [0, 1, 2, 3]
+            for m in modes:
+                q0 = _clean_q(w)
+                if q0 is None:
+                    return False
+                s0 = _page_sig(_clean_ocr_q(q0))
+                _scroll_try(up, m)
+                _time.sleep(0.70)
+                q1 = _clean_q(w)
+                if q1 is None:
+                    return False
+                s1 = _page_sig(_clean_ocr_q(q1))
+                if s0 and s1 and s1 != s0:
+                    if _SCMODE.get("m") != m:
+                        _SCMODE["m"] = m
+                        _st("清理：滑动方式%d可用" % (m + 1))
+                    return True
+            return False
+
+        def _scan(up=True, max_step=140):
             bad_mode = 0
-            last_set = None
-            no_move = 0
             step_i = 0
             while step_i < max_step:
                 if _stop():
@@ -1471,7 +1515,6 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     continue
                 bad_mode = 0
                 ex = _extras_of(entries)
-                cur_set = set(e[0] for e in entries)
                 _st("清理：%s逐屏核对（第%d屏，看到[%s]，待删[%s]，已删%d个）" % (
                     "向上" if up else "向下", step_i,
                     ",".join("%s(%.2f)" % (e[0], float(e[3] if len(e) > 3 else 0)) for e in entries),
@@ -1482,49 +1525,11 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                         did = True
                         break
                 if did:
-                    stable = 0
-                    prev_sig = None
-                    last_set = None
                     continue
-                sig = tuple(e[0] for e in entries)
-                if sig == prev_sig:
-                    if no_move < 2:
-                        # 内容一模一样＝刚才那步没滚起来，加大步长再滑一次，别误判成到顶
-                        no_move += 1
-                        _st("清理：画面没动，加大步长再滑（第%d次）" % no_move)
-                        if up:
-                            _swipe_screen_frac(w, 0.50, 0.30, 0.50, 0.76, dur=0.22)
-                        else:
-                            _swipe_screen_frac(w, 0.50, 0.76, 0.50, 0.30, dur=0.22)
-                        _time.sleep(0.55)
-                        continue
-                    stable += 1
-                    if stable >= 2:
-                        return
-                else:
-                    stable = 0
-                    no_move = 0
-                    prev_sig = sig
-                # 相邻两屏没有任何共同账号＝这一步跨过了整行，往回补一屏（用全屏 OCR 兜底）
-                if up and last_set and cur_set and not (last_set & cur_set):
-                    _st("清理：这一步跳过头，回滑补一屏")
-                    # 往上翻过头了：手指往回（向上）滑一小段，把跨过的那行拉回来
-                    _swipe_screen_frac(w, 0.50, 0.58, 0.50, 0.46, dur=0.26)
-                    _time.sleep(0.40)
-                    q2, it2, en2 = _grab(full=True)
-                    for ent in _extras_of(en2):
-                        if _try_delete(ent):
-                            break
-                    en2 = _clean_email_entries(it2)
-                    cur_set = cur_set | set(e[0] for e in en2)
-                last_set = cur_set
-                if up:
-                    # 看更上面的账号：手指在列表区域里往下滑（y 变大），列表内容往上滚
-                    _swipe_screen_frac(w, 0.50, 0.36, 0.50, 0.58, dur=0.30)
-                else:
-                    # 看更下面的账号：手指往上滑（y 变小）
-                    _swipe_screen_frac(w, 0.50, 0.58, 0.50, 0.36, dur=0.30)
-                _time.sleep(0.42)
+                if not _scroll(up):
+                    _st("清理：%s滑不动了，认定已到列表%s"
+                        % ("向上" if up else "向下", "顶部" if up else "底部"))
+                    return
 
         _st("清理：开始向上逐屏核对")
         _scan(up=True)
