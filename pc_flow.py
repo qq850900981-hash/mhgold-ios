@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cn"
+FLOW_VER = "2026-12-23co"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2175,6 +2175,15 @@ def _mh_script_btn_click(w, action):
             p = _mh_btn_label(q, action, dump=True)
             if p is not None:
                 hit = p
+        if hit is not None and ball is not None:
+            try:
+                _w = float(a.shape[1])
+                if abs(float(hit[0]) - float(ball["px"])) < 0.10 * _w:
+                    hit = (float(ball["px"]) + 0.144 * _w, float(hit[1]))
+                    _log("script btn %s: play 贴球太近，改用经验偏移 -> (%.0f,%.0f)"
+                         % (action, hit[0], hit[1]))
+            except Exception:
+                pass
         if hit is None:
             try:
                 q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
