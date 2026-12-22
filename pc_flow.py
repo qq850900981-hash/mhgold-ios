@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23c"
+FLOW_VER = "2026-12-23d"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -459,3 +459,112 @@ def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
             _st("清理：识别当前画面中…")
         _time.sleep(0.45)
     return None
+
+
+# ==================== 登录填写：框里已有同一账号就不重复填 ====================
+def _flow_field_text(w, fx0, fx1, fy0, fy1):
+    """读登录框某一块区域里的 OCR 文字（设备截图的归一化坐标）。"""
+    try:
+        q = _clean_q(w)
+    except Exception:
+        q = None
+    if q is None:
+        return ""
+    for fn in ("_aux_ocr_q", "_clean_ocr_q"):
+        try:
+            items = globals()[fn](q) or []
+        except Exception:
+            items = []
+        got = []
+        for it in items:
+            try:
+                fx = float(it.get("fx") or 0)
+                fy = float(it.get("fy") or 0)
+            except Exception:
+                continue
+            if fx0 <= fx <= fx1 and fy0 <= fy <= fy1:
+                got.append(str(it.get("text") or ""))
+        if got:
+            return "".join(got).replace(" ", "").replace("\u3000", "")
+    return ""
+
+
+def _flow_same_text(cur, target):
+    """框里的字是否就是（或已包含）要填的内容：防重复追加成 a@163.coma@163.com。"""
+    c = str(cur or "").lower().replace(" ", "")
+    a = str(target or "").lower().replace(" ", "")
+    if not a or not c:
+        return False
+    if c == a:
+        return True
+    core = a.split("@")[0]
+    if len(core) >= 6 and core in c:
+        return True
+    if len(a) >= 10 and a[:10] in c:
+        return True
+    return False
+
+
+def _login_with_credentials(w, acct, pwd):
+    """按现有登录手势填账号密码；框里已有同一账号/密码就不重复填写（原来会追加成两串）。"""
+    canvas = getattr(w, "canvas", None)
+    touch = getattr(canvas, "touch", None) if canvas is not None else None
+    if canvas is None or touch is None:
+        return False, "设备未连接"
+    try:
+        ox, oy, dw, dh = _image_rect(canvas)
+        p_acct = _to_dev(canvas, ox + dw * 0.495, oy + dh * 0.364)
+        p_pwd_a = _to_dev(canvas, ox + dw * 0.647, oy + dh * 0.483)
+        p_pwd_b = _to_dev(canvas, ox + dw * 0.647, oy + dh * 0.300)
+        p_blank = _to_dev(canvas, ox + dw * 0.832, oy + dh * 0.468)
+        p_login = _to_dev(canvas, ox + dw * 0.495, oy + dh * 0.599)
+    except Exception:
+        return False, "计算登录框失败"
+    if not p_acct or not p_pwd_a or not p_pwd_b or not p_blank or not p_login:
+        return False, "无法计算登录框位置"
+
+    def _tap(pt):
+        _send_cmd(touch, {"cmd": "touchdown", "id": 1,
+                          "x": int(round(pt[0])), "y": int(round(pt[1]))})
+        _time.sleep(0.06)
+        _send_cmd(touch, {"cmd": "touchup", "id": 1})
+
+    # 先读框里已有内容，再决定要不要填
+    cur_acct = _flow_field_text(w, 0.20, 0.72, 0.24, 0.42)
+    cur_pwd = _flow_field_text(w, 0.20, 0.72, 0.40, 0.57)
+    skip_acct = _flow_same_text(cur_acct, acct)
+    skip_pwd = bool(cur_pwd) and _flow_same_text(cur_pwd, pwd)
+    if not skip_pwd:
+        dots = sum(str(cur_pwd or "").count(x) for x in ("\u2022", "\u25cf", "*", "\u00b7"))
+        skip_pwd = dots >= 6
+    _log("login fields acct=%r pwd_dots=%d skip_acct=%r skip_pwd=%r"
+         % (str(cur_acct)[:40], len(str(cur_pwd or "")), skip_acct, skip_pwd))
+
+    try:
+        with _GEST_LOCK:
+            if not skip_acct:
+                _tap(p_acct)
+                _time.sleep(0.65)
+                _send_cmd(touch, {"cmd": "sendtext", "id": 1, "text": acct})
+                _time.sleep(0.45)
+            else:
+                _log("login: 账号框已有相同账号，跳过填写")
+            kb = _keyboard_open(w)
+            if skip_pwd:
+                _log("login: 密码框已有内容，跳过填写")
+            else:
+                if kb is False:
+                    _tap(p_pwd_a)
+                    _time.sleep(0.60)
+                else:
+                    _tap(p_pwd_b)
+                    _time.sleep(0.45)
+                _send_cmd(touch, {"cmd": "sendtext", "id": 1, "text": pwd})
+                _time.sleep(0.45)
+            _tap(p_blank)
+            _time.sleep(0.85)
+            _tap(p_login)
+        return True, ""
+    except Exception as e:
+        _log("login credential err %r" % (e,))
+        return False, "触摸发送失败"
