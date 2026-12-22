@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ck"
+FLOW_VER = "2026-12-23cl"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1929,8 +1929,8 @@ def _mh_find_ball(a):
         if x0 < W * 0.10 or (x0 + s) > W * 0.90 or y0 < H * 0.10 or (y0 + s) > H * 0.90:
             edge = 0.35
         score += edge
-        # 硬门槛：悬浮球必然贴着屏幕角落、且里面有白色机器人
-        if white < 12:
+        # 硬门槛：悬浮球必然贴着屏幕角落；半露在边框里时白色机器人可能只露一点
+        if white < 4 and dens < 0.60:
             continue
         corner = ((x0 < W * 0.24 or (x0 + s) > W * 0.76) and
                   (y0 < H * 0.24 or (y0 + s) > H * 0.76))
