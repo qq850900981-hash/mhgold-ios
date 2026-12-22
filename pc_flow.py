@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ad"
+FLOW_VER = "2026-12-23ae"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2883,6 +2883,38 @@ def _role_dlg_frame_patch():
 
 
 _role_dlg_frame_patch()
+
+
+# ==================== 步骤日志实时刷新 ====================
+try:
+    _lian_sync_window_orig
+except NameError:
+    _lian_sync_window_orig = _lian_sync_window
+
+
+def _lian_sync_window(w):
+    try:
+        _lian_sync_window_orig(w)
+    except Exception:
+        pass
+    try:
+        box = getattr(w, "b_lian_log", None)
+        panel = getattr(w, "b_lian_panel", None)
+        if box is None:
+            return
+        if panel is not None and panel.isVisible():
+            try:
+                avail = int(panel.height()) - int(box.y()) - 4
+                if avail > 70 and abs(int(box.height()) - avail) > 2:
+                    box.setFixedHeight(avail)
+            except Exception:
+                pass
+        if box.isVisible():
+            sb = box.verticalScrollBar()
+            if sb.value() != sb.maximum():
+                sb.setValue(sb.maximum())
+    except Exception:
+        pass
 
 
 
