@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bg"
+FLOW_VER = "2026-12-23bh"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1219,33 +1219,27 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
         return stop_fn is not None and bool(stop_fn())
 
     def _try_click_delete(q, items):
-        if _clean_is_delete_mode(q, items):
+        if _clean_dmode(q, items):
             return q, items
         allit = list(items or [])
-        try:
-            allit = allit + list(_aux_ocr_q(q) or [])
-        except Exception:
-            pass
-        c = _clean_find_word(allit, ("删除记录", "除记录"), fy0=0.40, fy1=0.92)
+        c = _clean_find_word(allit, ("删除记录", "除记录"), fy0=0.40, fy1=0.95)
         if c is None:
-            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.40, fy1=0.92)
+            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.40, fy1=0.95)
             if c2 is not None:
                 c = (min(0.70, c2[0] + 0.19), c2[1])
         if c is None:
             return None
-        for _try in range(2):
-            _st("清理：点击「删除记录」进入删除模式")
-            _clean_tap_norm(w, c[0], c[1], q)
-            _time.sleep(1.4)
+        _st("清理：点击「删除记录」进入删除模式")
+        _clean_tap_norm(w, c[0], c[1], q)
+        _time.sleep(1.10)
+        for _wait in (0, 0.9):
+            if _wait:
+                _time.sleep(_wait)
             q2 = _clean_q(w)
             if q2 is None:
                 return None
-            items2 = list(_clean_ocr_q(q2) or [])
-            try:
-                items2 = items2 + list(_aux_ocr_q(q2) or [])
-            except Exception:
-                pass
-            if _clean_is_delete_mode(q2, items2):
+            items2 = list(_clean_ocr_wide(q2) or [])
+            if _clean_dmode(q2, items2):
                 return q2, items2
         return None
 
@@ -1261,7 +1255,7 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
                 _time.sleep(0.20)
                 continue
             items = list(_clean_ocr_wide(q) or [])
-            if _clean_is_delete_mode(q, items):
+            if _clean_dmode(q, items):
                 return q, items
             if (_clean_find_word(items, ("删除记录", "除记录"), fy0=0.35, fy1=0.98) is not None
                     or _clean_find_word(items, ("添加新账号",), fy0=0.35, fy1=0.98) is not None):
@@ -1377,6 +1371,28 @@ def _clean_entries_w(items):
             continue
     out.sort(key=lambda x: x[2])
     return out
+
+
+def _clean_dmode(qimg, items=None):
+    """是否已在「删除记录」模式：官方判定 + 宽松兜底（"完成"的 OCR 分数常只有 0.66，红减号更可靠）。"""
+    try:
+        if _clean_is_delete_mode(qimg, items):
+            return True
+    except Exception:
+        pass
+    try:
+        for it in (items or []):
+            t = str(it.get("text") or "")
+            if ("完成" in t) and 0.55 <= float(it.get("fy") or 0) <= 0.95:
+                return True
+    except Exception:
+        pass
+    try:
+        if _ocr_find_delete_minus_all(qimg):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _clean_account_list(w, stop_fn=None, status_fn=None):
@@ -1736,7 +1752,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 q, items, entries = _grab()
                 if q is None:
                     return
-                if not _clean_is_delete_mode(q, items):
+                if not _clean_dmode(q, items):
                     bad_mode += 1
                     if bad_mode >= 3:
                         return
