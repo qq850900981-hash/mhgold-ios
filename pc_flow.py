@@ -8,8 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dd"
-_MH_DEBUG_TAP = [(720.0, 20.0)]
+FLOW_VER = "2026-12-23de"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2227,7 +2226,10 @@ def _mh_icons(a, cx, cy):
                 continue
         if best is None:
             return [], None
-        chain = best[1]
+        chain = list(best[1])
+        # 统一按屏幕从左到右（竖排则从上到下）：idx1=停止、idx2=设置、idx3=暂停
+        _hx = abs(chain[-1][0] - chain[0][0]) >= abs(chain[-1][1] - chain[0][1])
+        chain.sort(key=(lambda p: p[0]) if _hx else (lambda p: p[1]))
         stepx = chain[-1][0] - chain[0][0]
         stepy = chain[-1][1] - chain[0][1]
         n = len(chain) - 1
