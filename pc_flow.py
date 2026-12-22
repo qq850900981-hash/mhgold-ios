@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cz"
+FLOW_VER = "2026-12-23da"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2201,7 +2201,8 @@ def _mh_script_btn_click(w, action):
         if ball is not None and ball["score"] >= 1.0:
             cx, cy = ball["px"], ball["py"]
             hit = _mh_play_x(a, cx, cy, idx)
-            # 认不出一整排图标就点球呼出；最多两轮（第一下可能只是把已展开的收起）
+            _c_tried = False
+            # 认不出一整排图标就点球呼出（只点一次，第二下会把展开的收起来）
             for _try in range(1):
                 if hit is not None:
                     break
@@ -2209,6 +2210,7 @@ def _mh_script_btn_click(w, action):
                     _log("script btn %s: 点悬浮球失败" % action)
                     return False
                 _log("script btn %s: 点悬浮球呼出 try=%d" % (action, _try + 1))
+                _c_tried = True
                 _time.sleep(1.20)
                 q2, a2 = _mh_shot_arr(w)
                 if a2 is None:
@@ -2226,24 +2228,18 @@ def _mh_script_btn_click(w, action):
                 hit = _mh_play_x(a2, cx, cy, idx)
                 _log("script btn %s: 呼出后 play=%r" % (action, hit))
         if hit is None:
-            p = _mh_btn_label(q, action, dump=True)
-            if p is not None:
-                hit = p
-        if hit is None and ball is not None:
-            # 整排认不出时按经验偏移点一下（总比什么都不做强）
-            try:
-                _w = float(a.shape[1])
-                hit = (min(_w - 4.0, float(ball["px"]) + 0.154 * _w * idx), float(ball["py"]))
-                _log("script btn %s: 整排认不出，按经验偏移 (%.0f,%.0f)"
-                     % (action, hit[0], hit[1]))
-            except Exception:
-                hit = None
-        if hit is None:
+            # 认不出图标排就宁可不动，也不按经验偏移乱点（会把游戏界面点开）
             try:
                 q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
             except Exception:
                 pass
-            _log("script btn %s: 找不到启动图标，不点" % action)
+            try:
+                if ball is not None and _c_tried:
+                    _mh_tap_px(w, q, float(ball["px"]), float(ball["py"]), 0.08)
+                    _log("script btn %s: 认不出，点球恢复原状态" % action)
+            except Exception:
+                pass
+            _log("script btn %s: 认不出图标排，不点" % action)
             return False
         hold = 0.08
         ok = _mh_tap_px(w, q, hit[0], hit[1], hold)
