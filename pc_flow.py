@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bo"
+FLOW_VER = "2026-12-23bp"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1987,27 +1987,35 @@ def _mh_ensure_script_btns():
             _log("script btns err %r" % (e,))
 
 
+def _mh_script_tick():
+    """定时刷新用：每次热载入都重新定义，保证绑定的是最新实现。"""
+    try:
+        _mh_ensure_script_btns()
+    except Exception:
+        pass
+
+
 try:
-    if not getattr(globals().get("_scan"), "_mh_script_wrapped", False):
-        _mh_orig_scan = _scan
-
-        def _scan():
-            try:
-                _mh_ensure_script_btns()
-            except Exception:
-                pass
-            return _mh_orig_scan()
-
-        _scan._mh_script_wrapped = True
+    _sc0 = globals().get("_scan")
+    if getattr(_sc0, "_mh_script_wrapped", False):
+        _org = None
+        try:
+            _org = (getattr(_sc0, "__globals__", None) or {}).get("_mh_orig_scan")
+        except Exception:
+            _org = None
+        if _org is not None and not getattr(_org, "_mh_script_wrapped", False):
+            _scan = _org
+            _sc0 = _org
     _T0 = globals().get("_T")
     _tm = _T0.get("timer") if isinstance(_T0, dict) else None
-    if _tm is not None:
+    if _tm is not None and _sc0 is not None:
         try:
             _tm.timeout.disconnect()
         except Exception:
             pass
-        _tm.timeout.connect(globals().get("_scan"))
-        _log("script btns: scan timer rebound")
+        _tm.timeout.connect(_sc0)
+        _tm.timeout.connect(_mh_script_tick)
+        _log("script btns: timer bound tick")
 except Exception as _e0:
     _log("script btns wrap err %r" % (_e0,))
 
