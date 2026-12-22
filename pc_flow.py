@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23da"
+FLOW_VER = "2026-12-23db"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1902,50 +1902,65 @@ def _mh_find_ball(a):
     ii = _np.zeros((H + 1, W + 1), _np.int32)
     ii[1:, 1:] = _np.cumsum(_np.cumsum(teal.astype(_np.int32), 0), 1)
     best = None
+    bandL = max(6, int(W * 0.13))
+    bandR = max(6, int(W * 0.13))
     for s in (16, 20, 24, 28, 32, 38, 44):
         if s >= H or s >= W:
             continue
         n = ii[s:, s:] - ii[:-s, s:] - ii[s:, :-s] + ii[:-s, :-s]
         if n.size == 0:
             continue
-        k = int(n.argmax())
-        yy, xx = divmod(k, n.shape[1])
-        cnt = int(n[yy, xx])
-        dens = cnt / float(s * s)
-        if dens < 0.20:
-            continue
-        x0, y0 = xx, yy
-        inner = a[y0:y0 + s, x0:x0 + s]
-        white = int(((inner[:, :, 0] > 195) & (inner[:, :, 1] > 195) &
-                     (inner[:, :, 2] > 195)).sum())
-        R2 = int(s * 1.05)
-        ax0, ay0 = max(0, x0 - R2), max(0, y0 - R2)
-        ax1, ay1 = min(W, x0 + s + R2), min(H, y0 + s + R2)
-        reg = a[ay0:ay1, ax0:ax1]
-        mx = reg.max(axis=2); mn = reg.min(axis=2); lum = reg.mean(axis=2)
-        grayf = float((((mx - mn) < 34) & (lum > 36) & (lum < 120)).mean())
-        score = dens
-        edge = 0.0
-        if x0 < W * 0.10 or (x0 + s) > W * 0.90 or y0 < H * 0.10 or (y0 + s) > H * 0.90:
-            edge = 0.35
-        score += edge
-        # 硬门槛：悬浮球必然贴着屏幕角落；半露在边框里时白色机器人可能只露一点
-        if white < 4 and dens < 0.60:
-            continue
-        corner = ((x0 < W * 0.24 or (x0 + s) > W * 0.76) and
-                  (y0 < H * 0.24 or (y0 + s) > H * 0.76))
-        touch = (x0 <= 5 or y0 <= 5 or (x0 + s) >= W - 5 or (y0 + s) >= H - 5)
-        if not (corner and touch):
-            continue
-        if 20 <= white <= 500:
-            score += 0.22
-        elif white > 500:
-            score += 0.05
-        if grayf > 0.26:
-            score += 0.25
-        if best is None or score > best[0]:
-            best = (round(score, 2), x0 + s / 2.0, y0 + s / 2.0, s, white,
-                    round(grayf, 2), round(dens, 2), edge > 0)
+        for side in ("L", "R"):
+            nn = n.copy()
+            if side == "L":
+                nn[:, max(0, bandL - s):] = 0
+            else:
+                lim = n.shape[1] - max(0, bandR - s)
+                if lim > 0:
+                    nn[:, :lim] = 0
+            if not nn.any():
+                continue
+            k = int(nn.argmax())
+            yy, xx = divmod(k, nn.shape[1])
+            cnt = int(nn[yy, xx])
+            if cnt < 20:
+                continue
+            dens = cnt / float(s * s)
+            if dens < 0.20:
+                continue
+            x0, y0 = xx, yy
+            # 悬浮球贴在左（或右）边缘、屏幕中下部；顶部那排青绿小图标不是球
+            if y0 < H * 0.15:
+                continue
+            if side == "L" and x0 > W * 0.10:
+                continue
+            if side == "R" and (x0 + s) < W * 0.90:
+                continue
+            inner = a[y0:y0 + s, x0:x0 + s]
+            white = int(((inner[:, :, 0] > 195) & (inner[:, :, 1] > 195) &
+                         (inner[:, :, 2] > 195)).sum())
+            R2 = int(s * 1.05)
+            ax0, ay0 = max(0, x0 - R2), max(0, y0 - R2)
+            ax1, ay1 = min(W, x0 + s + R2), min(H, y0 + s + R2)
+            reg = a[ay0:ay1, ax0:ax1]
+            mx = reg.max(axis=2); mn = reg.min(axis=2); lum = reg.mean(axis=2)
+            grayf = float((((mx - mn) < 34) & (lum > 36) & (lum < 120)).mean())
+            score = dens
+            edge = 0.0
+            if x0 < W * 0.10 or (x0 + s) > W * 0.90 or y0 < H * 0.10 or (y0 + s) > H * 0.90:
+                edge = 0.35
+            score += edge
+            if side == "L":
+                score += 0.30
+            if 20 <= white <= 500:
+                score += 0.22
+            elif white > 500:
+                score += 0.05
+            if grayf > 0.26:
+                score += 0.25
+            if best is None or score > best[0]:
+                best = (round(score, 2), x0 + s / 2.0, y0 + s / 2.0, s, white,
+                        round(grayf, 2), round(dens, 2), edge > 0)
     if best is None:
         return None
     return {"fx": best[1] / float(W), "fy": best[2] / float(H),
@@ -2138,7 +2153,7 @@ def _mh_icons(a, cx, cy):
             chain = []
             for i in range(len(cands)):
                 d0 = cands[i] - cx
-                if not (0.036 * Wf <= d0 <= 0.120 * Wf):
+                if not (0.028 * Wf <= d0 <= 0.170 * Wf):
                     continue
                 one = [cands[i]]
                 for c in cands[i + 1:]:
