@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23co"
+FLOW_VER = "2026-12-23cp"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1897,7 +1897,7 @@ def _mh_find_ball(a):
     H, W, _ = a.shape
     r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
     teal = (g > 85) & ((g - r) > 20) & ((g - b) > -5) & (b > 60) & (r < 130)
-    if int(teal.sum()) < 60:
+    if int(teal.sum()) < 40:
         return None
     ii = _np.zeros((H + 1, W + 1), _np.int32)
     ii[1:, 1:] = _np.cumsum(_np.cumsum(teal.astype(_np.int32), 0), 1)
@@ -1912,7 +1912,7 @@ def _mh_find_ball(a):
         yy, xx = divmod(k, n.shape[1])
         cnt = int(n[yy, xx])
         dens = cnt / float(s * s)
-        if dens < 0.30:
+        if dens < 0.20:
             continue
         x0, y0 = xx, yy
         inner = a[y0:y0 + s, x0:x0 + s]
@@ -2147,6 +2147,15 @@ def _mh_script_btn_click(w, action):
             return False
         ball = _mh_find_ball(a)
         _log("script btn %s ball=%r" % (action, ball))
+        if ball is None or ball.get("score", 0) < 1.0:
+            try:
+                _H, _W = a.shape[0], a.shape[1]
+                ball = {"px": 0.03 * _W, "py": 0.95 * _H, "score": 1.0,
+                        "W": _W, "H": _H, "size": 30, "fallback": True}
+                _log("script btn %s: 球没认出来，按左下角兜底 (%.0f,%.0f)"
+                     % (action, ball["px"], ball["py"]))
+            except Exception:
+                ball = None
         hit = None
         if ball is not None and ball["score"] >= 1.0:
             cx, cy = ball["px"], ball["py"]
