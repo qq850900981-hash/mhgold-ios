@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ag"
+FLOW_VER = "2026-12-23ah"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2709,6 +2709,34 @@ def _wps_note_invalid_reason(cdp, email, reason):
     return True
 
 
+def _wps_used_date_write(cdp, email):
+    '''在「盒子库存（已用）」该账号所在行的 J 列写放入日期（YYYY-MM-DD）。'''
+    try:
+        import json as _json
+        em = str(email or "").strip().lower()
+        if not em:
+            return ""
+        d = _time.strftime("%Y-%m-%d")
+        js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+              "const sh=await wb.Worksheets;let s=null;"
+              "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
+              "if(nm.indexOf('盒子库存')>=0&&nm.indexOf('已用')>=0){s=x;break;}}"
+              "if(!s)return 'nosheet';"
+              "const v=await (await s.Range('A1:I500')).Value;let hit=0;"
+              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
+              "if(String(row[c]||'').trim().toLowerCase()===" + _json.dumps(em) + "){hit=r+1;break;}}if(hit)break;}"
+              "if(!hit)return 'norow';"
+              "try{const h=await (await s.Range('J1')).Value;if(!String(h||'').trim()){await ((await s.Range('J1')).Value='放入日期');}}catch(e){}"
+              "await ((await s.Range('J'+hit)).Value=" + _json.dumps([[d]]) + ");"
+              "return 'ok '+hit;}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = cdp.ev(js)
+        _log("wps used date acct=%s res=%s date=%s" % (email, r, d))
+        return str(r or "")
+    except Exception as _e:
+        _log("wps used date err %r" % (_e,))
+        return ""
+
+
 def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None):
     ok, msg = _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label)
     if ok and "盒子无效" in str(dest_label or ""):
@@ -2716,6 +2744,11 @@ def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None)
             _wps_note_invalid_reason(cdp, email, note or _flow_inv_reason_get())
         except Exception as _e:
             _log("wps note invalid err %r" % (_e,))
+    if ok and "盒子库存" in str(dest_label or ""):
+        try:
+            _wps_used_date_write(cdp, email)
+        except Exception as _e:
+            _log("wps used date wrap err %r" % (_e,))
     return ok, msg
 
 
