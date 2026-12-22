@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bl"
+FLOW_VER = "2026-12-23bm"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1917,6 +1917,14 @@ def _mh_ensure_script_btns():
             if btn is None or not isinstance(btn, QPushButton):
                 continue
             if isinstance(getattr(w, "b_script_stop", None), QPushButton):
+                for _o, _t, _tip in (("b_script_start", "启", "点手机里脚本悬浮窗的「启动」"),
+                                     ("b_script_pause", "暂", "点手机里脚本悬浮窗的「暂停」"),
+                                     ("b_script_stop", "停", "点手机里脚本悬浮窗的「停止」")):
+                    _b = getattr(w, _o, None)
+                    if isinstance(_b, QPushButton):
+                        if _b.text() != _t:
+                            _b.setText(_t)
+                        _b.setToolTip(_tip)
                 continue
             side = getattr(w, "_side", None) or btn.parentWidget() or w
             if side is None:
