@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dk"
+FLOW_VER = "2026-12-23dl"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2281,6 +2281,111 @@ def _mh_play_x(a, cx, cy, idx=1):
     return None
 
 
+def _mh_find_dot(a):
+    """找 iPhone 辅助触控那个半透明白点（只在左右边带里：亮的圆 + 细白环）。"""
+    try:
+        import numpy as _np
+        import cv2 as _cv2
+        H, W, _ = a.shape
+        u8 = _np.clip(a, 0, 255).astype(_np.uint8)
+        lum = _cv2.cvtColor(u8, _cv2.COLOR_RGB2GRAY).astype(_np.float32)
+        mx = u8.max(axis=2).astype(_np.float32)
+        mn = u8.min(axis=2).astype(_np.float32)
+        sat = mx - mn
+        best = None
+        band = int(W * 0.26)
+        for r in (26, 29, 32, 35, 38, 41):
+            k = 2 * r + 5
+            c0 = r + 2
+            yy, xx = _np.mgrid[0:k, 0:k]
+            d = _np.sqrt((xx - c0) ** 2 + (yy - c0) ** 2)
+            ring = _np.zeros((k, k), _np.float32)
+            ring[(d > r - 2.6) & (d <= r + 0.6)] = 1.0
+            ring /= max(1.0, ring.sum())
+            inner = (d <= r - 8).astype(_np.float32)
+            inner /= max(1.0, inner.sum())
+            ringmap = _cv2.filter2D(lum, -1, ring)
+            innermap = _cv2.filter2D(lum, -1, inner)
+            satmap = _cv2.filter2D(sat, -1, inner)
+            score = _np.where(
+                (ringmap >= 196) & (innermap >= 118) & (innermap <= 246) &
+                (satmap <= 58) & ((ringmap - innermap) >= 8),
+                (ringmap - innermap) + ringmap * 0.05 - satmap * 0.5, -999.0)
+            pad = c0 + 4
+            score[:pad, :] = -999
+            score[-pad:, :] = -999
+            score[:, :pad] = -999
+            score[:, -pad:] = -999
+            score[:, band:W - band] = -999
+            idx = int(_np.argmax(score))
+            y1, x1 = divmod(idx, W)
+            s = float(score[y1, x1])
+            if s >= 22 and (best is None or s > best[0]):
+                best = (s, x1, y1, r)
+        if best is None:
+            return None
+        return {"px": float(best[1]), "py": float(best[2]), "r": int(best[3])}
+    except Exception:
+        return None
+
+
+def _mh_drag_px(w, q, p0, p1):
+    """从截图坐标 p0 慢速拖到 p1（拖动小白点用）。"""
+    try:
+        canvas = getattr(w, "canvas", None)
+        touch = getattr(canvas, "touch", None) if canvas is not None else None
+        if canvas is None or touch is None or q is None:
+            return False
+        sw, sh = float(q.width()), float(q.height())
+        ox, oy, dw, dh = _image_rect(canvas)
+        p_a = _to_dev(canvas, ox + dw * (float(p0[0]) / sw), oy + dh * (float(p0[1]) / sh))
+        p_b = _to_dev(canvas, ox + dw * (float(p1[0]) / sw), oy + dh * (float(p1[1]) / sh))
+        if not p_a or not p_b:
+            return False
+        x0, y0 = float(p_a[0]), float(p_a[1])
+        x1, y1 = float(p_b[0]), float(p_b[1])
+        with _GEST_LOCK:
+            _send_cmd(touch, {"cmd": "touchdown", "id": 1,
+                              "x": int(round(x0)), "y": int(round(y0))})
+            _time.sleep(0.20)
+            for i in range(1, 13):
+                t = i / 12.0
+                _send_cmd(touch, {"cmd": "touchmove", "id": 1,
+                                  "x": int(round(x0 + (x1 - x0) * t)),
+                                  "y": int(round(y0 + (y1 - y0) * t))})
+                _time.sleep(0.03)
+            _time.sleep(0.12)
+            _send_cmd(touch, {"cmd": "touchup", "id": 1})
+        return True
+    except Exception as e:
+        _log("drag px err %r" % (e,))
+        return False
+
+
+def _mh_dodge_dot(w, q, a, cx, cy):
+    """iPhone 小白点盖住悬浮球/图标时，先把它拖到不挡人的角落。"""
+    dot = _mh_find_dot(a)
+    if dot is None:
+        return False
+    if abs(dot["px"] - cx) + abs(dot["py"] - cy) > 140:
+        _log("dot at (%.0f,%.0f) 不挡球，不动" % (dot["px"], dot["py"]))
+        return False
+    H, W = a.shape[0], a.shape[1]
+    if cx < W * 0.5:
+        pts = [(W - 42.0, 50.0), (W - 42.0, H - 50.0), (42.0, H - 160.0)]
+    else:
+        pts = [(42.0, 50.0), (42.0, H - 50.0), (W - 42.0, H - 160.0)]
+    dst = pts[0]
+    for p in pts:
+        if abs(p[0] - cx) + abs(p[1] - cy) > 200:
+            dst = p
+            break
+    ok = _mh_drag_px(w, q, (dot["px"], dot["py"]), dst)
+    _log("dot dodge (%.0f,%.0f)->(%.0f,%.0f) r=%d ok=%r"
+         % (dot["px"], dot["py"], dst[0], dst[1], dot["r"], ok))
+    return bool(ok)
+
+
 def _mh_script_btn_click(w, action):
     """点脚本悬浮窗：收起状态先点悬浮球呼出，再点 ▶（停止走长按）。"""
     _log("script btn click %s v=cq" % action)
@@ -2333,6 +2438,22 @@ def _mh_script_btn_click(w, action):
                 a = a2
                 hit = _mh_play_x(a2, cx, cy, idx)
                 _log("script btn %s: 呼出后 play=%r" % (action, hit))
+        if hit is None and ball is not None:
+            # 认不出图标排时，先看是不是被 iPhone 小白点盖住了：盖住就拖开再认一次
+            try:
+                _q3, _a3 = _mh_shot_arr(w)
+                if _a3 is not None and _mh_dodge_dot(w, _q3, _a3, cx, cy):
+                    _time.sleep(0.45)
+                    q, a = _mh_shot_arr(w)
+                    if a is not None:
+                        b3 = _mh_find_ball(a)
+                        if b3 is None or b3["score"] < 1.0 or (
+                                abs(b3["px"] - ball["px"]) + abs(b3["py"] - ball["py"]) > 40):
+                            b3 = ball
+                        hit = _mh_play_x(a, b3["px"], b3["py"], idx)
+                        _log("script btn %s: 移开小白点后 play=%r" % (action, hit))
+            except Exception:
+                pass
         if hit is None:
             # 认不出图标排就宁可不动，也不按经验偏移乱点（会把游戏界面点开）
             try:
