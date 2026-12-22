@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ac"
+FLOW_VER = "2026-12-23ad"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2850,6 +2850,39 @@ def _role_dlg_patch():
 
 
 _role_dlg_patch()
+
+
+# ==================== 标题栏「角色数量」标签加红框 ====================
+def _role_dlg_frame_patch():
+    try:
+        import sys as _sys
+        gp = _sys.modules.get("gold_panel")
+        if gp is None:
+            return
+        cls = getattr(gp, "BatchEditDialog", None)
+        if cls is None or getattr(cls, "_mh_role_frame_patched", False):
+            return
+        _prev = cls.__init__
+
+        def _init2(self, *a, **kw):
+            _prev(self, *a, **kw)
+            try:
+                lbl = getattr(self, "_role_cnt_lbl", None)
+                if lbl is not None:
+                    lbl.setStyleSheet(
+                        "font-size:12.5px;font-weight:700;color:#e51c23;"
+                        "border:1px solid #e51c23;border-radius:4px;"
+                        "padding:1px 5px;background:transparent;")
+            except Exception:
+                pass
+        cls.__init__ = _init2
+        cls._mh_role_frame_patched = True
+        _log("role dlg frame patched")
+    except Exception as _e:
+        _log("role dlg frame err %r" % (_e,))
+
+
+_role_dlg_frame_patch()
 
 
 
