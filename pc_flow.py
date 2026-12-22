@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23aq"
+FLOW_VER = "2026-12-23ar"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3417,7 +3417,12 @@ def _uc_email_in_old(old, email):
 
 def _fill_bind_data(w, btn):
     """绑定：停在「用户中心」界面时识别页面邮箱，按后台换号数据格式换邮箱追加一行；
-    其他界面走原来的剪贴板/WPS 盒子（全新）流程。"""
+    其他界面走原来的剪贴板/WPS 盒子（全新）流程。一键连运行中不启用此识别。"""
+    try:
+        if getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False):
+            return _orig_fill_bind_data_uc(w, btn)
+    except Exception:
+        pass
     try:
         ok_uc, em_uc = _uc_detect_user_center(w)
     except Exception:
