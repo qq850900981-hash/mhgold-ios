@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ct"
+FLOW_VER = "2026-12-23cu"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2101,8 +2101,8 @@ def _mh_play_x(a, cx, cy, idx=1):
     """悬浮球右侧那排图标里第 idx 个（1=停止/启动，2=设置，3=暂停），返回 (px, py)。"""
     try:
         H, W = a.shape[0], a.shape[1]
-        y0 = max(0, int(cy - 20))
-        y1 = min(H, int(cy + 21))
+        y0 = max(0, int(cy - 13))
+        y1 = min(H, int(cy + 14))
         x0 = max(0, int(cx + 18))
         x1 = min(W, int(cx + 520))
         if x1 - x0 >= 12 and y1 - y0 >= 8:
@@ -2112,7 +2112,7 @@ def _mh_play_x(a, cx, cy, idx=1):
             runs = []
             s = None
             for i, v in enumerate(col):
-                if v >= 5:
+                if v >= 6:
                     if s is None:
                         s = i
                 else:
@@ -2123,7 +2123,7 @@ def _mh_play_x(a, cx, cy, idx=1):
                 runs.append((s, len(col)))
             merged = []
             for s, e in runs:
-                if merged and s - merged[-1][1] <= 7:
+                if merged and s - merged[-1][1] <= 4:
                     merged[-1] = (merged[-1][0], e)
                 else:
                     merged.append((s, e))
@@ -2134,7 +2134,7 @@ def _mh_play_x(a, cx, cy, idx=1):
             if len(valid) >= idx:
                 return (valid[idx - 1], cy)
         # 认不出白块时按经验偏移兜底（736 宽实测：球心 +106 是第一个图标）
-        return (min(W - 4.0, cx + 0.144 * W * idx), cy)
+        return (min(W - 4.0, cx + 0.154 * W * idx), cy)
     except Exception:
         pass
     return None
@@ -2192,7 +2192,7 @@ def _mh_script_btn_click(w, action):
             try:
                 _w = float(a.shape[1])
                 if abs(float(hit[0]) - float(ball["px"])) < 0.10 * _w:
-                    hit = (min(_w - 4.0, float(ball["px"]) + 0.144 * _w * idx), float(hit[1]))
+                    hit = (min(_w - 4.0, float(ball["px"]) + 0.154 * _w * idx), float(hit[1]))
                     _log("script btn %s: play 贴球太近，改用经验偏移 -> (%.0f,%.0f)"
                          % (action, hit[0], hit[1]))
             except Exception:
