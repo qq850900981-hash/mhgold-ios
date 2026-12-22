@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23ak"
+FLOW_VER = "2026-12-23al"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1252,43 +1252,32 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
     try:
         _st("清理：上滑到列表最下方")
         t0 = _time.monotonic()
-        prev_sig = None
-        still = 0
-        for _i in range(18):
+        for _i in range(16):
             if _stop():
                 return None, []
-            if _time.monotonic() - t0 > 26.0:
-                break
             q = _clean_q(w)
             if q is None:
                 _time.sleep(0.25)
                 continue
-            sig = _clean_img_sig(q)
-            if sig is not None and sig == prev_sig:
-                still += 1
-            else:
-                still = 0
-            prev_sig = sig
-            if still >= 1:
-                # 画面连续不动＝到底了，只在这里 OCR 一次找「删除记录」
-                items = _clean_ocr_q(q)
-                if _clean_is_delete_mode(q, items):
-                    return q, items
+            items = list(_clean_ocr_q(q) or [])
+            try:
+                items = items + list(_aux_ocr_q(q) or [])
+            except Exception:
+                pass
+            if _clean_is_delete_mode(q, items):
+                return q, items
+            if (_clean_find_word(items, ("删除记录", "除记录"), fy0=0.40, fy1=0.92) is not None
+                    or _clean_find_word(items, ("添加新账号",), fy0=0.40, fy1=0.92) is not None):
+                # 到底了，看到底部按钮就立刻点「删除记录」，不再继续滑
                 got = _try_click_delete(q, items)
                 if got is not None:
                     return got
                 _st("清理：已到底没找到「删除记录」，跳过账号清理")
                 return None, []
+            if _time.monotonic() - t0 > 26.0:
+                break
             _swipe_screen_frac(w, 0.50, 0.74, 0.50, 0.28, dur=0.28)
             _time.sleep(0.25)
-        q = _clean_q(w)
-        if q is not None:
-            items = _clean_ocr_q(q)
-            if _clean_is_delete_mode(q, items):
-                return q, items
-            got = _try_click_delete(q, items)
-            if got is not None:
-                return got
         _st("清理：没找到「删除记录」，跳过账号清理")
         return None, []
     except Exception as e:
