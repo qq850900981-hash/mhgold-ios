@@ -2175,7 +2175,7 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
         wd = int(b.width() or 0)
         if wd < 20 or wd > 120:
             wd = 40
-        ht = max(20, int(round(wd * 0.62)))
+        ht = wd if wd <= 44 else max(20, int(round(wd * 0.62)))
         if b.width() != wd or b.height() != ht:
             b.setFixedSize(wd, ht)
         if b.text() != txt:
@@ -2187,10 +2187,10 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
 
 
 def _mh_place_script_btns(w):
-    """三个脚本按钮放进侧边栏按钮列里：「锁」下面，宽度跟侧栏走。"""
+    """三个脚本按钮放在侧栏里「锁」那一行起、贴侧栏左缘竖排，尺寸与原生按钮同级。"""
     try:
         from PySide6.QtWidgets import QPushButton
-        from PySide6.QtCore import Qt
+        from PySide6.QtCore import QPoint
     except Exception:
         return
     ref = getattr(w, "b_lock", None)
@@ -2201,31 +2201,24 @@ def _mh_place_script_btns(w):
     side = ref.parentWidget() or getattr(w, "_side", None) or w
     if side is None:
         return
-    lay = side.layout() if side is not None else None
     try:
-        sw = int(side.width() or 60)
+        ly = ref.mapTo(side, QPoint(0, 0)).y()
     except Exception:
-        sw = 60
-    sizew = int(max(30, min(46, sw - 12)))
-    sizeh = int(max(24, min(30, round(sizew * 0.78))))
-    prev = ref
-    for o in ("b_script_start", "b_script_pause", "b_script_stop"):
+        ly = 40
+    size = 30
+    gap = 3
+    for i, o in enumerate(("b_script_start", "b_script_pause", "b_script_stop")):
         b = getattr(w, o, None)
         if not isinstance(b, QPushButton):
             continue
         try:
             if b.parentWidget() is not side:
                 b.setParent(side)
-            if b.width() != sizew or b.height() != sizeh:
-                b.setFixedSize(sizew, sizeh)
-            if lay is not None and lay.indexOf(b) < 0:
-                ix = lay.indexOf(prev)
-                if ix >= 0:
-                    lay.insertWidget(ix + 1, b, 0, Qt.AlignHCenter)
-                else:
-                    lay.addWidget(b, 0, Qt.AlignHCenter)
+            if b.width() != size or b.height() != size:
+                b.setFixedSize(size, size)
+            b.move(1, ly + i * (size + gap))
+            b.raise_()
             b.show()
-            prev = b
         except Exception:
             pass
 
