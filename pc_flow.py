@@ -8,8 +8,8 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dbg1"
-_MH_DEBUG_TAP = (625.0, 72.0, 1)
+FLOW_VER = "2026-12-23dc"
+_MH_DEBUG_TAP = [(720.0, 20.0)]
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
