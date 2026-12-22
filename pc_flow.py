@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23y"
+FLOW_VER = "2026-12-23z"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2779,6 +2779,28 @@ def _wps_move_sync(acct, raw, dst, reason=""):
 
 # ==================== 异常账号移入盒子无效写异常原因（J列备注） ====================
 
+
+try:
+    from PySide6.QtCore import QMetaObject as _QMO
+    from PySide6.QtCore import Qt as _QtZ
+    from PySide6.QtWidgets import QApplication as _QAZ
+    from PySide6.QtWidgets import QDialog as _QDZ
+    _apZ = _QAZ.instance()
+    if _apZ is not None:
+        for _tZ in list(_apZ.topLevelWidgets()):
+            try:
+                if not hasattr(_tZ, "windowModality"):
+                    continue
+                _nm = str(_tZ.windowTitle() or "")
+                _mm = bool(_tZ.isModal() or int(_tZ.windowModality()) != 0)
+                _dd = isinstance(_tZ, _QDZ)
+                if _dd and _mm:
+                    _QMO.invokeMethod(_tZ, "reject", _QtZ.ConnectionType.QueuedConnection)
+                    _log("uifixz reject dlg %s vis=%s" % (_nm, _tZ.isVisible()))
+            except Exception:
+                pass
+except Exception as _eZ:
+    _log("uifixz err %r" % (_eZ,))
 
 
 
