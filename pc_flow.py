@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dc"
+FLOW_VER = "2026-12-23dd"
 _MH_DEBUG_TAP = [(720.0, 20.0)]
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
