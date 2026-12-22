@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bt"
+FLOW_VER = "2026-12-23bu"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1890,7 +1890,7 @@ def _mh_shot_arr(w):
 
 
 def _mh_find_ball(a):
-    """找脚本悬浮球：青绿方块 + 内嵌白色安卓机器人 + 外圈半透明深灰圆角框。"""
+    """找脚本悬浮窗的安卓机器人方块（青绿底+白机器人）：贴边、半露都算。"""
     import numpy as _np
     if a is None:
         return None
@@ -1902,7 +1902,7 @@ def _mh_find_ball(a):
     ii = _np.zeros((H + 1, W + 1), _np.int32)
     ii[1:, 1:] = _np.cumsum(_np.cumsum(teal.astype(_np.int32), 0), 1)
     best = None
-    for s in (14, 16, 18, 20, 22, 26, 30, 34, 40, 46):
+    for s in (16, 20, 24, 28, 32, 38, 44):
         if s >= H or s >= W:
             continue
         n = ii[s:, s:] - ii[:-s, s:] - ii[s:, :-s] + ii[:-s, :-s]
@@ -1911,32 +1911,39 @@ def _mh_find_ball(a):
         k = int(n.argmax())
         yy, xx = divmod(k, n.shape[1])
         cnt = int(n[yy, xx])
-        if cnt < s * s * 0.34:
+        dens = cnt / float(s * s)
+        if dens < 0.30:
             continue
         x0, y0 = xx, yy
         inner = a[y0:y0 + s, x0:x0 + s]
         white = int(((inner[:, :, 0] > 195) & (inner[:, :, 1] > 195) &
                      (inner[:, :, 2] > 195)).sum())
-        if white < 20:
-            continue
         R2 = int(s * 1.05)
         ax0, ay0 = max(0, x0 - R2), max(0, y0 - R2)
         ax1, ay1 = min(W, x0 + s + R2), min(H, y0 + s + R2)
         reg = a[ay0:ay1, ax0:ax1]
         mx = reg.max(axis=2); mn = reg.min(axis=2); lum = reg.mean(axis=2)
         grayf = float((((mx - mn) < 34) & (lum > 36) & (lum < 120)).mean())
-        m = inner.reshape(-1, 3).mean(axis=0)
-        if grayf < 0.26 or m[0] > 95:
-            continue
-        score = grayf + (0.25 if m[0] < 80 else 0) + min(white, 400) / 4000.0
+        score = dens
+        edge = 0.0
+        if x0 < W * 0.10 or (x0 + s) > W * 0.90 or y0 < H * 0.10 or (y0 + s) > H * 0.90:
+            edge = 0.35
+        score += edge
+        if 20 <= white <= 500:
+            score += 0.22
+        elif white > 500:
+            score += 0.05
+        if grayf > 0.26:
+            score += 0.25
         if best is None or score > best[0]:
-            best = (score, x0 + s / 2.0, y0 + s / 2.0, s, white, round(grayf, 2))
+            best = (round(score, 2), x0 + s / 2.0, y0 + s / 2.0, s, white,
+                    round(grayf, 2), round(dens, 2), edge > 0)
     if best is None:
         return None
     return {"fx": best[1] / float(W), "fy": best[2] / float(H),
-            "px": best[1], "py": best[2], "size": best[3],
-            "white": best[4], "gray": best[5], "score": round(best[0], 2),
-            "W": W, "H": H}
+            "px": best[1], "py": best[2], "size": best[3], "white": best[4],
+            "gray": best[5], "dens": best[6], "edge": best[7],
+            "score": best[0], "W": W, "H": H}
 
 
 def _mh_icon_at(a, px, py, rad):
@@ -1983,88 +1990,103 @@ def _mh_tap_px(w, q, px, py, hold=0.06):
         return False
 
 
+def _mh_btn_label(q, action, dump=False):
+    """在展开后的悬浮窗底部找「启动/暂停/停止」文字，返回图标位置 (px,py) 或 None。"""
+    try:
+        items = list(_aux_ocr_q(q) or [])
+    except Exception:
+        items = []
+    if dump:
+        _log("script btn ocr n=%d %r" % (
+            len(items), [(str(it.get("text") or ""), round(float(it.get("fx") or 0), 3),
+                          round(float(it.get("fy") or 0), 3)) for it in items][:30]))
+    want = {"start": ("启动", "运行", "开始"),
+            "pause": ("暂停", "继续"),
+            "stop": ("停止", "结束")}.get(action, ())
+    lab = None
+    for it in items:
+        t = str(it.get("text") or "")
+        if not t or not any(n in t for n in want):
+            continue
+        fy = float(it.get("fy") or 0)
+        if fy < 0.78:
+            continue
+        if lab is None or fy > float(lab.get("fy") or 0):
+            lab = it
+    if lab is None:
+        return None
+    px = float(lab.get("fx") or 0) * q.width()
+    py = max(0.0, float(lab.get("fy") or 0) - 0.042) * q.height()
+    _log("script btn %s: 认字 %r -> (%.0f,%.0f)" % (action, lab.get("text"), px, py))
+    return px, py
+
+
 def _mh_script_btn_click(w, action):
-    """先呼出悬浮窗，再点 启动/暂停/停止：球在哪就找哪，位置不固定。"""
+    """先呼出悬浮窗，再点 启动/暂停/停止：认字优先，认不出就按机器人方块的位置推算。"""
     try:
         q, a = _mh_shot_arr(w)
         if a is None:
             _log("script btn %s: 截不到画面" % action)
             return False
+        p = _mh_btn_label(q, action, dump=True)
+        if p is not None:
+            hold = 1.40 if action == "stop" else 0.08
+            ok = _mh_tap_px(w, q, p[0], p[1], hold)
+            _log("script btn %s tap 认字 (%.0f,%.0f) hold=%.2f ok=%r" % (action, p[0], p[1], hold, ok))
+            return bool(ok)
         ball = _mh_find_ball(a)
         _log("script btn %s ball=%r" % (action, ball))
-        if ball is None:
+        if ball is None or ball["score"] < 1.0:
             try:
                 q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
             except Exception:
                 pass
-            _log("script btn %s: 没找到悬浮球，不点" % action)
+            _log("script btn %s: 认不出悬浮窗，不点" % action)
             return False
         cx, cy = ball["px"], ball["py"]
         base = max(ball["W"], ball["H"])
         gap = base * 0.122
-        rad = max(12.0, gap * 0.40)
+        rad = max(12.0, gap * 0.42)
         right = cx < ball["W"] / 2.0
         d = gap if right else -gap
         cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
         if cand < 60:
             if not _mh_tap_px(w, q, cx, cy, 0.08):
-                _log("script btn %s: 点悬浮球失败" % action)
+                _log("script btn %s: 点机器人方块失败" % action)
                 return False
-            _time.sleep(0.80)
-            q, a = _mh_shot_arr(w)
-            if a is None:
-                return False
-            b2 = _mh_find_ball(a)
-            if b2 is not None:
-                cx, cy = b2["px"], b2["py"]
-                base = max(b2["W"], b2["H"])
-                gap = base * 0.122
-                rad = max(12.0, gap * 0.40)
-                right = cx < b2["W"] / 2.0
-                d = gap if right else -gap
-            cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
+            _time.sleep(0.85)
+            q2, a2 = _mh_shot_arr(w)
+            if a2 is not None:
+                try:
+                    q2.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+                except Exception:
+                    pass
+                p2 = _mh_btn_label(q2, action, dump=True)
+                if p2 is not None:
+                    hold = 1.40 if action == "stop" else 0.08
+                    ok = _mh_tap_px(w, q2, p2[0], p2[1], hold)
+                    _log("script btn %s tap 呼出后认字 (%.0f,%.0f) ok=%r"
+                         % (action, p2[0], p2[1], ok))
+                    return bool(ok)
+                b2 = _mh_find_ball(a2)
+                if b2 is not None:
+                    cx, cy = b2["px"], b2["py"]
+                    base = max(b2["W"], b2["H"])
+                    gap = base * 0.122
+                    rad = max(12.0, gap * 0.42)
+                    right = cx < b2["W"] / 2.0
+                    d = gap if right else -gap
+                    a = a2
+                    q = q2
+                cand = max(_mh_icon_at(a, cx + d, cy, rad), _mh_icon_at(a, cx - d, cy, rad))
             _log("script btn %s: 呼出后图标白像素=%d gap=%.0f" % (action, cand, gap))
-        try:
-            q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
-        except Exception:
-            pass
-        # 展开后用底部文字「启动/暂停/停止」定位图标（文字正上方就是按钮）
-        items = []
-        try:
-            items = list(_aux_ocr_q(q) or [])
-        except Exception:
-            items = []
-        _log("script btn %s exp ocr n=%d %r" % (
-            action, len(items),
-            [(str(it.get("text") or ""), round(float(it.get("fx") or 0), 3),
-              round(float(it.get("fy") or 0), 3)) for it in items][:30]))
-        want = {"start": ("启动", "运行", "开始"),
-                "pause": ("暂停", "继续"),
-                "stop": ("停止", "结束")}.get(action, ())
-        lab = None
-        for it in items:
-            t = str(it.get("text") or "")
-            if not t or not any(n in t for n in want):
-                continue
-            fy = float(it.get("fy") or 0)
-            if fy < 0.80:
-                continue
-            if lab is None or fy > float(lab.get("fy") or 0):
-                lab = it
-        if lab is not None:
-            tx = float(lab.get("fx") or 0) * q.width()
-            ty = max(0.0, (float(lab.get("fy") or 0) - 0.045)) * q.height()
-            _log("script btn %s: 按标签点 (%.0f,%.0f) %r" % (action, tx, ty, lab.get("text")))
-        else:
-            if cand < 60:
-                _log("script btn %s: 没认出图标也不认字，不点" % action)
-                return False
-            tx = cx + d
-            ty = cy
-            _log("script btn %s: 按位置点 (%.0f,%.0f)" % (action, tx, ty))
+        if cand < 60:
+            _log("script btn %s: 呼出后仍认不出图标，不点" % action)
+            return False
+        tx, ty = cx + d, cy
         hold = 1.40 if action == "stop" else 0.08
         ok = _mh_tap_px(w, q, tx, ty, hold)
-        _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, ty, hold, ok))
+        _log("script btn %s tap 位置 (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, ty, hold, ok))
         return bool(ok)
     except Exception as e:
         _log("script btn err %r" % (e,))
