@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23as"
+FLOW_VER = "2026-12-23at"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3350,7 +3350,9 @@ def _uc_detect_user_center(w):
             except Exception:
                 items = []
         alltxt = "".join(_uc_flat(it.get("text")) for it in items)
-        is_uc = ("用户中心" in alltxt) or (("切换账号" in alltxt) or ("切换帐号" in alltxt) or ("账号管理" in alltxt))
+        is_uc = (("用户中心" in alltxt)
+                 or ((("切换账号" in alltxt) or ("切换帐号" in alltxt))
+                     and ("账号管理" in alltxt) and ("修改密码" in alltxt)))
         if not is_uc:
             return False, ""
         acc = _uc_extract_account(items)
@@ -3458,7 +3460,7 @@ def _fill_bind_data(w, btn):
     dev = _live_dev_no(w)
     if not em_uc:
         _log("fill uc: 用户中心界面但没识别到邮箱 dev=%s" % dev)
-        _show_btn_tip(btn, "用户中心没识别到邮箱")
+        _show_btn_tip(btn, "用户中心没识别到账号")
         return
     try:
         if getattr(w, "_mh_fill_busy", False):
