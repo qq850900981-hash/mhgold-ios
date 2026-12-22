@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23dt"
+FLOW_VER = "2026-12-23du"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1869,20 +1869,41 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
 
 
 def _mh_shot_arr(w):
-    """截当前设备画面，返回 (QImage, numpy RGB 数组)。"""
-    try:
-        from PySide6.QtGui import QImage
-        import numpy as _np
-        q = _dev_shot_image(w)
-        if q is None:
+    """截当前设备画面，返回 (QImage, numpy RGB 数组)。
+
+    优先走设备 HTTP 实时截图：canvas 是视频流缓存帧，画面会滞后、方向还可能和
+    当前窗口不一致，用旧帧算出来的坐标点下去必然偏。拿不到实时图再退回 canvas。
+    """
+    from PySide6.QtGui import QImage
+    import numpy as _np
+
+    def _pack(q):
+        if q is None or q.isNull():
             return None, None
         q2 = q.convertToFormat(QImage.Format_RGB888)
         wd, ht, bpl = q2.width(), q2.height(), q2.bytesPerLine()
-        buf = bytes(q2.constBits())
-        a = _np.frombuffer(buf, dtype=_np.uint8)
+        a = _np.frombuffer(bytes(q2.constBits()), dtype=_np.uint8)
         if a.size < bpl * ht:
             return q, None
         a = a[:bpl * ht].reshape(ht, bpl)[:, :wd * 3].reshape(ht, wd, 3).astype(_np.int32)
+        return q, a
+
+    try:
+        import urllib.request as _ur
+        pk = str(getattr(w, "_pk", "") or "")
+        hp = pk.split(":")[0].strip()
+        if hp.count(".") == 3:
+            url = "http://%s:4399/api/screenshot?type=2" % hp
+            data = _ur.urlopen(url, timeout=3.0).read()
+            q1, a1 = _pack(QImage.fromData(data))
+            if a1 is not None:
+                return q1, a1
+    except Exception:
+        pass
+    try:
+        q, a = _pack(_dev_shot_image(w))
+        if a is None:
+            return q, None
         return q, a
     except Exception as e:
         _log("shot arr err %r" % (e,))
