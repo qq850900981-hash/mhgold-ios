@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23br"
+FLOW_VER = "2026-12-23bs"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1868,39 +1868,173 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
 
 
 
-def _mh_script_btn_click(w, action):
-    """点手机画面里脚本悬浮窗的 启动/暂停/停止：按标签文字定位，图标在文字正上方。"""
+def _mh_shot_arr(w):
+    """截当前设备画面，返回 (QImage, numpy RGB 数组)。"""
     try:
+        from PySide6.QtGui import QImage
+        import numpy as _np
         q = _dev_shot_image(w)
         if q is None:
+            return None, None
+        q2 = q.convertToFormat(QImage.Format_RGB888)
+        wd, ht, bpl = q2.width(), q2.height(), q2.bytesPerLine()
+        buf = bytes(q2.constBits())
+        a = _np.frombuffer(buf, dtype=_np.uint8)
+        if a.size < bpl * ht:
+            return q, None
+        a = a[:bpl * ht].reshape(ht, bpl)[:, :wd * 3].reshape(ht, wd, 3).astype(_np.int32)
+        return q, a
+    except Exception as e:
+        _log("shot arr err %r" % (e,))
+        return None, None
+
+
+def _mh_find_ball(a):
+    """找脚本悬浮球：青绿方块 + 内嵌白色安卓机器人 + 外圈半透明深灰圆角框。"""
+    import numpy as _np
+    if a is None:
+        return None
+    H, W, _ = a.shape
+    r, g, b = a[:, :, 0], a[:, :, 1], a[:, :, 2]
+    teal = (g > 105) & ((g - r) > 55) & ((g - b) > 6) & (b > 85) & (r < 105)
+    if int(teal.sum()) < 90:
+        return None
+    ii = _np.zeros((H + 1, W + 1), _np.int32)
+    ii[1:, 1:] = _np.cumsum(_np.cumsum(teal.astype(_np.int32), 0), 1)
+    best = None
+    for s in (14, 16, 18, 20, 22, 26, 30, 34, 40, 46):
+        if s >= H or s >= W:
+            continue
+        n = ii[s:, s:] - ii[:-s, s:] - ii[s:, :-s] + ii[:-s, :-s]
+        if n.size == 0:
+            continue
+        k = int(n.argmax())
+        yy, xx = divmod(k, n.shape[1])
+        cnt = int(n[yy, xx])
+        if cnt < s * s * 0.34:
+            continue
+        x0, y0 = xx, yy
+        inner = a[y0:y0 + s, x0:x0 + s]
+        white = int(((inner[:, :, 0] > 195) & (inner[:, :, 1] > 195) &
+                     (inner[:, :, 2] > 195)).sum())
+        if white < 20:
+            continue
+        R2 = int(s * 1.05)
+        ax0, ay0 = max(0, x0 - R2), max(0, y0 - R2)
+        ax1, ay1 = min(W, x0 + s + R2), min(H, y0 + s + R2)
+        reg = a[ay0:ay1, ax0:ax1]
+        mx = reg.max(axis=2); mn = reg.min(axis=2); lum = reg.mean(axis=2)
+        grayf = float((((mx - mn) < 34) & (lum > 36) & (lum < 120)).mean())
+        m = inner.reshape(-1, 3).mean(axis=0)
+        if grayf < 0.26 or m[0] > 95:
+            continue
+        score = grayf + (0.25 if m[0] < 80 else 0) + min(white, 400) / 4000.0
+        if best is None or score > best[0]:
+            best = (score, x0 + s / 2.0, y0 + s / 2.0, s, white, round(grayf, 2))
+    if best is None:
+        return None
+    return {"fx": best[1] / float(W), "fy": best[2] / float(H),
+            "px": best[1], "py": best[2], "size": best[3],
+            "white": best[4], "gray": best[5], "score": round(best[0], 2),
+            "W": W, "H": H}
+
+
+def _mh_icon_at(a, px, py, s):
+    """判断某处是不是悬浮窗的图标方块（深灰底 + 大片白色图形），返回白色像素数。"""
+    try:
+        H, W, _ = a.shape
+        r = int(max(10, s * 0.55))
+        x0, y0 = max(0, int(px - r)), max(0, int(py - r))
+        x1, y1 = min(W, int(px + r)), min(H, int(py + r))
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return 0
+        reg = a[y0:y1, x0:x1]
+        white = int(((reg[:, :, 0] > 190) & (reg[:, :, 1] > 190) & (reg[:, :, 2] > 190)).sum())
+        mx = reg.max(axis=2); mn = reg.min(axis=2); lum = reg.mean(axis=2)
+        grayf = float((((mx - mn) < 40) & (lum > 30) & (lum < 125)).mean())
+        if grayf < 0.18:
+            return 0
+        return white
+    except Exception:
+        return 0
+
+
+def _mh_tap_px(w, q, px, py, hold=0.06):
+    """在设备画面像素坐标处点一下（hold 秒后抬起）。"""
+    canvas = getattr(w, "canvas", None)
+    touch = getattr(canvas, "touch", None) if canvas is not None else None
+    if touch is None or q is None:
+        return False
+    try:
+        ox, oy, dw, dh = _image_rect(canvas)
+        dx = ox + dw * (float(px) / max(1, q.width()))
+        dy = oy + dh * (float(py) / max(1, q.height()))
+        pt = _to_dev(canvas, dx, dy)
+        if not pt:
             return False
+        with _GEST_LOCK:
+            _send_cmd(touch, {"cmd": "touchdown", "id": 1,
+                              "x": int(round(pt[0])), "y": int(round(pt[1]))})
+            _time.sleep(hold)
+            _send_cmd(touch, {"cmd": "touchup", "id": 1})
+        return True
+    except Exception as e:
+        _log("tap px err %r" % (e,))
+        return False
+
+
+def _mh_script_btn_click(w, action):
+    """先呼出悬浮窗，再点 启动/暂停/停止：球在哪就找哪，位置不固定。"""
+    try:
+        q, a = _mh_shot_arr(w)
+        if a is None:
+            _log("script btn %s: 截不到画面" % action)
+            return False
+        ball = _mh_find_ball(a)
+        _log("script btn %s ball=%r" % (action, ball))
+        if ball is None:
+            try:
+                q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
+            except Exception:
+                pass
+            _log("script btn %s: 没找到悬浮球，不点" % action)
+            return False
+        cx, cy, s = ball["px"], ball["py"], ball["size"]
+        gap = s * 1.30
+        right = cx < ball["W"] / 2.0
+        d = gap if right else -gap
+        # 已经展开了吗：球旁边那格有没有图标方块
+        cand = max(_mh_icon_at(a, cx + d, cy, s), _mh_icon_at(a, cx - d, cy, s))
+        if cand < 60:
+            if not _mh_tap_px(w, q, cx, cy, 0.08):
+                _log("script btn %s: 点悬浮球失败" % action)
+                return False
+            _time.sleep(0.75)
+            q, a = _mh_shot_arr(w)
+            if a is None:
+                return False
+            b2 = _mh_find_ball(a)
+            if b2 is not None:
+                cx, cy, s = b2["px"], b2["py"], b2["size"]
+                right = cx < b2["W"] / 2.0
+                gap = s * 1.30
+                d = gap if right else -gap
+            cand = max(_mh_icon_at(a, cx + d, cy, s), _mh_icon_at(a, cx - d, cy, s))
+            _log("script btn %s: 呼出后图标白像素=%d" % (action, cand))
         try:
             q.save(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\script_last.png")
         except Exception:
             pass
-        items = list(_aux_ocr_q(q) or [])
-        _log("script btn %s ocr n=%d %r" % (
-            action, len(items),
-            [(str(it.get("text") or ""), round(float(it.get("fx") or 0), 3),
-              round(float(it.get("fy") or 0), 3)) for it in items][:40]))
-        names = {"start": ("启动", "运行", "开始"),
-                 "pause": ("暂停",),
-                 "stop": ("停止", "结束")}.get(action, ())
-        hit = None
-        for it in items:
-            t = str(it.get("text") or "")
-            if not t or not any(n in t for n in names):
-                continue
-            if hit is None or float(it.get("fy") or 0) > float(hit.get("fy") or 0):
-                hit = it
-        if hit is None:
-            _log("script btn %s: no label %r" % (action, names))
+        if cand < 60:
+            _log("script btn %s: 呼出后仍没认出图标，不点" % action)
             return False
-        fx = float(hit.get("fx") or 0)
-        fy = max(0.30, float(hit.get("fy") or 0) - 0.075)
-        _log("script btn %s tap (%.3f,%.3f) label=%r" % (action, fx, fy, hit.get("text")))
-        _clean_tap_norm(w, fx, fy, q)
-        return True
+        tx = cx + d
+        hold = 0.08
+        if action == "stop":
+            hold = 1.40
+        ok = _mh_tap_px(w, q, tx, cy, hold)
+        _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r" % (action, tx, cy, hold, ok))
+        return bool(ok)
     except Exception as e:
         _log("script btn err %r" % (e,))
         return False
