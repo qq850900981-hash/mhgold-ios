@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cm"
+FLOW_VER = "2026-12-23cn"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2123,12 +2123,15 @@ def _mh_play_x(a, cx, cy):
         if s is not None:
             runs.append((s, len(col)))
         _log("playx cx=%d cy=%d runs=%r" % (cx, cy, [(x0 + a, x0 + b) for a, b in runs]))
+        lim = cx + max(60.0, 0.10 * W)
         for s, e in runs:
             wd = e - s
             mid = x0 + (s + e) / 2.0
             # 紧贴悬浮球的那几段是机器人图标自身的高光，跳过
-            if 6 <= wd <= 55 and mid >= cx + 60:
+            if 6 <= wd <= 55 and mid >= lim:
                 return (mid, cy)
+        # 认不出白块时按经验偏移兜底（横屏 736 宽的实测：球心 +106 就是 ▶）
+        return (cx + 0.144 * W, cy)
     except Exception:
         pass
     return None
