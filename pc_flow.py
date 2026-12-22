@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23cq"
+FLOW_VER = "2026-12-23cs"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2097,41 +2097,44 @@ def _mh_pick_play(blocks):
     return px, py
 
 
-def _mh_play_x(a, cx, cy):
-    """悬浮球右侧找第一段白色竖块（▶ 启动图标），返回 (px, py) 或 None。"""
+def _mh_play_x(a, cx, cy, idx=1):
+    """悬浮球右侧那排图标里第 idx 个（1=停止/启动，2=设置，3=暂停），返回 (px, py)。"""
     try:
         H, W = a.shape[0], a.shape[1]
-        y0 = max(0, int(cy - 18))
-        y1 = min(H, int(cy + 19))
-        x0 = max(0, int(cx + 16))
-        x1 = min(W, int(cx + 230))
-        if x1 - x0 < 12 or y1 - y0 < 8:
-            return None
-        sub = a[y0:y1, x0:x1]
-        white = ((sub[:, :, 0] > 195) & (sub[:, :, 1] > 195) & (sub[:, :, 2] > 195))
-        col = white.sum(axis=0)
-        runs = []
-        s = None
-        for i, v in enumerate(col):
-            if v >= 4:
-                if s is None:
-                    s = i
-            else:
-                if s is not None:
-                    runs.append((s, i))
-                    s = None
-        if s is not None:
-            runs.append((s, len(col)))
-        _log("playx cx=%d cy=%d runs=%r" % (cx, cy, [(x0 + a, x0 + b) for a, b in runs]))
-        lim = cx + max(60.0, 0.10 * W)
-        for s, e in runs:
-            wd = e - s
-            mid = x0 + (s + e) / 2.0
-            # 紧贴悬浮球的那几段是机器人图标自身的高光，跳过
-            if 6 <= wd <= 55 and mid >= lim:
-                return (mid, cy)
-        # 认不出白块时按经验偏移兜底（横屏 736 宽的实测：球心 +106 就是 ▶）
-        return (cx + 0.144 * W, cy)
+        y0 = max(0, int(cy - 20))
+        y1 = min(H, int(cy + 21))
+        x0 = max(0, int(cx + 18))
+        x1 = min(W, int(cx + 520))
+        if x1 - x0 >= 12 and y1 - y0 >= 8:
+            sub = a[y0:y1, x0:x1]
+            white = ((sub[:, :, 0] > 195) & (sub[:, :, 1] > 195) & (sub[:, :, 2] > 195))
+            col = white.sum(axis=0)
+            runs = []
+            s = None
+            for i, v in enumerate(col):
+                if v >= 5:
+                    if s is None:
+                        s = i
+                else:
+                    if s is not None:
+                        runs.append((s, i))
+                        s = None
+            if s is not None:
+                runs.append((s, len(col)))
+            merged = []
+            for s, e in runs:
+                if merged and s - merged[-1][1] <= 7:
+                    merged[-1] = (merged[-1][0], e)
+                else:
+                    merged.append((s, e))
+            _log("playx cx=%d cy=%d idx=%d runs=%r" % (
+                cx, cy, idx, [(x0 + aa, x0 + bb) for aa, bb in merged]))
+            valid = [(x0 + (s + e) / 2.0) for s, e in merged
+                     if 6 <= (e - s) <= 70 and (x0 + (s + e) / 2.0) >= cx + 0.10 * W]
+            if len(valid) >= idx:
+                return (valid[idx - 1], cy)
+        # 认不出白块时按经验偏移兜底（736 宽实测：球心 +106 是第一个图标）
+        return (min(W - 4.0, cx + 0.144 * W * idx), cy)
     except Exception:
         pass
     return None
@@ -2140,6 +2143,7 @@ def _mh_play_x(a, cx, cy):
 def _mh_script_btn_click(w, action):
     """点脚本悬浮窗：收起状态先点悬浮球呼出，再点 ▶（停止走长按）。"""
     _log("script btn click %s v=cq" % action)
+    idx = 3 if action == "pause" else 1
     try:
         q, a = _mh_shot_arr(w)
         if a is None:
@@ -2159,7 +2163,7 @@ def _mh_script_btn_click(w, action):
         hit = None
         if ball is not None and ball["score"] >= 1.0:
             cx, cy = ball["px"], ball["py"]
-            hit = _mh_play_x(a, cx, cy)
+            hit = _mh_play_x(a, cx, cy, idx)
             if hit is None:
                 if not _mh_tap_px(w, q, cx, cy, 0.08):
                     _log("script btn %s: 点悬浮球失败" % action)
@@ -2176,7 +2180,7 @@ def _mh_script_btn_click(w, action):
                     b2 = _mh_find_ball(a2)
                     if b2 is None or b2["score"] < 1.0:
                         b2 = ball
-                    hit = _mh_play_x(a2, b2["px"], b2["py"])
+                    hit = _mh_play_x(a2, b2["px"], b2["py"], idx)
                     _log("script btn %s: 呼出后 play=%r" % (action, hit))
                     if hit is not None:
                         q = q2
@@ -2188,7 +2192,7 @@ def _mh_script_btn_click(w, action):
             try:
                 _w = float(a.shape[1])
                 if abs(float(hit[0]) - float(ball["px"])) < 0.10 * _w:
-                    hit = (float(ball["px"]) + 0.144 * _w, float(hit[1]))
+                    hit = (min(_w - 4.0, float(ball["px"]) + 0.144 * _w * idx), float(hit[1]))
                     _log("script btn %s: play 贴球太近，改用经验偏移 -> (%.0f,%.0f)"
                          % (action, hit[0], hit[1]))
             except Exception:
@@ -2200,7 +2204,7 @@ def _mh_script_btn_click(w, action):
                 pass
             _log("script btn %s: 找不到启动图标，不点" % action)
             return False
-        hold = 1.40 if action == "stop" else 0.08
+        hold = 0.08
         ok = _mh_tap_px(w, q, hit[0], hit[1], hold)
         _log("script btn %s tap (%.0f,%.0f) hold=%.2f ok=%r"
              % (action, hit[0], hit[1], hold, ok))
