@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23bz"
+FLOW_VER = "2026-12-23ca"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2187,38 +2187,42 @@ def _mh_style_script_btn(b, txt, tip, c1, c2, c3):
 
 
 def _mh_place_script_btns(w):
-    """三个脚本按钮放在侧栏里「锁」那一行起、贴侧栏左缘竖排，尺寸与原生按钮同级。"""
+    """把三个脚本按钮按原有侧栏布局插回「IP」下方，尺寸与原生按钮一致，不挤动别的位置。"""
     try:
         from PySide6.QtWidgets import QPushButton
-        from PySide6.QtCore import QPoint
+        from PySide6.QtCore import Qt
     except Exception:
         return
-    ref = getattr(w, "b_lock", None)
+    ref = getattr(w, "b_ip", None)
     if not isinstance(ref, QPushButton):
-        ref = getattr(w, "b_ip", None)
+        ref = getattr(w, "b_lock", None)
     if not isinstance(ref, QPushButton):
         return
     side = ref.parentWidget() or getattr(w, "_side", None) or w
     if side is None:
         return
-    try:
-        ly = ref.mapTo(side, QPoint(0, 0)).y()
-    except Exception:
-        ly = 40
-    size = 30
-    gap = 3
-    for i, o in enumerate(("b_script_start", "b_script_pause", "b_script_stop")):
+    lay = side.layout() if side is not None else None
+    wd = int(ref.width() or 26)
+    if wd < 20 or wd > 60:
+        wd = 26
+    prev = ref
+    for o in ("b_script_start", "b_script_pause", "b_script_stop"):
         b = getattr(w, o, None)
         if not isinstance(b, QPushButton):
             continue
         try:
             if b.parentWidget() is not side:
                 b.setParent(side)
-            if b.width() != size or b.height() != size:
-                b.setFixedSize(size, size)
-            b.move(1, ly + i * (size + gap))
-            b.raise_()
+            if b.width() != wd or b.height() != wd:
+                b.setFixedSize(wd, wd)
+            if lay is not None and lay.indexOf(b) < 0:
+                ix = lay.indexOf(prev)
+                if ix >= 0:
+                    lay.insertWidget(ix + 1, b, 0, Qt.AlignHCenter)
+                else:
+                    lay.addWidget(b, 0, Qt.AlignHCenter)
             b.show()
+            prev = b
         except Exception:
             pass
 
