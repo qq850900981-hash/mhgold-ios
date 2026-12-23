@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e3"
+FLOW_VER = "2026-12-23e5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1975,7 +1975,7 @@ try:
         if app is None:
             return
         for _w in app.topLevelWidgets():
-            if _w.__class__.__name__ != "LiveWindow":
+            if getattr(_w, "b_gold", None) is None:
                 continue
             _lk = getattr(_w, "b_lock", None)
             _side = getattr(_w, "_side", None)
@@ -2010,6 +2010,22 @@ try:
                     pass
             _lay = _side.layout()
             if _lay is not None:
+                # 侧栏里有个 200 高的竖标签整体溢出到底部之外，把布局挤得没有多余空间，
+                # 34 高的按钮因此被压成 32 的步进互相压叠。把这个溢出项摘出布局。
+                for _i in range(_lay.count() - 1, -1, -1):
+                    _it = _lay.itemAt(_i)
+                    _cw2 = _it.widget() if _it is not None else None
+                    if _cw2 is None:
+                        continue
+                    try:
+                        if _cw2 in (_home, _gold, _ip):
+                            continue
+                        if _cw2.y() + _cw2.height() > _side.height() - 4:
+                            _lay.removeWidget(_cw2)
+                            _cw2.setParent(_side)
+                            _cw2.hide()
+                    except Exception:
+                        pass
                 try:
                     _lay.invalidate()
                     _lay.activate()
