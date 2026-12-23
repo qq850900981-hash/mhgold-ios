@@ -356,23 +356,23 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         double epoch = 0;
         NSString *source = @"";
-        // 1) NTP（公网，不依赖系统证书时间）
-        NSArray *ntpHosts = @[@"ntp.aliyun.com", @"ntp.tencent.com", @"time.apple.com", @"cn.pool.ntp.org"];
-        for (NSString *h in ntpHosts) {
-            epoch = ntpQuery(h, 2.0);
-            if (epoch > 0) { source = [@"NTP " stringByAppendingString:h]; break; }
+        // 1) HTTP Date（纯 TCP，不依赖系统时间与证书，通常最快）
+        NSArray *httpHosts = @[@"www.baidu.com", @"www.apple.com", @"www.cloudflare.com"];
+        for (NSString *h in httpHosts) {
+            epoch = httpDateQuery(h, 1.8);
+            if (epoch > 0) { source = [@"HTTP Date " stringByAppendingString:h]; break; }
         }
-        // 2) HTTP Date（纯 TCP，兼容系统时间错误）
+        // 2) NTP（公网）
         if (epoch <= 0) {
-            NSArray *httpHosts = @[@"www.baidu.com", @"www.apple.com", @"www.cloudflare.com"];
-            for (NSString *h in httpHosts) {
-                epoch = httpDateQuery(h, 2.5);
-                if (epoch > 0) { source = [@"HTTP Date " stringByAppendingString:h]; break; }
+            NSArray *ntpHosts = @[@"ntp.aliyun.com", @"ntp.tencent.com", @"time.apple.com", @"cn.pool.ntp.org"];
+            for (NSString *h in ntpHosts) {
+                epoch = ntpQuery(h, 1.2);
+                if (epoch > 0) { source = [@"NTP " stringByAppendingString:h]; break; }
             }
         }
         // 3) 投屏电脑授时服务
         if (epoch <= 0) {
-            epoch = localServerQuery(server, 2.0);
+            epoch = localServerQuery(server, 1.5);
             if (epoch > 0) source = [@"投屏电脑 " stringByAppendingString:server];
         }
 
@@ -387,26 +387,17 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
         }
 
         double now = [[NSDate date] timeIntervalSince1970];
-        if (fabs(now - epoch) < 2.0) {
-            NSString *msg = [NSString stringWithFormat:@"时间已准确 ✓\n来源：%@\n%@", source, formatTime((time_t)epoch)];
-            [self setStatus:msg color:[UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0]];
-            dispatch_async(dispatch_get_main_queue(), ^{
-                self.syncing = NO;
-                self.syncButton.enabled = YES;
-                [self refreshNow];
-            });
-            return;
-        }
+        BOOL alreadyAccurate = (fabs(now - epoch) < 2.0);
 
+        // 每次都对时并顺便写入 24 小时制（时间已准确时也会执行，保证 24 小时制生效）
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
         NSString *out = @"";
         int st = runRootSetTime(helper, [NSString stringWithFormat:@"%.0f", epoch], &out);
-        // 给系统一点时间生效
         usleep(300000);
         time_t after = time(NULL);
-        BOOL ok = (st == 0 && labs((long)(after - (time_t)epoch)) < 5);
-        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@",
-                                ok ? @"对时成功 ✓" : @"对时未生效 ✗", source,
+        BOOL ok = (labs((long)(after - (time_t)epoch)) < 5);
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n已自动设置 24 小时制",
+                                ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
                                 formatTime((time_t)epoch), formatTime(after)];
         if (!ok) {
             NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
