@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e40"
+FLOW_VER = "2026-12-23e41"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1743,30 +1743,51 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
 
         def _scroll(up, entries0=None):
             # 滚轮能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
-            # 用"账号行是否位移"判断有没有滚，两次没动就到顶/到底，立即返回，不再反复拉。
+            # 单次没动不许判到顶：逐步加大幅度再试，三次账号行都没位移、画面指纹也没变，才算到顶/到底。
             cv = getattr(w, "canvas", None)
             e0 = entries0
             if e0 is None:
                 e0 = _grab()[2]
-            for _try in range(1):
-                if cv is None or getattr(cv, "_mh_wheel_busy", False):
-                    break
+            try:
+                q0, _it0, _e0b = _grab()
+            except Exception:
+                q0 = None
+            if cv is None or getattr(cv, "_mh_wheel_busy", False):
+                return False
+            _sig0 = None
+            try:
+                _sig0 = _clean_img_sig(q0) if q0 is not None else None
+            except Exception:
+                _sig0 = None
+            for _try, _mag, _wait in ((0, 55, 0.55), (1, 110, 0.65), (2, 170, 0.75)):
                 try:
-                    _start_wheel(cv, 55 if up else -55)
+                    _start_wheel(cv, _mag if up else -_mag)
                 except Exception as _e:
                     _log("clean wheel err %r" % (_e,))
-                    break
-                _time.sleep(0.50)
+                    return False
+                _time.sleep(_wait)
                 q1, it1, e1 = _grab()
                 if not e1 and e0:
                     _time.sleep(0.30)
                     q1, it1, e1 = _grab()
                 _moved = _ent_moved(e0, e1)
-                _log("clean wheel up=%s try=%d moved=%s e0=[%s] e1=[%s]" % (
-                    up, _try, _moved, ",".join(x[0] for x in e0), ",".join(x[0] for x in e1)))
+                if not _moved and q1 is not None:
+                    try:
+                        _sig1 = _clean_img_sig(q1)
+                        if _sig0 and _sig1:
+                            _moved = _sig0 != _sig1
+                    except Exception:
+                        pass
+                _log("clean wheel up=%s try=%d mag=%d moved=%s e0=[%s] e1=[%s]" % (
+                    up, _try, _mag, _moved, ",".join(x[0] for x in e0), ",".join(x[0] for x in e1)))
                 if _moved:
                     return True
-                e0 = e1
+                e0 = e1 or e0
+                if q1 is not None:
+                    try:
+                        _sig0 = _clean_img_sig(q1)
+                    except Exception:
+                        pass
             return False
 
         def _scan(up=True, max_step=140):
