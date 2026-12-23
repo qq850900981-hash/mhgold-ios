@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsp1"
+FLOW_VER = "2026-12-24tsp2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6317,4 +6317,58 @@ def _mh_probe_side_nav():
         _log("side nav probe err %r" % (e,))
 
 
-_mh_probe_side_nav()
+def _mh_probe_side_nav2():
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            _log("side nav probe2: no app")
+            return
+        tops = app.topLevelWidgets()
+        rows = ["tot=%d" % len(tops)]
+        for _w in tops:
+            has = [a for a in ("b_lock", "b_prev", "b_next", "b_gold", "b_home")
+                   if getattr(_w, a, None) is not None]
+            if not has:
+                continue
+            try:
+                cls = _w.__class__.__name__
+            except Exception:
+                cls = "?"
+            try:
+                title = _w.windowTitle()
+            except Exception:
+                title = "?"
+            parts = ["cls=%s title=%r has=%s" % (cls, title, ",".join(has))]
+            for attr in ("b_prev", "b_next", "b_lock"):
+                b = getattr(_w, attr, None)
+                if b is None:
+                    parts.append("%s=None" % attr)
+                    continue
+                try:
+                    txt = b.text()
+                except Exception:
+                    txt = "-"
+                try:
+                    hid = b.isHidden()
+                except Exception:
+                    hid = "?"
+                try:
+                    g = b.geometry()
+                    geo = "%dx%d@(%d,%d)" % (g.width(), g.height(), g.x(), g.y())
+                except Exception:
+                    geo = "?"
+                try:
+                    par = b.parentWidget().__class__.__name__ if b.parentWidget() else None
+                except Exception:
+                    par = "?"
+                parts.append("%s[txt=%r hid=%s %s par=%s]" % (attr, txt, hid, geo, par))
+            rows.append(" | ".join(parts))
+            if len(rows) >= 6:
+                break
+        _log("side nav probe2 >>> " + " ;; ".join(rows))
+    except Exception as e:
+        _log("side nav probe2 err %r" % (e,))
+
+
+_mh_probe_side_nav2()
