@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts13"
+FLOW_VER = "2026-12-24ts14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5645,7 +5645,7 @@ def _ts_phone_epoch(host, port=5589, timeout=3.0):
     return None
 
 
-def _ts_sync_direct(host, timeout=20):
+def _ts_sync_direct(host, timeout=3):
     """不打开 App，直接调用手机投屏服务的 /sync 静默对时。"""
     try:
         raw = _ts_lua_get(host, "/sync", timeout=timeout)
@@ -5654,7 +5654,7 @@ def _ts_sync_direct(host, timeout=20):
         return (False, repr(e))
 
 
-def _ts_sync_any(host, timeout=15):
+def _ts_sync_any(host, timeout=3):
     """先试 RootService 的 8766 /sync，不通再试对时 App 的 8767 /sync。
 
     两条都不打开任何界面；是否真的对上，由调用方重读手机时间判定。
@@ -5905,7 +5905,7 @@ def _ts_open(w):
     reasons = {}
     loading = {"done": True, "running": False}
     pending_anom = [False]
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
     for num, note, host, port in devs:
         base = "%3s 号  {TIME}  %s  %s" % (num, note or "-", host)
         cb = QCheckBox(base.replace("{TIME}", "手机 --"))
@@ -5997,13 +5997,13 @@ def _ts_open(w):
             try:
                 queued.pop(host, None)
                 pending[host] = True
-                ep = _ts_phone_epoch(host, port, timeout=3.0)
+                ep = _ts_phone_epoch(host, port, timeout=2.0)
                 if ep is None:
                     fails[host] = True
                     return
                 times[host] = ep
                 ok, why = _ts_sync_any(host)
-                ep2 = _ts_phone_epoch(host, port, timeout=3.0)
+                ep2 = _ts_phone_epoch(host, port, timeout=2.0)
                 if ep2 is not None:
                     times[host] = ep2
                     ok = abs(ep2 - _time.time()) <= _TS_ANOM_SEC
