@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg4"
+FLOW_VER = "2026-12-24tsg5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5605,7 +5605,6 @@ def _ts_cmd(host, port, cmd, timeout=6):
 
 _TS_LUA_PORT = 8766
 _TS_ANOM_SEC = 60
-_TS_WAKE = [False]   # 8767 不通时是否用 runapp 拉起「投屏对时」；默认关，拉起后 stopapp 会回落锁屏
 
 
 def _ts_lua_get(host, path, timeout=3):
@@ -5670,36 +5669,17 @@ def _ts_sync_8767(host, timeout=3):
 
 
 def _ts_sync_any(host, port=5589, wake=None, timeout=3):
-    """先试 8766（RootService），再试 8767（对时 App）。
+    """只走两条静默通道：8766（RootService）、8767（对时 App）。
 
-    两条都不通且 wake=True 时，用投屏命令 runapp 把「投屏对时」拉起来再试一次，
-    对完 stopapp 退回原来的界面。是否真的对上仍由调用方重读手机时间判定。
+    不发任何 runapp / stopapp / 按键 / 电源命令，不改变手机界面，
+    因此对时和锁屏没有任何关系。两条都不通就如实报不通。
     """
-    import time as _t
-    if wake is None:
-        wake = bool(_TS_WAKE[0])
     ok, _info = _ts_sync_direct(host, timeout=timeout)
     if ok:
         return True, "8766"
     if _ts_sync_8767(host, timeout=timeout):
         return True, "8767"
-    if not wake:
-        return False, "8766/8767都不通"
-    try:
-        _ts_cmd(host, port, "runapp", timeout=5)
-    except Exception:
-        return False, "拉起失败(投屏命令不通)"
-    try:
-        for _i in range(6):
-            _t.sleep(1.5)
-            if _ts_sync_8767(host, timeout=2):
-                return True, "拉起App后8767"
-    finally:
-        try:
-            _ts_cmd(host, port, "stopapp", timeout=4)
-        except Exception:
-            pass
-    return False, "拉起App后仍不通"
+    return False, "8766/8767都不通"
 
 
 def _ts_timeserver_ensure():
@@ -5949,12 +5929,6 @@ def _ts_open(w):
     bar.addWidget(b_all)
     bar.addWidget(b_none)
     bar.addWidget(b_anom)
-    cb_wake = QCheckBox("不通时拉起App")
-    cb_wake.setToolTip("勾上后，8767 不通的窗口会用投屏命令把「投屏对时」拉起来再对时；"
-                       "对完会关掉 App，手机会回落锁屏，所以默认不勾")
-    cb_wake.setChecked(bool(_TS_WAKE[0]))
-    cb_wake.stateChanged.connect(lambda _st: _TS_WAKE.__setitem__(0, bool(_st)))
-    bar.addWidget(cb_wake)
     bar.addStretch(1)
     outer.addLayout(bar)
     sc = QScrollArea()
