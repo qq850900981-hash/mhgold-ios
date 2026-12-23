@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh2"
+FLOW_VER = "2026-12-24tsh3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6833,5 +6833,58 @@ try:
     if _tm4 is not None:
         _tm4.timeout.connect(_mh_probe_live2)
     _mh_probe_live2()
+except Exception:
+    pass
+
+# ==== 大屏拉图耗时统计 ====
+def _mh_fetch_timer_patch():
+    try:
+        from PySide6.QtWidgets import QApplication as _QVF
+    except Exception:
+        return
+    try:
+        app = _QVF.instance()
+        if app is None:
+            return
+        import time as _tf
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            if getattr(w, "_mh_ftw", False):
+                continue
+            f = getattr(w, "fetch", None)
+            if f is None or not callable(f):
+                continue
+            try:
+                w._mh_ftw = True
+                _orig_f = f
+
+                def _wrap(*a, _f=_orig_f, _w=w, **k):
+                    _t0 = _tf.time()
+                    try:
+                        return _f(*a, **k)
+                    finally:
+                        try:
+                            _dt = (_tf.time() - _t0) * 1000.0
+                            _n = getattr(_w, "_mh_ftn", 0) + 1
+                            _w._mh_ftn = _n
+                            if _n <= 12 or (_n % 40) == 0:
+                                _log("fetch ms=%.0f n=%d" % (_dt, _n))
+                        except Exception:
+                            pass
+                w.fetch = _wrap
+                _log("fetch probe hooked")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+try:
+    _T5 = globals().get("_T")
+    _tm5 = _T5.get("timer") if isinstance(_T5, dict) else None
+    if _tm5 is not None:
+        _tm5.timeout.connect(_mh_fetch_timer_patch)
+    _mh_fetch_timer_patch()
 except Exception:
     pass
