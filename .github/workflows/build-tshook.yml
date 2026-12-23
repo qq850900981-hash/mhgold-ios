@@ -1,0 +1,27 @@
+name: build-tshook
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 编译投屏静默安装 dylib
+        run: |
+          set -e
+          brew install ldid || true
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p out
+          clang -arch arm64 -miphoneos-version-min=13.0 -isysroot "$SDK" -fobjc-arc -O2 \
+            -dynamiclib -framework Foundation -framework UIKit \
+            tshook/tshook.m -o out/tshook.dylib
+          ldid -S out/tshook.dylib || codesign -s - --force out/tshook.dylib
+          ls -lh out/tshook.dylib
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tshook-dylib
+          path: out/tshook.dylib
