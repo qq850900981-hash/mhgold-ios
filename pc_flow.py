@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e52"
+FLOW_VER = "2026-12-23e53"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5066,13 +5066,10 @@ def _mh_cancel_btn_install():
     if _RP is None:
         return
     _verA = str(globals().get("FLOW_VER", ""))
-    # 3 秒一次就够（遍历控件不便宜），面板重建/重开也能补装上
     try:
-        import time as _tD
-        _nowD = _tD.time()
-        if _nowD - float(getattr(_RP, "_mh_cxl_t", 0) or 0) < 3.0:
-            return
-        _RP._mh_cxl_t = _nowD
+        _mh_cancel_btn_install._n = int(getattr(_mh_cancel_btn_install, "_n", 0)) + 1
+        if _mh_cancel_btn_install._n <= 3:
+            _log("cancel bar tick#%d ver=%s" % (_mh_cancel_btn_install._n, _verA))
     except Exception:
         pass
     try:
