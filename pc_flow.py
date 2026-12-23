@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e21"
+FLOW_VER = "2026-12-23e22"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4781,6 +4781,41 @@ except Exception as _e_l2:
     _log("pull lamp err %r" % (_e_l2,))
 
 
+def _mh_abn_silent(text, kind=""):
+    """空壳弹窗：热载入遗留的旧 tick 还在跑时，用它顶掉旧的弹窗函数，避免狂弹无按钮的卡"""
+    try:
+        _log("legacy abn suppressed: %s" % str(text or "").replace("\n", " ")[:70])
+    except Exception:
+        pass
+    return None
+
+
+def _mh_suppress_legacy_popups():
+    """旧模块 globals 里的 _mh_abn_popup 指向旧弹窗函数，旧 tick 会一直弹（一弹就是几十张、还没按钮）。
+    这里把所有旧模块里的它换成空壳，只记日志不弹。"""
+    try:
+        import gc as _gc
+        _n9 = 0
+        for _o9 in _gc.get_objects():
+            try:
+                if not isinstance(_o9, dict):
+                    continue
+                if "_mh_abn_popup" not in _o9 or "RecvPanel" not in _o9:
+                    continue
+                if _o9.get("_mh_abn_popup") is _mh_abn_silent:
+                    continue
+                _o9["_mh_abn_popup"] = _mh_abn_silent
+                _n9 += 1
+            except Exception:
+                pass
+        if _n9:
+            _log("legacy popup suppressed in %d module globals" % _n9)
+        return _n9
+    except Exception as _e9:
+        _log("suppress legacy err %r" % (_e9,))
+        return 0
+
+
 def _mh_cleanup_legacy_cards():
     """关掉热载入之前留下的旧异常卡（那种没有「知道了」按钮、点也点不掉的）"""
     try:
@@ -4820,5 +4855,6 @@ try:
     from PySide6.QtCore import QTimer as _QT8
     for _ms8 in (200, 1500, 5000, 15000):
         _QT8.singleShot(_ms8, _mh_cleanup_legacy_cards)
+        _QT8.singleShot(_ms8, _mh_suppress_legacy_popups)
 except Exception as _e_c8:
     _log("legacy card schedule err %r" % (_e_c8,))
