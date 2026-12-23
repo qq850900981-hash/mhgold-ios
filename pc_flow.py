@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e8"
+FLOW_VER = "2026-12-23e9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4314,6 +4314,25 @@ def _mh_plamp_install():
             _lb = getattr(self, "lb_live", None)
             if _lb is None:
                 return
+            # 热载入会把后台线程的 auto_done 回调掐断，_auto_busy 从此永远为真，
+            # 「自动拉取」定格不再拉新数据。这里做超时自愈，超 75 秒强制复位并重拉一次。
+            try:
+                import time as _t2
+                if getattr(self, "_auto_busy", False):
+                    _bt = getattr(self, "_mh_busy_since", 0) or _t2.time()
+                    self._mh_busy_since = _bt
+                    if _t2.time() - _bt > 45:
+                        self._auto_busy = False
+                        self._mh_busy_since = 0
+                        _log("auto_busy stuck -> reset")
+                        try:
+                            self._auto_pull_tick()
+                        except Exception:
+                            pass
+                else:
+                    self._mh_busy_since = 0
+            except Exception:
+                pass
             try:
                 _age = _gp._ago_txt(_gp._live_age())
             except Exception:
