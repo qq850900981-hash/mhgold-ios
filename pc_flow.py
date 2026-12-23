@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh4"
+FLOW_VER = "2026-12-24tsh5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6985,5 +6985,115 @@ try:
     _tm6 = _T6.get("timer") if isinstance(_T6, dict) else None
     if _tm6 is not None:
         _tm6.timeout.connect(_mh_role_fast_patch)
+except Exception:
+    pass
+
+
+# ============ 主线程减负：摘掉每 400ms 的全控件树扫描 ============
+def _mh_perf_fix():
+    try:
+        import sys as _spf, time as _tpf, math as _mpf
+        from PySide6.QtWidgets import QApplication as _Qpf
+        _u = _spf.modules.get("ui_tweak")
+        _Tt = globals().get("_T")
+        _tmo = _Tt.get("timer") if isinstance(_Tt, dict) else None
+        if _tmo is None or getattr(_tmo, "_mh_perf_fixed", False):
+            return
+        try:
+            _tmo.timeout.disconnect()
+        except Exception:
+            pass
+        _dct = _u.__dict__ if _u is not None else globals()
+        for _m in (globals(), _dct):
+            for _k in ("_mh_fetch_timer_patch", "_mh_probe_live_view", "_mh_probe_live2", "_mh_limit_live_view"):
+                try:
+                    _m[_k] = lambda *a, **k: None
+                except Exception:
+                    pass
+        try:
+            _dct["_TSV_DONE"][0] = True
+            _dct["_TSV2_DONE"][0] = True
+        except Exception:
+            pass
+
+        def _nav_fast():
+            try:
+                app = _Qpf.instance()
+                if app is None:
+                    return
+                for w in app.topLevelWidgets():
+                    if w.__class__.__name__ != "LiveWindow":
+                        continue
+                    lock = getattr(w, "b_lock", None)
+                    if lock is None:
+                        continue
+                    prev = getattr(w, "b_prev", None)
+                    nxt = getattr(w, "b_next", None)
+                    if prev is None or nxt is None:
+                        continue
+                    side = getattr(w, "_side", None) or lock.parentWidget()
+                    if side is None:
+                        continue
+                    g = lock.geometry()
+                    h = g.height() if g.height() > 10 else 28
+                    y = g.y()
+                    wd = 24
+                    for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                           (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                        try:
+                            if b.parentWidget() is not side:
+                                b.setParent(side)
+                            if b.width() != wd or b.height() != h:
+                                b.setFixedSize(wd, h)
+                            if b.text() != txt:
+                                b.setText(txt)
+                            cur = b.geometry()
+                            if cur.x() != x or cur.y() != y:
+                                b.setGeometry(x, y, wd, h)
+                            if b.isHidden():
+                                b.show()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        _st = {"n": 0}
+
+        def _tick():
+            try:
+                _st["n"] += 1
+                n = _st["n"]
+                if _u is not None:
+                    try:
+                        _u._scan()
+                    except Exception:
+                        pass
+                if n % 3 == 1:
+                    _nav_fast()
+                if n % 12 == 1 and _u is not None:
+                    for _fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                        try:
+                            f = getattr(_u, _fn, None)
+                            if callable(f):
+                                f()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        _tmo.setInterval(900)
+        _tmo.timeout.connect(_tick)
+        _tmo.start()
+        _tmo._mh_perf_fixed = True
+        _log("perf fix installed: timer 900ms, drop allWidgets probes")
+    except Exception as _e:
+        try:
+            _log("perf fix err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_perf_fix()
 except Exception:
     pass
