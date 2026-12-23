@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e20"
+FLOW_VER = "2026-12-23e21"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4387,26 +4387,36 @@ def _mh_plamp_install():
             pass
 
     _tick._mh_prev = _orig_tick
+    _tick._mh_tick_ver = _ver
     _RP._live_guard_tick = _tick
     _gp._mh_plamp_ver = _ver
-    # 热载入会重建 gold_panel.RecvPanel，屏幕上那个面板实例还挂在旧类上，
-    # 只改新类没用（旧类 tick 一直在弹无按钮的旧卡）。把同一个 _tick 装到实例真正的类上。
+    # 热载入会重建 gold_panel.RecvPanel，屏幕上那个面板实例还挂在旧类上：
+    # ① 把新 _tick 装到实例真正的类上；② 把旧模块 globals 里的 _mh_abn_popup 也换成新的，
+    # 这样即使还有旧 tick 在跑，弹出来的卡也带「知道了」按钮。
     try:
         from PySide6.QtWidgets import QApplication as _QA9
-        _seen9 = []
+        _n9 = 0
         for _w9 in _QA9.allWidgets():
             try:
-                if not hasattr(_w9, "lb_live"):
+                if not (hasattr(_w9, "_auto_sec_timer") or hasattr(_w9, "lb_live")):
                     continue
                 _c9 = type(_w9)
-                if _c9 is _RP or _c9 in _seen9:
-                    continue
-                _seen9.append(_c9)
-                _c9._live_guard_tick = _tick
-                _c9._mh_plamp_ver = _ver
-                _log("port lamp rebound to live class %s ver=%s" % (_c9.__name__, _ver))
+                _f9 = getattr(_c9, "_live_guard_tick", None)
+                _g9 = getattr(_f9, "__globals__", None)
+                if isinstance(_g9, dict):
+                    _g9["_mh_abn_popup"] = _mh_abn_popup
+                    _g9["_MH_LAMP_QSS"] = _MH_LAMP_QSS
+                    _gc9 = globals().get("_mh_cleanup_legacy_cards")
+                    if _gc9:
+                        _g9["_mh_cleanup_legacy_cards"] = _gc9
+                if getattr(_f9, "_mh_tick_ver", "") != _ver:
+                    _c9._live_guard_tick = _tick
+                    _c9._mh_plamp_ver = _ver
+                    _n9 += 1
+                    _log("rebound live class %s ver=%s" % (_c9.__name__, _ver))
             except Exception:
                 pass
+        _log("rebind done n=%d" % _n9)
     except Exception as _e9:
         _log("rebind live class err %r" % (_e9,))
     _log("port lamp installed ver=%s: 读19520 发19530" % _ver)
