@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts1"
+FLOW_VER = "2026-12-24ts2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5582,6 +5582,52 @@ def _ts_cmd(host, port, cmd, timeout=6):
         return r.read().decode("utf-8", "ignore")
 
 
+_TS_LUA_PORT = 8766
+_TS_ANOM_SEC = 60
+
+
+def _ts_lua_get(host, path, timeout=3):
+    """访问手机投屏服务里的静默接口（8766）。"""
+    import time as _t
+    import urllib.request
+    sep = "&" if "?" in path else "?"
+    url = "http://%s:%d%s%st=%d" % (host, _TS_LUA_PORT, path, sep, int(_t.time()))
+    req = urllib.request.Request(url, headers={"User-Agent": "mhgold-timesync"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "ignore").strip()
+
+
+def _ts_phone_epoch(host, timeout=2.5):
+    """读手机当前系统时间（手机端 /status 返回 epoch）。"""
+    import json
+    try:
+        raw = _ts_lua_get(host, "/status", timeout=timeout)
+    except Exception:
+        return None
+    try:
+        j = json.loads(raw)
+        if isinstance(j, dict) and j.get("ok") and j.get("epoch") is not None:
+            return float(j.get("epoch"))
+    except Exception:
+        pass
+    parts = raw.split()
+    if len(parts) >= 2 and parts[0] == "OK":
+        try:
+            return float(parts[1])
+        except Exception:
+            pass
+    return None
+
+
+def _ts_sync_direct(host, timeout=20):
+    """不打开 App，直接调用手机投屏服务的 /sync 静默对时。"""
+    try:
+        raw = _ts_lua_get(host, "/sync", timeout=timeout)
+        return (raw.startswith("OK"), raw)
+    except Exception as e:
+        return (False, repr(e))
+
+
 def _ts_timeserver_ensure():
     """8765 授时服务不在跑就用本进程起一个（对时 App 从这里取时间）。"""
     import socket
@@ -5731,7 +5777,10 @@ def _ts_btn_patch(w):
 
 
 def _ts_open(w):
-    """勾选窗口 → 批量对时。"""
+    """勾选窗口 → 批量对时；显示手机系统时间，支持筛选时间异常窗口。"""
+    import time as _time
+    import threading
+    import concurrent.futures
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                                    QPushButton, QLabel, QScrollArea, QWidget, QMessageBox)
@@ -5744,7 +5793,7 @@ def _ts_open(w):
         return
     dlg = QDialog(w)
     dlg.setWindowTitle("一键对时")
-    dlg.resize(370, 570)
+    dlg.resize(490, 640)
     dlg.setStyleSheet(
         "QDialog{background:#ffffff;}"
         "QCheckBox{font-family:'Microsoft YaHei UI';font-size:13px;color:#222;padding:3px 0;}"
@@ -5755,12 +5804,15 @@ def _ts_open(w):
     )
     outer = QVBoxLayout(dlg)
     outer.setContentsMargins(14, 12, 14, 12)
-    outer.addWidget(QLabel("勾选要校时的窗口，点「开始对时」会依次打开对时 App 取时，再自动关闭："))
+    outer.addWidget(QLabel("勾选要校时的窗口；每行显示手机当前系统时间，点「开始对时」直接走投屏服务静默对时："))
     bar = QHBoxLayout()
     b_all = QPushButton("全选")
     b_none = QPushButton("全不选")
+    b_anom = QPushButton("时间异常")
+    b_anom.setToolTip("只勾选手机系统时间与电脑标准时间相差超过 %d 秒的窗口" % _TS_ANOM_SEC)
     bar.addWidget(b_all)
     bar.addWidget(b_none)
+    bar.addWidget(b_anom)
     bar.addStretch(1)
     outer.addLayout(bar)
     sc = QScrollArea()
@@ -5770,18 +5822,24 @@ def _ts_open(w):
     iv = QVBoxLayout(inner)
     iv.setContentsMargins(8, 6, 8, 6)
     boxes = []
+    times = {}
+    loading = {"done": False, "running": False}
+    pending_anom = [False]
     for num, note, host, port in devs:
-        cb = QCheckBox("%s 号  %s  %s" % (num, note or "-", host))
+        base = "%s 号  {TIME}  %s  %s" % (num, note or "-", host)
+        cb = QCheckBox(base.replace("{TIME}", "手机 --"))
         cb.setChecked(True)
         cb.setProperty("mh_host", host)
         cb.setProperty("mh_port", port)
         cb.setProperty("mh_num", num)
+        cb._mh_base = base
+        cb._mh_anom = False
         iv.addWidget(cb)
         boxes.append(cb)
     iv.addStretch(1)
     sc.setWidget(inner)
     outer.addWidget(sc, 1)
-    st = QLabel("共 %d 台，默认全选" % len(devs))
+    st = QLabel("共 %d 台，正在读取手机时间…" % len(devs))
     st.setWordWrap(True)
     outer.addWidget(st)
     bb = QHBoxLayout()
@@ -5794,8 +5852,95 @@ def _ts_open(w):
     bb.addWidget(b_run)
     bb.addWidget(b_close)
     outer.addLayout(bb)
+
+    def _fmt_epoch(ep):
+        try:
+            return _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(ep))
+        except Exception:
+            return "--"
+
+    def _update_boxes():
+        now = _time.time()
+        for cb in boxes:
+            host = cb.property("mh_host")
+            ep = times.get(host)
+            if ep is None:
+                timestr = "手机 读取失败" if loading["done"] else "手机 读取中…"
+                anom = False
+            else:
+                timestr = "手机 " + _fmt_epoch(ep)
+                anom = abs(ep - now) > _TS_ANOM_SEC
+            cb.setText(cb._mh_base.replace("{TIME}", timestr) + ("  ⚠时间异常" if anom else ""))
+            if anom != getattr(cb, "_mh_anom", False):
+                cb._mh_anom = anom
+                if anom:
+                    cb.setStyleSheet(
+                        "font-family:'Microsoft YaHei UI';font-size:13px;"
+                        "color:#d93025;font-weight:700;padding:3px 0;")
+                else:
+                    cb.setStyleSheet("")
+                try:
+                    cb.style().unpolish(cb)
+                    cb.style().polish(cb)
+                except Exception:
+                    pass
+
+    def _start_time_load():
+        if loading.get("running"):
+            return
+        loading["done"] = False
+        loading["running"] = True
+        times.clear()
+        _update_boxes()
+
+        def _one(it):
+            return it[2], _ts_phone_epoch(it[2], timeout=2.5)
+
+        def _worker():
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(devs)))) as ex:
+                    for host, ep in ex.map(_one, devs):
+                        if ep is not None:
+                            times[host] = ep
+            except Exception:
+                pass
+            finally:
+                loading["done"] = True
+                loading["running"] = False
+
+        threading.Thread(target=_worker, daemon=True, name="ts_time").start()
+
+    def _apply_anomaly():
+        if not loading["done"]:
+            pending_anom[0] = True
+            st.setText("正在读取 %d 台手机时间，读取完会自动勾选时间异常窗口…" % len(boxes))
+            _TS_STATE["msg"] = st.text()
+            return
+        _update_boxes()
+        now = _time.time()
+        sel = 0
+        missing = 0
+        for cb in boxes:
+            host = cb.property("mh_host")
+            ep = times.get(host)
+            if ep is None:
+                cb.setChecked(False)
+                missing += 1
+                continue
+            anom = abs(ep - now) > _TS_ANOM_SEC
+            cb.setChecked(anom)
+            if anom:
+                sel += 1
+        pending_anom[0] = False
+        msg = "时间异常已勾选 %d 台（与标准时间差超过 %d 秒）" % (sel, _TS_ANOM_SEC)
+        if missing:
+            msg += "；另有 %d 台没读到手机时间" % missing
+        st.setText(msg)
+        _TS_STATE["msg"] = msg
+
     b_all.clicked.connect(lambda: [c.setChecked(True) for c in boxes])
     b_none.clicked.connect(lambda: [c.setChecked(False) for c in boxes])
+    b_anom.clicked.connect(_apply_anomaly)
     b_close.clicked.connect(dlg.reject)
 
     poll = QTimer(dlg)
@@ -5803,8 +5948,15 @@ def _ts_open(w):
 
     def _tick():
         try:
+            _update_boxes()
+            if pending_anom[0] and loading["done"]:
+                _apply_anomaly()
+            if loading["done"] and str(_TS_STATE.get("msg") or "").startswith("共 "):
+                _TS_STATE["msg"] = "共 %d 台，手机时间已读取" % len(devs)
             st.setText(_TS_STATE.get("msg") or "")
             b_run.setEnabled(bool(_TS_STATE.get("done")))
+            if _TS_STATE.pop("refresh_time", False):
+                _start_time_load()
         except Exception:
             pass
 
@@ -5826,29 +5978,67 @@ def _ts_open(w):
         _ts_timeserver_ensure()
 
         def _work():
-            import time
-            ok_num = []
+            import time as _t
+            ok_silent = []
+            legacy_triggered = []
             fail = []
+            legacy_wait = []
             try:
-                _TS_STATE["msg"] = "正在给 %d 台发对时…" % len(targets)
+                _TS_STATE["msg"] = "正在静默对时 %d 台…" % len(targets)
+
+                def _one(item):
+                    num, host, port = item
+                    ok, info = _ts_sync_direct(host, timeout=20)
+                    return num, host, port, ok, info
+
+                res = {}
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(targets)))) as ex:
+                    futs = [ex.submit(_one, t) for t in targets]
+                    for f in concurrent.futures.as_completed(futs):
+                        try:
+                            r = f.result()
+                            res[r[0]] = r
+                        except Exception:
+                            pass
+                legacy = []
                 for num, host, port in targets:
-                    try:
-                        _ts_cmd(host, port, "runapp")
-                        ok_num.append(num)
-                    except Exception:
-                        fail.append(num)
-                _TS_STATE["msg"] = ("已触发 %d 台，等 %d 秒让手机取时并写入…"
-                                    % (len(ok_num), _TS_WAIT))
-                time.sleep(_TS_WAIT)
-                _TS_STATE["msg"] = "正在关闭对时页…"
-                for num, host, port in targets:
-                    try:
-                        _ts_cmd(host, port, "stopapp", timeout=4)
-                    except Exception:
-                        pass
-                msg = "完成：触发 %d 台，失败 %d 台" % (len(ok_num), len(fail))
+                    r = res.get(num)
+                    if r and r[3]:
+                        ok_silent.append(num)
+                    else:
+                        legacy.append((num, host, port, r[4] if r else "no result"))
+                if legacy:
+                    _TS_STATE["msg"] = ("静默接口未响应 %d 台，尝试兼容方式…"
+                                        % len(legacy))
+                    for num, host, port, info in legacy:
+                        try:
+                            _ts_cmd(host, port, "runapp")
+                            legacy_wait.append((num, host, port))
+                        except Exception as e:
+                            fail.append(num)
+                if legacy_wait:
+                    _TS_STATE["msg"] = ("已静默对时 %d 台；%d 台走兼容方式，等 %d 秒…"
+                                        % (len(ok_silent), len(legacy_wait), _TS_WAIT))
+                    _t.sleep(_TS_WAIT)
+                    _TS_STATE["msg"] = "正在关闭兼容方式打开的对时页…"
+                    for num, host, port in legacy_wait:
+                        try:
+                            _ts_cmd(host, port, "stopapp", timeout=4)
+                        except Exception:
+                            pass
+                # 静默无响应的窗口明确列出来，不再把 runapp 的空成功当成功
+                silent_fail = []
+                for num, host, port, info in legacy:
+                    if num not in fail:
+                        silent_fail.append(num)
+                msg = "完成：静默对时 %d 台" % len(ok_silent)
+                if legacy_wait:
+                    msg += "，兼容触发 %d 台（需手机已装对时 App）" % len(legacy_wait)
+                if silent_fail:
+                    msg += "；静默无响应：" + "、".join(silent_fail[:15])
+                    msg += "（手机端投屏服务未运行/未更新静默接口）"
                 if fail:
-                    msg += "（失败：" + "、".join(fail[:12]) + "）"
+                    msg += "；失败：" + "、".join(fail[:12])
                 _TS_STATE["msg"] = msg
                 _ts_log(msg)
             except Exception as e:
@@ -5857,16 +6047,16 @@ def _ts_open(w):
             finally:
                 _TS_STATE["busy"] = False
                 _TS_STATE["done"] = True
+                _TS_STATE["refresh_time"] = True
 
-        import threading
         threading.Thread(target=_work, daemon=True, name="ts_run").start()
 
     b_run.clicked.connect(_run)
     _TS_STATE["busy"] = False
     _TS_STATE["done"] = True
-    _TS_STATE["msg"] = "共 %d 台，默认全选" % len(devs)
+    _TS_STATE["msg"] = "共 %d 台，正在读取手机时间…" % len(devs)
+    _start_time_load()
     dlg.exec()
-
 
 def _patch_ip_bind_button(w):
     """覆盖 ui_tweak 原版：ip 绑定逻辑保持不变，末尾追加「一键对时」。"""
