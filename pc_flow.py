@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts8"
+FLOW_VER = "2026-12-24ts9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6085,36 +6085,15 @@ def _ts_open(w):
                         ok_silent.append(num)
                     else:
                         legacy.append((num, host, port, r[4] if r else "no result"))
-                if legacy:
-                    _TS_STATE["msg"] = ("静默接口未响应 %d 台，尝试兼容方式…"
-                                        % len(legacy))
-                    for num, host, port, info in legacy:
-                        try:
-                            _ts_cmd(host, port, "runapp")
-                            legacy_wait.append((num, host, port))
-                        except Exception as e:
-                            fail.append(num)
-                if legacy_wait:
-                    _TS_STATE["msg"] = ("已静默对时 %d 台；%d 台走兼容方式，等 %d 秒…"
-                                        % (len(ok_silent), len(legacy_wait), _TS_WAIT))
-                    _t.sleep(_TS_WAIT)
-                    _TS_STATE["msg"] = "正在关闭兼容方式打开的对时页…"
-                    for num, host, port in legacy_wait:
-                        try:
-                            _ts_cmd(host, port, "stopapp", timeout=4)
-                        except Exception:
-                            pass
-                # 静默无响应的窗口明确列出来，不再把 runapp 的空成功当成功
-                silent_fail = []
-                for num, host, port, info in legacy:
-                    if num not in fail:
-                        silent_fail.append(num)
-                msg = "完成：静默对时 %d 台" % len(ok_silent)
-                if legacy_wait:
-                    msg += "，兼容触发 %d 台（需手机已装对时 App）" % len(legacy_wait)
+                # 静默接口不通就只报告，不拉起对时 App（用户明确不要自动拉起）
+                silent_fail = [num for num, host, port, info in legacy if num not in fail]
                 if silent_fail:
-                    msg += "；静默无响应：" + "、".join(silent_fail[:15])
-                    msg += "（手机端投屏服务未运行/未更新静默接口）"
+                    _TS_STATE["msg"] = ("静默接口未响应 %d 台，不拉起 App"
+                                        % len(silent_fail))
+                msg = "完成：静默对时 %d 台" % len(ok_silent)
+                if silent_fail:
+                    msg += "；静默无响应 " + "、".join(silent_fail[:15])
+                    msg += "（8767 未开：App 没在运行或还是旧版）"
                 if fail:
                     msg += "；失败：" + "、".join(fail[:12])
                 _TS_STATE["msg"] = msg
