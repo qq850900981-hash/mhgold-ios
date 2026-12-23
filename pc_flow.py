@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e36"
+FLOW_VER = "2026-12-23e37"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4382,6 +4382,13 @@ def _mh_plamp_install():
                             self.width(), self.height()))
                     _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
                     _mn = getattr(self, "_mh_match_n", None)
+                    if not (isinstance(_mn, int) and _mn >= 0):
+                        try:
+                            _rr = getattr(self, "_res", None) or {}
+                            if isinstance(_rr, dict) and "hits" in _rr:
+                                _mn = len(_rr.get("hits") or [])
+                        except Exception:
+                            _mn = None
                     if _mts <= 0:
                         _t6, _st6 = "比对 未跑", "dead"
                     else:
