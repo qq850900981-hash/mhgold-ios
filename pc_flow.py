@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e16"
+FLOW_VER = "2026-12-23e17"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4673,31 +4673,58 @@ def _mh_push_alert(kind, text):
         _log("alert push err %r" % (_eB,))
 
 
+_MH_ABN_CARDS = []
+
+
 def _mh_abn_popup(text, kind=""):
-    """桌面提示卡：无边框置顶、不阻塞、点一下关掉，12 秒自动消失"""
+    """桌面提示卡：无边框置顶、不阻塞、右上「知道了」按钮可关，30 秒自动消失"""
     try:
         import time as _t6
-        from PySide6.QtWidgets import QApplication as _QA6, QWidget as _QW6, QLabel as _QL6, QVBoxLayout as _QV6
+        from PySide6.QtWidgets import (QApplication as _QA6, QWidget as _QW6, QLabel as _QL6,
+                                       QVBoxLayout as _QV6, QHBoxLayout as _QH6,
+                                       QPushButton as _QB6)
         from PySide6.QtCore import Qt as _Qt6, QTimer as _QT6
+        # 只留一张，避免叠一堆关不掉
+        for _old6 in list(_MH_ABN_CARDS):
+            try:
+                _old6.close()
+            except Exception:
+                pass
+        _MH_ABN_CARDS[:] = []
         _w6 = _QW6(None)
+        _w6.setObjectName("abncard")
         _w6.setWindowFlags(_Qt6.FramelessWindowHint | _Qt6.WindowStaysOnTopHint | _Qt6.Tool)
         _w6.setAttribute(_Qt6.WA_TranslucentBackground, True)
+        _w6.setAttribute(_Qt6.WA_StyledBackground, True)
         _w6.setFixedWidth(440)
+        _w6.setStyleSheet("#abncard{background:#fff6e3;border:2px solid #f07a1a;border-radius:16px;}")
         _lay6 = _QV6(_w6)
-        _lay6.setContentsMargins(0, 0, 0, 0)
+        _lay6.setContentsMargins(16, 14, 16, 12)
+        _lay6.setSpacing(6)
         _c6 = _QL6(text)
         _c6.setWordWrap(True)
-        _c6.setStyleSheet("background:#fff6e3;border:2px solid #f07a1a;border-radius:16px;"
-                          "color:#c22a1c;font-size:15px;font-weight:900;padding:14px 16px;")
+        _c6.setStyleSheet("background:transparent;border:none;color:#c22a1c;"
+                          "font-size:15px;font-weight:900;")
         _lay6.addWidget(_c6)
+        _bar6 = _QH6()
+        _bar6.addStretch(1)
+        _b6 = _QB6("知道了")
+        _b6.setCursor(_Qt6.PointingHandCursor)
+        _b6.setStyleSheet("QPushButton{background:#f07a1a;color:#ffffff;border:none;"
+                          "border-radius:12px;font-size:14px;font-weight:800;padding:6px 22px;}"
+                          "QPushButton:hover{background:#d9690c;}")
+        _b6.clicked.connect(_w6.close)
+        _bar6.addWidget(_b6)
+        _lay6.addLayout(_bar6)
         _w6.mousePressEvent = lambda _e: _w6.close()
-        _c6.mousePressEvent = lambda _e: _w6.close()
         _w6.adjustSize()
         _sc6 = _QA6.primaryScreen().availableGeometry()
         _w6.move(_sc6.right() - _w6.width() - 26, _sc6.bottom() - _w6.height() - 120)
         _w6.show()
         _w6.raise_()
-        _QT6.singleShot(12000, _w6.close)
+        _w6.activateWindow()
+        _MH_ABN_CARDS.append(_w6)
+        _QT6.singleShot(30000, _w6.close)
         if kind:
             _mh_push_alert(kind, text)
         return _w6
