@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e59"
+FLOW_VER = "2026-12-23e60"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5071,7 +5071,7 @@ def _mh_cancel_btn_install():
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None:
         return
-    if _MH_CXL_TRIES.get("n", 0) >= 4:
+    if int(getattr(_gp, "_mh_cxl_tries", 0) or 0) >= 4:
         return
     try:
         from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB, QLayout as _QLy
@@ -5160,8 +5160,13 @@ def _mh_cancel_btn_install():
     if _nA:
         _log("cancel bar 插上 %d 个" % _nA)
     else:
-        _log("cancel bar 本轮没插上（面板已在/找不到标题栏）")
-    _MH_CXL_TRIES["n"] = int(_MH_CXL_TRIES.get("n", 0)) + 1
+        _log("cancel bar 本轮没插上")
+    # 计数放在 gold_panel 模块上（它不重载），跨热载入版本累积，最多 4 轮就彻底收手
+    try:
+        _gp._mh_cxl_tries = int(getattr(_gp, "_mh_cxl_tries", 0) or 0) + 1
+        _log("cancel bar 轮次 %d/4" % _gp._mh_cxl_tries)
+    except Exception:
+        pass
 
 
 def _mh_cancel_btn_install_old():
@@ -5244,13 +5249,19 @@ def _mh_cancel_panic():
 
 try:
     _mh_cancel_panic()
-    # 只插一次，不挂周期 timer（周期重插会把主线程拖死）；给 3 次延迟机会，插上就停
-    try:
-        from PySide6.QtCore import QTimer as _QTc1
-        for _ms1 in (1500, 6000, 15000):
-            _QTc1.singleShot(_ms1, _mh_cancel_btn_install)
-    except Exception:
-        _e_c1 = None
+    # 借主线程已有的 timer（1s 一跳）来装按钮；装按钮的内部有「最多 4 轮、每面板只插一次」的硬限制
+    _mh_cancel_btn_install()
+    _T4 = globals().get("_T")
+    _tm4 = _T4.get("timer") if isinstance(_T4, dict) else None
+    if _tm4 is not None:
+        try:
+            _tm4.timeout.disconnect(_mh_cancel_btn_install)
+        except Exception:
+            pass
+        try:
+            _tm4.timeout.connect(_mh_cancel_btn_install)
+        except Exception:
+            pass
 except Exception as _e_l3:
     _log("cancel panic err %r" % (_e_l3,))
 
