@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e5"
+FLOW_VER = "2026-12-23e6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1989,57 +1989,47 @@ try:
             _home = getattr(_w, "b_home", None)
             _gold = getattr(_w, "b_gold", None)
             _ip = getattr(_w, "b_ip", None)
-            _bad = False
-            try:
-                if _home is not None and _gold is not None:
-                    _bad = (_gold.y() - _home.y()) < _gold.height()
-                if not _bad and _gold is not None and _ip is not None:
-                    _bad = (_ip.y() - _gold.y()) < _ip.height()
-            except Exception:
-                _bad = False
-            if not _bad:
-                continue
+            _lay = _side.layout()
+            # 侧栏布局空间不够，34 高的三个圆按钮被排成 32 的步进互相压叠。
+            # 直接把它们从布局里摘出来自己贴底定位，间距固定 38（34 + 4）。
             for _b in (_home, _gold, _ip):
                 if _b is None:
                     continue
                 try:
                     if _b.minimumWidth() != 34 or _b.minimumHeight() != 34:
                         _b.setFixedSize(34, 34)
-                    _b.updateGeometry()
                 except Exception:
                     pass
-            _lay = _side.layout()
-            if _lay is not None:
-                # 侧栏里有个 200 高的竖标签整体溢出到底部之外，把布局挤得没有多余空间，
-                # 34 高的按钮因此被压成 32 的步进互相压叠。把这个溢出项摘出布局。
-                for _i in range(_lay.count() - 1, -1, -1):
-                    _it = _lay.itemAt(_i)
-                    _cw2 = _it.widget() if _it is not None else None
-                    if _cw2 is None:
+                try:
+                    if _lay is not None and _lay.indexOf(_b) >= 0:
+                        _lay.removeWidget(_b)
+                except Exception:
+                    pass
+                try:
+                    if _b.parentWidget() is not _side:
+                        _b.setParent(_side)
+                    _b.show()
+                    _b.raise_()
+                except Exception:
+                    pass
+            try:
+                _x = max(0, (_side.width() - 34) // 2)
+                _y3 = max(0, _side.height() - 34 - 15)
+                _y2 = max(0, _y3 - 38)
+                _y1 = max(0, _y2 - 38)
+                _moved = False
+                for _b, _yy in ((_home, _y1), (_gold, _y2), (_ip, _y3)):
+                    if _b is None:
                         continue
-                    try:
-                        if _cw2 in (_home, _gold, _ip):
-                            continue
-                        if _cw2.y() + _cw2.height() > _side.height() - 4:
-                            _lay.removeWidget(_cw2)
-                            _cw2.setParent(_side)
-                            _cw2.hide()
-                    except Exception:
-                        pass
-                try:
-                    _lay.invalidate()
-                    _lay.activate()
-                except Exception:
-                    pass
-                try:
+                    if _b.x() != _x or _b.y() != _yy:
+                        _b.move(_x, _yy)
+                        _moved = True
+                if _moved:
                     with open(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\side_dbg.txt", "a", encoding="utf-8") as _f:
-                        _f.write("fix stack: home y=%d gold y=%d ip y=%d spacing=%s\n" % (
-                            _home.y() if _home is not None else -1,
-                            _gold.y() if _gold is not None else -1,
-                            _ip.y() if _ip is not None else -1,
-                            _lay.spacing()))
-                except Exception:
-                    pass
+                        _f.write("stack placed x=%d y=%d,%d,%d side=%dx%d\n" % (
+                            _x, _y1, _y2, _y3, _side.width(), _side.height()))
+            except Exception as _e7:
+                _log("side stack place err %r" % (_e7,))
     _mh_fix_side_stack()
     _T2 = globals().get("_T")
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
