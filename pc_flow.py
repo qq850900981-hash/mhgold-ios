@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts12"
+FLOW_VER = "2026-12-24ts13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5963,8 +5963,11 @@ def _ts_open(w):
                         tag = "  ✓已对时"
                     else:
                         tag = "  ⚠对时失败·%s" % (reasons.get(host) or "")
-            txt = (cb._mh_base.replace("{TIME}", timestr)
-                   + ("  ⚠时间异常" if anom else "") + tag)
+            warn = "  ⚠时间异常" if anom else ""
+            if ep is not None and ep < 1000000000:
+                warn = ""
+                tag = "  ⚠手机时间停在1970，手机端开「自动设置时间」"
+            txt = (cb._mh_base.replace("{TIME}", timestr) + warn + tag)
             if txt != getattr(cb, "_mh_txt", None):
                 cb._mh_txt = txt
                 cb.setText(txt)
