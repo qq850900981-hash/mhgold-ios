@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e51"
+FLOW_VER = "2026-12-23e52"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5081,15 +5081,20 @@ def _mh_cancel_btn_install():
     except Exception:
         return
     _nA = 0
+    _nSee = 0
+    _nNoLive = 0
+    _nNoLay = 0
     for _w in _QAi.allWidgets():
         try:
             if not isinstance(_w, _RP):
                 continue
+            _nSee += 1
             if getattr(_w, "_mh_cxl_btn", None) is not None:
                 continue
             _live = getattr(_w, "lb_live", None)
             _vl = _w.layout()
             if _live is None or _vl is None:
+                _nNoLive += 1
                 continue
             _lay = None
             for _i in range(_vl.count()):
@@ -5099,6 +5104,7 @@ def _mh_cancel_btn_install():
                     _lay = _l2
                     break
             if _lay is None:
+                _nNoLay += 1
                 continue
             _b = _QPB("取消发送", _w)
             _b.setCursor(_QtC.PointingHandCursor)
@@ -5123,6 +5129,8 @@ def _mh_cancel_btn_install():
             continue
     if _nA:
         _log("cancel bar btn 装上 %d 个 ver=%s" % (_nA, _verA))
+    else:
+        _log("cancel bar btn 没装: 面板%d 无live/layout%d 无bar%d" % (_nSee, _nNoLive, _nNoLay))
     _RP._mh_cxl_ver = _verA
     try:
         _gp._mh_cancelver = _verA
@@ -5164,8 +5172,28 @@ def _mh_cancel_panic():
         except Exception:
             pass
     _log("cancel panic: 已停用 %d 个模块的按钮补丁" % _nP)
+    # 旧模块还在往卡片里插「取消发送」链接：把它的注入函数也打成空壳，并还原 _blocks_html
     _gpP = _sP.modules.get("gold_panel")
     _RPP = getattr(_gpP, "RecvPanel", None)
+    try:
+        if _RPP is not None and hasattr(_RPP, "_mh_blocks_html_orig"):
+            _RPP._blocks_html = _RPP._mh_blocks_html_orig
+            _log("cancel panic: _blocks_html 已还原（卡片链接撤掉）")
+    except Exception as _eP0:
+        _log("cancel panic restore blocks_html err %r" % (_eP0,))
+    _nQ = 0
+    for _mQ in list(_sP.modules.values()):
+        try:
+            _dQ = getattr(_mQ, "__dict__", None)
+            if not isinstance(_dQ, dict) or _mQ is _sP.modules.get(__name__):
+                continue
+            if "_mh_cxl_inject" in _dQ:
+                _mQ._mh_cxl_inject = _noopP
+                _nQ += 1
+        except Exception:
+            pass
+    if _nQ:
+        _log("cancel panic: 旧注入函数静音 %d 个" % _nQ)
     if _RPP is not None and hasattr(_RPP, "_mh_rebuild_orig"):
         try:
             _RPP._btn_anim_start = _RPP._mh_rebuild_orig
