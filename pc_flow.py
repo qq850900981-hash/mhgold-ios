@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsp2"
+FLOW_VER = "2026-12-24tsp3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6317,58 +6317,56 @@ def _mh_probe_side_nav():
         _log("side nav probe err %r" % (e,))
 
 
-def _mh_probe_side_nav2():
+def _mh_probe_side_nav3():
     try:
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QPushButton
         app = QApplication.instance()
         if app is None:
-            _log("side nav probe2: no app")
             return
-        tops = app.topLevelWidgets()
-        rows = ["tot=%d" % len(tops)]
-        for _w in tops:
-            has = [a for a in ("b_lock", "b_prev", "b_next", "b_gold", "b_home")
-                   if getattr(_w, a, None) is not None]
-            if not has:
+        found = None
+        for _w in app.allWidgets():
+            if not isinstance(_w, QPushButton):
                 continue
             try:
-                cls = _w.__class__.__name__
-            except Exception:
-                cls = "?"
-            try:
-                title = _w.windowTitle()
-            except Exception:
-                title = "?"
-            parts = ["cls=%s title=%r has=%s" % (cls, title, ",".join(has))]
-            for attr in ("b_prev", "b_next", "b_lock"):
-                b = getattr(_w, attr, None)
-                if b is None:
-                    parts.append("%s=None" % attr)
+                if _w.text().strip() != "锁":
                     continue
-                try:
-                    txt = b.text()
-                except Exception:
-                    txt = "-"
-                try:
-                    hid = b.isHidden()
-                except Exception:
-                    hid = "?"
-                try:
-                    g = b.geometry()
-                    geo = "%dx%d@(%d,%d)" % (g.width(), g.height(), g.x(), g.y())
-                except Exception:
-                    geo = "?"
-                try:
-                    par = b.parentWidget().__class__.__name__ if b.parentWidget() else None
-                except Exception:
-                    par = "?"
-                parts.append("%s[txt=%r hid=%s %s par=%s]" % (attr, txt, hid, geo, par))
-            rows.append(" | ".join(parts))
-            if len(rows) >= 6:
-                break
-        _log("side nav probe2 >>> " + " ;; ".join(rows))
+            except Exception:
+                continue
+            found = _w
+            break
+        if found is None:
+            _log("probe3: no lock button")
+            return
+        side = found.parentWidget()
+        lay = side.layout() if side is not None else None
+        inlay = []
+        if lay is not None:
+            for i in range(lay.count()):
+                it = lay.itemAt(i)
+                cw = it.widget() if it is not None else None
+                if cw is not None:
+                    inlay.append(cw)
+        _log("probe3 side=%s size=%dx%d lay=%s count=%s lock_geo=%dx%d@(%d,%d)" % (
+            side.__class__.__name__ if side else None,
+            side.width() if side else -1, side.height() if side else -1,
+            lay.__class__.__name__ if lay else None,
+            lay.count() if lay else -1,
+            found.width(), found.height(), found.x(), found.y()))
+        rows = []
+        for _c in (side.children() if side is not None else []):
+            if not isinstance(_c, QPushButton):
+                continue
+            try:
+                t = _c.text()
+            except Exception:
+                t = "-"
+            g = _c.geometry()
+            rows.append("[%r %dx%d@(%d,%d) hid=%s inlay=%s obj=%s]" % (
+                t, g.width(), g.height(), g.x(), g.y(), _c.isHidden(),
+                _c in inlay, _c.objectName()))
+        _log("probe3 buttons n=%d >>> %s" % (len(rows), " ".join(rows)))
     except Exception as e:
-        _log("side nav probe2 err %r" % (e,))
+        _log("probe3 err %r" % (e,))
 
 
-_mh_probe_side_nav2()
+_mh_probe_side_nav3()
