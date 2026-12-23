@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e46"
+FLOW_VER = "2026-12-23e47"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5036,13 +5036,41 @@ def _mh_add_cancel_btns(self):
         pass
 
 
+_MH_CXL_KEY = "&nbsp;复制&nbsp;</span></a></div>"
+_MH_CXL_LINK = ('<a href="cancel:%d" style="text-decoration:none">'
+                '<span style="background-color:#07c160;color:#ffffff;font-size:11px;'
+                'font-weight:800">&nbsp;取消发送&nbsp;</span></a>')
+
+
+def _mh_cxl_inject(html):
+    """在每张卡片「复制」后面插一个微信绿的「取消发送」链接（纯富文本，不建控件）"""
+    try:
+        _h = str(html or "")
+        if not _h or "cancel:" in _h:
+            return html
+        _parts = _h.split(_MH_CXL_KEY)
+        if len(_parts) < 2:
+            return html
+        _out = [_parts[0]]
+        for _i, _seg in enumerate(_parts[1:]):
+            _out.append(_MH_CXL_KEY)
+            _out.append(_MH_CXL_LINK % _i)
+            _out.append(_seg)
+        return "".join(_out)
+    except Exception:
+        return html
+
+
+def _mh_do_cancel2(panel, sec=90):
+    _mh_cancel_hit(sec)
+    try:
+        panel.lab_stat.setText("已取消发送：这一轮马上停手，微信窗口还给你")
+    except Exception:
+        pass
+
+
 def _mh_cancel_btn_install():
-    """已停用（见 _mh_cancel_panic）"""
-    return
-
-
-def _mh_cancel_btn_install_old():
-    """出货助手卡片「取消发送」按钮（走 /cancel 让读服务停手并把窗口还回来）"""
+    """出货助手卡片「取消发送」：包 _blocks_html 注入绿色链接（不建任何控件）"""
     import sys as _sA
     _gp = _sA.modules.get("gold_panel")
     if _gp is None:
@@ -5051,76 +5079,56 @@ def _mh_cancel_btn_install_old():
     if _RP is None:
         return
     _verA = str(globals().get("FLOW_VER", ""))
+    if getattr(_RP, "_mh_cxl_ver", "") == _verA:
+        return
     _curA = str(getattr(_gp, "_mh_cancelver", "") or "")
     if _curA and _verA < _curA:
         return
-    if getattr(_RP, "_mh_cancel_hooked_ver", "") != _verA:
-        try:
-            if not hasattr(_RP, "_mh_anchor_orig"):
-                _RP._mh_anchor_orig = _RP._on_anchor
-            _oanA = _RP._mh_anchor_orig
-
-            def _on_anchor(self, url, *a, **k):
-                _sX = url.toString() if hasattr(url, "toString") else str(url)
-                if _sX.startswith("cancel:"):
-                    _mh_do_cancel(self)
-                    return
-                return _oanA(self, url, *a, **k)
-
-            _RP._on_anchor = _on_anchor
-
-            if not hasattr(_RP, "_mh_rebuild_orig"):
-                _RP._mh_rebuild_orig = _RP._btn_anim_start
-            _orbA = _RP._mh_rebuild_orig
-
-            def _btn_anim_start(self, *a, **k):
-                r = _orbA(self, *a, **k)
-                try:
-                    _mh_add_cancel_btns(self)
-                except Exception:
-                    pass
-                return r
-
-            _RP._btn_anim_start = _btn_anim_start
-
-            # 正常点发送前把取消闸门复位（取消之后自己又主动发的，要能发出去）
-            if not hasattr(_RP, "_mh_wxpush_orig"):
-                _RP._mh_wxpush_orig = _RP._wx_open_push
-            _owpA = _RP._mh_wxpush_orig
-
-            def _wx_open_push(self, nick, txt, wxid="", group=""):
-                _mh_cancel_resume()
-                return _owpA(self, nick, txt, wxid, group)
-
-            _RP._wx_open_push = _wx_open_push
-            _RP._mh_cancel_hooked_ver = _verA
-            _log("cancel btn hooked ver=%s" % _verA)
-        except Exception as _eA:
-            _log("cancel btn hook err %r" % (_eA,))
-            return
     try:
-        _gp._mh_cancelver = _verA
-    except Exception:
-        pass
-    # 遍历几万个控件不便宜，3 秒一次足够（新开的面板也能在 3 秒内补上按钮）
-    try:
-        import time as _tC
-        _nowC = _tC.time()
-        if _nowC - float(getattr(_gp, "_mh_cancel_t", 0) or 0) < 3.0:
-            return
-        _gp._mh_cancel_t = _nowC
-    except Exception:
-        pass
-    try:
-        from PySide6.QtWidgets import QApplication as _QAA
-        for _w in _QAA.allWidgets():
+        if not hasattr(_RP, "_mh_blocks_html_orig"):
+            _RP._mh_blocks_html_orig = _RP._blocks_html
+        _obh = _RP._mh_blocks_html_orig
+
+        def _blocks_html(self, blocks, head=""):
+            _h = _obh(self, blocks, head)
             try:
-                if isinstance(_w, _RP):
-                    _mh_add_cancel_btns(_w)
+                return _mh_cxl_inject(_h)
             except Exception:
-                continue
-    except Exception:
-        pass
+                return _h
+
+        _RP._blocks_html = _blocks_html
+
+        if not hasattr(_RP, "_mh_anchor_orig2"):
+            _RP._mh_anchor_orig2 = _RP._on_anchor
+        _oan2 = _RP._mh_anchor_orig2
+
+        def _on_anchor2(self, url, *a, **k):
+            _s2 = url.toString() if hasattr(url, "toString") else str(url)
+            if _s2.startswith("cancel:"):
+                _mh_do_cancel2(self)
+                return
+            return _oan2(self, url, *a, **k)
+
+        _RP._on_anchor = _on_anchor2
+
+        if not hasattr(_RP, "_mh_wxpush_orig2"):
+            _RP._mh_wxpush_orig2 = _RP._wx_open_push
+        _owp2 = _RP._mh_wxpush_orig2
+
+        def _wx_open_push2(self, nick, txt, wxid="", group=""):
+            _mh_cancel_resume()
+            return _owp2(self, nick, txt, wxid, group)
+
+        _RP._wx_open_push = _wx_open_push2
+        _RP._mh_cxl_ver = _verA
+        _gp._mh_cancelver = _verA
+        _log("cancel link installed ver=%s" % _verA)
+    except Exception as _eA2:
+        _log("cancel link install err %r" % (_eA2,))
+
+
+def _mh_cancel_btn_install_old():
+    return
 
 
 def _mh_cancel_panic():
@@ -5132,11 +5140,19 @@ def _mh_cancel_panic():
         return None
 
     _nP = 0
+    _curP = str(globals().get("FLOW_VER", ""))
+    _selfP = _sP.modules.get(__name__)
     for _mP in list(_sP.modules.values()):
+        if _mP is _selfP:
+            continue
         _dP = getattr(_mP, "__dict__", None)
         try:
-            if isinstance(_dP, dict) and ("_mh_add_cancel_btns" in _dP
-                                          or "_mh_cancel_btn_install" in _dP):
+            if not isinstance(_dP, dict):
+                continue
+            _vP = str(_dP.get("FLOW_VER") or "")
+            if not _vP or _vP >= _curP:      # 只压制比当前版本旧的模块，本版本不压制
+                continue
+            if "_mh_add_cancel_btns" in _dP or "_mh_cancel_btn_install" in _dP:
                 _mP._mh_add_cancel_btns = _noopP
                 _mP._mh_cancel_btn_install = _noopP
                 if "_mh_cancel_btn_install_old" in _dP:
@@ -5171,6 +5187,14 @@ def _mh_cancel_panic():
 
 try:
     _mh_cancel_panic()
+    _mh_cancel_btn_install()
+    _T4 = globals().get("_T")
+    _tm4 = _T4.get("timer") if isinstance(_T4, dict) else None
+    if _tm4 is not None:
+        try:
+            _tm4.timeout.connect(_mh_cancel_btn_install)
+        except Exception:
+            pass
 except Exception as _e_l3:
     _log("cancel panic err %r" % (_e_l3,))
 
