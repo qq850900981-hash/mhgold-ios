@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts3"
+FLOW_VER = "2026-12-24ts4"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5713,6 +5713,21 @@ def _ts_timeserver_ensure():
 def _ts_btn_patch(w):
     """在「ip 绑定」左边插一个「一键对时」（同款红底 + 上下浮动）。"""
     if getattr(w, "_mh_ts_patched", False):
+        # 热载入换掉 _ts_open 后，按钮上那个 lambda 的 __globals__ 还是当年那次
+        # exec 的命名空间副本，点开跑的还是旧逻辑。这里每轮扫描检查一次，
+        # 发现不是当前实现就重绑，保证点开的永远是最新代码。
+        btn = getattr(w, "_mh_ts_btn", None)
+        if btn is not None and getattr(w, "_mh_ts_fn", None) is not _ts_open:
+            try:
+                btn.clicked.disconnect()
+            except Exception:
+                pass
+            try:
+                btn.clicked.connect(lambda _=False, ww=w: _ts_open(ww))
+                w._mh_ts_fn = _ts_open
+                _ts_log("btn rebound ver=%s" % FLOW_VER)
+            except Exception as e:
+                _ts_log("btn rebind err %r" % (e,))
         return
     holder_ip = getattr(w, "btn_ipbind", None)
     if holder_ip is None:
@@ -5755,6 +5770,8 @@ def _ts_btn_patch(w):
     except Exception:
         pass
     btn.clicked.connect(lambda _=False, ww=w: _ts_open(ww))
+    w._mh_ts_btn = btn
+    w._mh_ts_fn = _ts_open
     lay.insertWidget(idx, holder, 0, Qt.AlignVCenter)
     btn.move(4, 5)
     btn.show()
