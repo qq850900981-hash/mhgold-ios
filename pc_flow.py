@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e7"
+FLOW_VER = "2026-12-23e8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4280,3 +4280,71 @@ def _login_with_credentials(w, acct, pwd):
     except Exception as e:
         _log("login credential err %r" % (e,))
         return False, "触摸发送失败"
+
+
+# ==================== 收货助手：两个端口各挂一个实时状态点 ====================
+# 读服务 19520（抓群消息）、发服务 19530（发微信）是两套程序，原来灯只判 19520 端口通不通，
+# 发送那套死了灯照样绿，人根本不知道。这里每 5 秒把两个端口各测一次，直接显示「读 ● 发 ●」。
+def _mh_plamp_install():
+    import sys as _sys
+    _gp = _sys.modules.get("gold_panel")
+    if _gp is None or getattr(_gp, "_mh_plamp_done", False):
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None or not hasattr(_RP, "_live_guard_tick"):
+        return
+
+    def _port_open(_p):
+        try:
+            import socket as _sk
+            _s = _sk.create_connection(("127.0.0.1", _p), 0.5)
+            _s.close()
+            return True
+        except Exception:
+            return False
+
+    _orig_tick = _RP._live_guard_tick
+
+    def _tick(self, force=False):
+        try:
+            _orig_tick(self, force)
+        except Exception:
+            pass
+        try:
+            _lb = getattr(self, "lb_live", None)
+            if _lb is None:
+                return
+            try:
+                _age = _gp._ago_txt(_gp._live_age())
+            except Exception:
+                _age = "?"
+            _rd = _port_open(19520)
+            _wr = _port_open(19530)
+            _s = "读 %s  发 %s · %s" % ("●" if _rd else "✕", "●" if _wr else "✕", _age)
+            if _rd and _wr:
+                self._live_style("ok", _s)
+            elif _rd:
+                self._live_style("slow", _s + "  发断")
+            elif _wr:
+                self._live_style("slow", _s + "  读断")
+            else:
+                self._live_style("dead", _s + "  全断")
+        except Exception:
+            pass
+
+    _RP._live_guard_tick = _tick
+    _gp._mh_plamp_done = True
+    _log("port lamp installed: 读19520 发19530")
+
+
+try:
+    _mh_plamp_install()
+    _T0 = globals().get("_T")
+    _tm0 = _T0.get("timer") if isinstance(_T0, dict) else None
+    if _tm0 is not None:
+        try:
+            _tm0.timeout.connect(_mh_plamp_install)
+        except Exception:
+            pass
+except Exception as _e_pl:
+    _log("port lamp err %r" % (_e_pl,))
