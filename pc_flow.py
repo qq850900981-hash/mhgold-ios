@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts7"
+FLOW_VER = "2026-12-24ts8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4364,6 +4364,27 @@ def _mh_plamp_install():
                     self._mh_busy_since = 0
             except Exception:
                 pass
+            # 夜间近1小时没有新收货时，面板会一直停在「0条 · 拉空 / 比对未跑」：
+            # 自动切回今日并主动拉一次，让已有收货数据恢复显示和比对。
+            try:
+                import time as _t7
+                _sp7 = self.cb_span.currentData() if hasattr(self, "cb_span") else None
+                if (not getattr(self, "_mh_span_auto_fix", False)
+                        and _sp7 == 1 and not getattr(self, "_raw_groups", None)):
+                    self._mh_span_auto_fix = True
+                    if hasattr(self, "cb_span"):
+                        self.cb_span.setCurrentIndex(0)
+                    self._auto_busy = False
+                    try:
+                        self.pull_wx()
+                    except Exception:
+                        pass
+                    _log("recv span -> today (empty 1h) + repull")
+            except Exception as _e7:
+                try:
+                    _log("recv span fix err %r" % (_e7,))
+                except Exception:
+                    pass
             _taila = _mh_tail_age(_gp)
             if _taila < 0:
                 _tailtxt = "末?"
