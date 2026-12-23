@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e24"
+FLOW_VER = "2026-12-23e25s"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4361,13 +4361,7 @@ def _mh_plamp_install():
             else:
                 self._live_style("dead", _s + " 全断")
                 _k2 = "读服务 19520、发服务 19530 都断了"
-            # 顺手清掉旧版留下、没有「知道了」按钮的异常卡
-            try:
-                if _t5.time() - float(_MH_LAST_CLEAN[0] or 0) > 10:
-                    _MH_LAST_CLEAN[0] = _t5.time()
-                    _mh_cleanup_legacy_cards()
-            except Exception:
-                pass
+            # 不再自动清卡（曾把正在用的窗口一起惹麻烦），只显示灯
             # 这盏灯出问题，同样弹命中弹窗那种提醒卡（同类 10 分钟只弹一次）
             try:
                 import time as _t3
@@ -4769,7 +4763,8 @@ def _mh_abn_popup(text, kind=""):
 
 
 try:
-    _mh_pull_lamp_install()
+    if False:
+        _mh_pull_lamp_install()
     _T2 = globals().get("_T")
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
     if _tm2 is not None:
@@ -4868,6 +4863,7 @@ def _mh_guard_tick():
 
 
 try:
+    raise RuntimeError('disabled')
     from PySide6.QtCore import QTimer as _QTg
     from PySide6.QtWidgets import QApplication as _QAg
     for _ms9 in (200, 1200, 4000, 10000, 25000):
