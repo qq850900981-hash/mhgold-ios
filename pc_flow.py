@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e32"
+FLOW_VER = "2026-12-23e33"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4360,10 +4360,16 @@ def _mh_plamp_install():
                     _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
                     self._mh_lb_cmp = _lbc
                     _lbc.show()
+                    _log("cmp lamp created")
                 if _lu is not None and _lu.isVisible():
                     _gu = _lu.geometry()
                     _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_gu.height()))
                     _lbc.raise_()
+                    if int(getattr(self, "_mh_cmp_logged", 0) or 0) < 3:
+                        self._mh_cmp_logged = int(getattr(self, "_mh_cmp_logged", 0) or 0) + 1
+                        _log("cmp lamp geo set x=%d y=%d w=%d vis=%s panel=%dx%d" % (
+                            _lbc.x(), _lbc.y(), _lbc.width(), _lbc.isVisible(),
+                            self.width(), self.height()))
                     _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
                     _mn = getattr(self, "_mh_match_n", None)
                     if _mts <= 0:
