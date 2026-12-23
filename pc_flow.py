@@ -1195,14 +1195,14 @@ def _clean_email_in_targets(el, targets):
 
 
 def _clean_img_sig(q):
-    """轻量画面指纹：不 OCR，只采样像素，用来判断账号列表画面是不是不再动了。"""
+    """轻量画面指纹：不 OCR，只采样账号弹窗列表区域，避免背景动画/时间变化干扰。"""
     try:
         w_, h_ = q.width(), q.height()
         pts = []
         for gy in range(12):
             for gx in range(10):
-                x = int(w_ * (0.12 + 0.76 * gx / 9.0))
-                y = int(h_ * (0.15 + 0.72 * gy / 11.0))
+                x = int(w_ * (0.33 + 0.35 * gx / 9.0))
+                y = int(h_ * (0.34 + 0.50 * gy / 11.0))
                 pts.append(int(q.pixel(x, y)) & 0xFFFFFF)
         return tuple(pts)
     except Exception:
@@ -1722,7 +1722,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             except Exception:
                 return False
 
-        def _ent_moved(e0, e1, tol=0.06):
+        def _ent_moved(e0, e1, tol=0.08):
             """按账号行判断是否真的滚了：账号集合相同且位置抖动在容差内＝没动（到顶/到底）。"""
             if not e0 or not e1:
                 return False
@@ -1771,7 +1771,9 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     _time.sleep(0.30)
                     q1, it1, e1 = _grab()
                 _moved = _ent_moved(e0, e1)
-                if not _moved and q1 is not None:
+                # 账号行都识别出来时只认账号行是否真的位移；OCR 对同一屏的文字/坐标抖动
+                # 不能当“滚动了”，否则到顶后相同两行会被判成一直在动，循环 140 屏卡死。
+                if (not _moved) and (not e0 or not e1) and q1 is not None:
                     try:
                         _sig1 = _clean_img_sig(q1)
                         if _sig0 and _sig1:
@@ -5057,7 +5059,9 @@ def _mh_do_cancel2(panel, sec=90):
 
 
 def _mh_cancel_btn_install():
-    """出货助手标题栏一个「取消发送」（微信绿），控制所有发送：一次只发一条，点它就停手"""
+    """全部停用：任何在标题栏/卡片里建按钮的做法都会拖死主线程（e55/e56 又把主程序卡死一次）。
+    取消发送改由用户在微信里手动处理，不再注入控件。"""
+    return
     import sys as _sA
     _gp = _sA.modules.get("gold_panel")
     if _gp is None:
