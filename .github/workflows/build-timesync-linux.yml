@@ -14,8 +14,9 @@ jobs:
           set -e
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld zip xz-utils git
+          export PATH=/usr/lib/llvm-14/bin:$PATH
           clang --version | head -2
-          ld64.lld --version
+          ls /usr/lib/llvm-14/bin/ | grep -i lld || true
 
       - name: 下载 iOS SDK 与 ldid
         run: |
@@ -27,16 +28,16 @@ jobs:
           ls /opt/iPhoneOS15.6.sdk | head -5
           sudo curl -fL -o /usr/local/bin/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64
           sudo chmod +x /usr/local/bin/ldid
-          ldid -h 2>&1 | head -2 || true
 
       - name: 编译并打包
         run: |
           set -e
+          export PATH=/usr/lib/llvm-14/bin:$PATH
           SDK=/opt/iPhoneOS15.6.sdk
           APP=out/Payload/TimeSync.app
           rm -rf out
           mkdir -p "$APP"
-          CFLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fuse-ld=lld -O2"
+          CFLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fuse-ld=ld64.lld -O2"
           clang $CFLAGS -fobjc-arc -framework UIKit -framework Foundation -framework CoreLocation \
             timesync/TimeSync.m -o "$APP/TimeSync"
           clang $CFLAGS -framework CoreFoundation \
