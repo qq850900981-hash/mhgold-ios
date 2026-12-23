@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg6"
+FLOW_VER = "2026-12-24tsg7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6640,5 +6640,73 @@ try:
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
     if _tm2 is not None:
         _tm2.timeout.connect(_mh_probe_live_view)
+except Exception:
+    pass
+
+# ==== 大屏画质上限：宽度 <= 720、帧率 <= 30 ====
+_MH_LIVE_MAXW = 720
+_MH_LIVE_MIN_MS = 34   # 1000/34 ≈ 29.4fps，保证不超过 30 帧
+
+
+def _mh_limit_live_view():
+    try:
+        from PySide6.QtWidgets import QApplication as _QLV
+        from PySide6.QtCore import Qt as _Qtl
+    except Exception:
+        return
+    try:
+        app = _QLV.instance()
+        if app is None:
+            return
+        hit = 0
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lab = getattr(w, "lab", None)
+            tm = getattr(w, "timer", None)
+            if lab is None and tm is None:
+                continue
+            hit += 1
+            # 1) 帧率上限
+            try:
+                if tm is not None and hasattr(tm, "interval"):
+                    if tm.interval() < _MH_LIVE_MIN_MS:
+                        tm.setInterval(_MH_LIVE_MIN_MS)
+            except Exception:
+                pass
+            # 2) 分辨率上限（只缩不放）
+            try:
+                if lab is not None and not getattr(lab, "_mh_limw", False):
+                    _orig_sp = lab.setPixmap
+
+                    def _sp(pm, _o=_orig_sp):
+                        try:
+                            if pm is not None and not pm.isNull() and pm.width() > _MH_LIVE_MAXW:
+                                pm = pm.scaledToWidth(_MH_LIVE_MAXW, _Qtl.SmoothTransformation)
+                        except Exception:
+                            pass
+                        return _o(pm)
+                    lab.setPixmap = _sp
+                    lab._mh_limw = True
+            except Exception:
+                pass
+        if hit:
+            try:
+                if not globals().get("_MH_LIVE_DONE"):
+                    globals()["_MH_LIVE_DONE"] = 1
+                    _log("live limit on >>> %d window(s) maxw=%d minms=%d"
+                         % (hit, _MH_LIVE_MAXW, _MH_LIVE_MIN_MS))
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+try:
+    _T3 = globals().get("_T")
+    _tm3 = _T3.get("timer") if isinstance(_T3, dict) else None
+    if _tm3 is not None:
+        _tm3.timeout.connect(_mh_limit_live_view)
+    _mh_limit_live_view()
 except Exception:
     pass
