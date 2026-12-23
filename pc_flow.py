@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e23"
+FLOW_VER = "2026-12-23e24"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4870,11 +4870,16 @@ def _mh_guard_tick():
 try:
     from PySide6.QtCore import QTimer as _QTg
     from PySide6.QtWidgets import QApplication as _QAg
+    for _ms9 in (200, 1200, 4000, 10000, 25000):
+        _QTg.singleShot(_ms9, _mh_suppress_legacy_popups)
+        _QTg.singleShot(_ms9, _mh_cleanup_legacy_cards)
     if _QAg.instance() is not None:
         _tg9 = _QTg()
         _tg9.timeout.connect(_mh_guard_tick)
         _tg9.start(3000)
         _MH_GUARD["timer"] = _tg9
         _log("guard timer started")
+    else:
+        _log("guard timer skipped: no QApplication")
 except Exception as _eg:
     _log("guard timer err %r" % (_eg,))
