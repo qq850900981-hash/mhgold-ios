@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e13"
+FLOW_VER = "2026-12-23e14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4288,10 +4288,14 @@ def _login_with_credentials(w, acct, pwd):
 def _mh_plamp_install():
     import sys as _sys
     _gp = _sys.modules.get("gold_panel")
-    if _gp is None or getattr(_gp, "_mh_plamp_done", False):
+    if _gp is None:
         return
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None or not hasattr(_RP, "_live_guard_tick"):
+        return
+    # 按 FLOW_VER 重装：同一个版本只装一次，换了版本就把旧的换掉（否则改文案不生效）
+    _ver = str(globals().get("FLOW_VER", ""))
+    if getattr(_gp, "_mh_plamp_ver", "") == _ver:
         return
 
     def _port_open(_p):
@@ -4303,7 +4307,8 @@ def _mh_plamp_install():
         except Exception:
             return False
 
-    _orig_tick = _RP._live_guard_tick
+    _cur = _RP._live_guard_tick
+    _orig_tick = getattr(_cur, "_mh_prev", None) or _cur
 
     def _tick(self, force=False):
         try:
@@ -4377,9 +4382,10 @@ def _mh_plamp_install():
         except Exception:
             pass
 
+    _tick._mh_prev = _orig_tick
     _RP._live_guard_tick = _tick
-    _gp._mh_plamp_done = True
-    _log("port lamp installed: 读19520 发19530")
+    _gp._mh_plamp_ver = _ver
+    _log("port lamp installed ver=%s: 读19520 发19530" % _ver)
 
 
 try:
