@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e31"
+FLOW_VER = "2026-12-23e32"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4385,7 +4385,10 @@ def _mh_plamp_install():
                         self._mh_cmp_st = _st6
                         _lbc.setStyleSheet(_MH_LAMP_QSS.get(_st6, _MH_LAMP_QSS["wait"]))
             except Exception as _e6c:
-                pass
+                try:
+                    _log("cmp lamp err %r lu=%r lb=%r" % (_e6c, type(getattr(self, "_mh_lb_pull", None)).__name__, type(getattr(self, "_mh_lb_cmp", None)).__name__))
+                except Exception:
+                    pass
             _s = "读 %s %s 发 %s" % ("●" if _rd else "✕", _tailtxt, "●" if _wr else "✕")
             _k2 = ""
             if _rd and _wr:
