@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts4"
+FLOW_VER = "2026-12-24ts5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5717,6 +5717,14 @@ def _ts_btn_patch(w):
         # exec 的命名空间副本，点开跑的还是旧逻辑。这里每轮扫描检查一次，
         # 发现不是当前实现就重绑，保证点开的永远是最新代码。
         btn = getattr(w, "_mh_ts_btn", None)
+        if btn is None:
+            holder = getattr(w, "btn_timesync", None)
+            if holder is not None:
+                try:
+                    from PySide6.QtWidgets import QToolButton
+                    btn = holder.findChild(QToolButton, "tsBtn") or holder.findChild(QToolButton)
+                except Exception:
+                    btn = None
         if btn is not None and getattr(w, "_mh_ts_fn", None) is not _ts_open:
             try:
                 btn.clicked.disconnect()
