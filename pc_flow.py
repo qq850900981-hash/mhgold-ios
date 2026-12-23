@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e54"
+FLOW_VER = "2026-12-23e55"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5181,7 +5181,12 @@ def _mh_cancel_btn_install():
                     getattr(_ww, "_blocks_data", []), getattr(_ww, "_head_text", "")))
             except Exception:
                 pass
-        except Exception:
+        except Exception as _ew:
+            try:
+                if getattr(_mh_cancel_btn_install, "_n", 0) <= 3:
+                    _log("cancel bar err %r" % (_ew,))
+            except Exception:
+                pass
             continue
     if _nA:
         _log("cancel bar btn 装上 %d 个 ver=%s" % (_nA, _verA))
