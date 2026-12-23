@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e26"
+FLOW_VER = "2026-12-23e27"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4594,8 +4594,6 @@ def _mh_pull_lamp_install():
             _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "dead", "面板比对彻底停了"
         elif _lag5 > 180:
             _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "slow", "面板比对停了"
-        elif _taila > 300:
-            _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "slow", "群消息 5 分钟没新的"
         else:
             _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "ok", ""
         try:
@@ -4682,7 +4680,7 @@ def _mh_push_alert(kind, text):
             return
         _MH_ALERT_SENT["ts"] = _nowA
         _MH_ALERT_SENT["kind"] = kind
-        _body = _upA.urlencode({"who": "胡萝卜🥕", "wxid": "huoluobu1236", "group": "",
+        _body = _upA.urlencode({"who": "A嘟嘟工作室-小A包转", "wxid": "", "group": "",
                                 "text": "【出货助手异常】%s\n%s\n%s" % (
                                     kind, text, _tA.strftime("%m-%d %H:%M"))}).encode("utf-8")
 
@@ -4752,7 +4750,8 @@ def _mh_abn_popup(text, kind=""):
         _w6.activateWindow()
         _MH_ABN_CARDS.append(_w6)
         _QT6.singleShot(30000, _w6.close)
-        # 只弹本地卡，不再自动发微信（用户明确不要再往人那儿发）
+        if kind:
+            _mh_push_alert(kind, text)
         return _w6
     except Exception as _e7:
         _log("abn popup err %r" % (_e7,))
