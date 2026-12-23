@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg9"
+FLOW_VER = "2026-12-24tsh1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6649,6 +6649,7 @@ _MH_LIVE_MIN_MS = 34   # 1000/34 ≈ 29.4fps，保证不超过 30 帧
 
 
 def _mh_limit_live_view():
+    return  # 暂停：lab 是 RoundBtn（home 图标），真实画面控件还没定位到
     try:
         from PySide6.QtWidgets import QApplication as _QLV
         from PySide6.QtCore import Qt as _Qtl
@@ -6742,5 +6743,94 @@ try:
     if _tm3 is not None:
         _tm3.timeout.connect(_mh_limit_live_view)
     _mh_limit_live_view()
+except Exception:
+    pass
+
+# ==== 大屏画面控件枚举（一次性）====
+_TSV2_DONE = [False]
+
+
+def _mh_probe_live2():
+    if _TSV2_DONE[0]:
+        return
+    try:
+        from PySide6.QtWidgets import QApplication as _QV2
+    except Exception:
+        return
+    try:
+        app = _QV2.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            parts = []
+            # 1) python 属性
+            try:
+                for k, v in list(w.__dict__.items()):
+                    tn = type(v).__name__
+                    sz = ""
+                    try:
+                        if hasattr(v, "width") and hasattr(v, "height"):
+                            sz = " %dx%d" % (v.width(), v.height())
+                    except Exception:
+                        pass
+                    pm = ""
+                    try:
+                        p = v.pixmap() if hasattr(v, "pixmap") else None
+                        if p is not None and not p.isNull():
+                            pm = " pm=%dx%d" % (p.width(), p.height())
+                    except Exception:
+                        pass
+                    parts.append("A:%s=%s%s%s" % (k, tn, sz, pm))
+            except Exception:
+                pass
+            # 2) 子控件树
+            try:
+                c = w.centralWidget()
+                if c is not None:
+
+                    def _wk(x, d=0):
+                        try:
+                            kids = x.children()
+                        except Exception:
+                            return
+                        for ch in kids:
+                            try:
+                                if not hasattr(ch, "width"):
+                                    continue
+                                pm = ""
+                                p = ch.pixmap() if hasattr(ch, "pixmap") else None
+                                if p is not None and not p.isNull():
+                                    pm = " pm=%dx%d" % (p.width(), p.height())
+                                parts.append("C%d:%s %dx%d%s" % (d, ch.__class__.__name__, ch.width(), ch.height(), pm))
+                                if d < 2:
+                                    _wk(ch, d + 1)
+                            except Exception:
+                                pass
+                    _wk(c, 0)
+            except Exception:
+                pass
+            rows.append("dev=%s cen=%s | %s" % (no, c.__class__.__name__ if c is not None else "None", " ; ".join(parts[:26])))
+            if len(rows) >= 2:
+                break
+        if rows:
+            _TSV2_DONE[0] = True
+            _log("live2 probe >>> " + " ;; ".join(rows))
+    except Exception:
+        pass
+
+
+try:
+    _T4 = globals().get("_T")
+    _tm4 = _T4.get("timer") if isinstance(_T4, dict) else None
+    if _tm4 is not None:
+        _tm4.timeout.connect(_mh_probe_live2)
+    _mh_probe_live2()
 except Exception:
     pass
