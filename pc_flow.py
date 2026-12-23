@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e25s"
+FLOW_VER = "2026-12-23e26"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4350,8 +4350,6 @@ def _mh_plamp_install():
             _k2 = ""
             if _rd and _wr:
                 self._live_style("ok", _s)
-                if _taila > 300:
-                    _k2 = "群消息 %.0f 分钟没新的" % (_taila / 60.0)
             elif _rd:
                 self._live_style("slow", _s + " 发断")
                 _k2 = "发服务 19530 断了"
@@ -4754,8 +4752,7 @@ def _mh_abn_popup(text, kind=""):
         _w6.activateWindow()
         _MH_ABN_CARDS.append(_w6)
         _QT6.singleShot(30000, _w6.close)
-        if kind:
-            _mh_push_alert(kind, text)
+        # 只弹本地卡，不再自动发微信（用户明确不要再往人那儿发）
         return _w6
     except Exception as _e7:
         _log("abn popup err %r" % (_e7,))
