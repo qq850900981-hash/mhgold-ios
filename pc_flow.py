@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e61"
+FLOW_VER = "2026-12-24ts1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5520,3 +5520,437 @@ def _wait_entered_game(w, stop_fn, timeout=70.0, status_fn=None):
         except Exception as _c4:
             _log("lian enter risk check err %r" % (_c4,))
         _time.sleep(0.8)
+
+
+# ==================== 一键对时按钮（放在「ip 绑定」左边） ====================
+# 本模块经 ui_tweak 的 flow 热载入 exec 进 ui_tweak 命名空间，覆盖同名函数即生效。
+_TS_BUNDLE = "com.mhgold.timesync"
+_TS_PORT = 8765
+_TS_WAIT = 14
+_TS_SRV = {"started": False}
+_TS_STATE = {"busy": False, "msg": "", "done": True}
+
+
+def _ts_log(msg):
+    try:
+        _log("ts btn: %s" % (msg,))
+    except Exception:
+        pass
+
+
+def _ts_cfg_path():
+    import os
+    return os.path.join(os.environ.get("APPDATA", ""), "梦幻投屏", "config_gold.json")
+
+
+def _ts_devices():
+    """[(窗口号, 线路备注, host, api端口)]，按窗口号数字排序。"""
+    import json
+    out = []
+    try:
+        with open(_ts_cfg_path(), "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        for d in (cfg.get("devices") or []):
+            host = str(d.get("host") or "").strip()
+            if not host:
+                continue
+            try:
+                port = int(d.get("api") or 5589)
+            except Exception:
+                port = 5589
+            out.append((str(d.get("num") or ""), str(d.get("note") or ""), host, port))
+    except Exception as e:
+        _ts_log("read cfg err %r" % (e,))
+
+    def _k(it):
+        try:
+            return int(it[0])
+        except Exception:
+            return 9999
+    out.sort(key=_k)
+    return out
+
+
+def _ts_cmd(host, port, cmd, timeout=6):
+    import json
+    import urllib.request
+    data = json.dumps({"cmd": cmd, "bundleid": _TS_BUNDLE}).encode("utf-8")
+    req = urllib.request.Request(
+        "http://%s:%d/api/command" % (host, port), data=data,
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "ignore")
+
+
+def _ts_timeserver_ensure():
+    """8765 授时服务不在跑就用本进程起一个（对时 App 从这里取时间）。"""
+    import socket
+
+    def _alive():
+        s = socket.socket()
+        s.settimeout(0.6)
+        try:
+            s.connect(("127.0.0.1", _TS_PORT))
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+    if _alive():
+        return True
+    if _TS_SRV.get("started"):
+        return _alive()
+    _TS_SRV["started"] = True
+
+    def _serve():
+        import json
+        import time as _t
+        import http.server
+        import socketserver
+        from datetime import datetime
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                try:
+                    path = self.path.split("?")[0]
+                    now = _t.time()
+                    if path in ("/time", "/api/time"):
+                        body = ("%d\n" % int(now)).encode("utf-8")
+                        ctype = "text/plain; charset=utf-8"
+                    elif path in ("/time.json", "/api/time.json"):
+                        body = json.dumps(
+                            {"epoch": int(now), "ms": int(now * 1000),
+                             "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                            ensure_ascii=False).encode("utf-8")
+                        ctype = "application/json; charset=utf-8"
+                    else:
+                        body = ("timeserver ok epoch=%d\n" % int(now)).encode("utf-8")
+                        ctype = "text/plain; charset=utf-8"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+
+        class _S(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        try:
+            srv = _S(("0.0.0.0", _TS_PORT), _H)
+            _ts_log("timeserver started on %d" % _TS_PORT)
+            srv.serve_forever()
+        except Exception as e:
+            _ts_log("timeserver err %r" % (e,))
+
+    import threading
+    threading.Thread(target=_serve, daemon=True, name="ts_server").start()
+    return True
+
+
+def _ts_btn_patch(w):
+    """在「ip 绑定」左边插一个「一键对时」（同款红底 + 上下浮动）。"""
+    if getattr(w, "_mh_ts_patched", False):
+        return
+    holder_ip = getattr(w, "btn_ipbind", None)
+    if holder_ip is None:
+        return
+    parent = holder_ip.parentWidget()
+    if parent is None:
+        return
+    lay = parent.layout()
+    if lay is None:
+        return
+    idx = lay.indexOf(holder_ip)
+    if idx < 0:
+        return
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QToolButton, QWidget, QGraphicsDropShadowEffect
+    from PySide6.QtGui import QColor
+
+    holder = QWidget(parent)
+    holder.setObjectName("tsHolder")
+    holder.setFixedSize(92, 40)
+    holder.setStyleSheet("QWidget#tsHolder{background:transparent;}")
+    btn = QToolButton(holder)
+    btn.setObjectName("tsBtn")
+    btn.setText("一键对时")
+    btn.setToolTip("勾选窗口批量对时：打开对时 App 取时后自动关闭")
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setFixedSize(84, 32)
+    btn.setStyleSheet(
+        "QToolButton#tsBtn{border:none;border-radius:10px;background:#ff3b30;"
+        "color:#ffffff;font-family:'Microsoft YaHei UI';font-size:12px;font-weight:700;}"
+        "QToolButton#tsBtn:hover{background:#ff5b52;}"
+        "QToolButton#tsBtn:pressed{background:#e0342a;}"
+    )
+    try:
+        sh = QGraphicsDropShadowEffect(btn)
+        sh.setBlurRadius(14)
+        sh.setColor(QColor(229, 28, 35, 190))
+        sh.setOffset(0, 0)
+        btn.setGraphicsEffect(sh)
+    except Exception:
+        pass
+    btn.clicked.connect(lambda _=False, ww=w: _ts_open(ww))
+    lay.insertWidget(idx, holder, 0, Qt.AlignVCenter)
+    btn.move(4, 5)
+    btn.show()
+    holder.show()
+    phase = [0.0]
+
+    def _tick():
+        try:
+            if not holder.isVisible() or not btn.isVisible():
+                return
+            import math
+            phase[0] += 0.16
+            dy = int(round((math.sin(phase[0]) * 0.5 + 0.5) * 5))
+            btn.move(4, 5 - dy)
+        except Exception:
+            pass
+
+    tmr = QTimer(w)
+    tmr.timeout.connect(_tick)
+    tmr.start(40)
+    holder._mh_bob_timer = tmr
+    w.btn_timesync = holder
+    w._mh_ts_patched = True
+    _ts_log("patched")
+
+
+def _ts_open(w):
+    """勾选窗口 → 批量对时。"""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
+                                   QPushButton, QLabel, QScrollArea, QWidget, QMessageBox)
+    devs = _ts_devices()
+    if not devs:
+        try:
+            QMessageBox.warning(w, "一键对时", "读不到设备列表（config_gold.json）")
+        except Exception:
+            pass
+        return
+    dlg = QDialog(w)
+    dlg.setWindowTitle("一键对时")
+    dlg.resize(370, 570)
+    dlg.setStyleSheet(
+        "QDialog{background:#ffffff;}"
+        "QCheckBox{font-family:'Microsoft YaHei UI';font-size:13px;color:#222;padding:3px 0;}"
+        "QLabel{font-family:'Microsoft YaHei UI';font-size:12px;color:#444;}"
+        "QPushButton{font-family:'Microsoft YaHei UI';font-size:12px;padding:5px 12px;"
+        "border:1px solid #d8d8d8;border-radius:8px;background:#fff;}"
+        "QPushButton:hover{background:#f3f3f3;}"
+    )
+    outer = QVBoxLayout(dlg)
+    outer.setContentsMargins(14, 12, 14, 12)
+    outer.addWidget(QLabel("勾选要校时的窗口，点「开始对时」会依次打开对时 App 取时，再自动关闭："))
+    bar = QHBoxLayout()
+    b_all = QPushButton("全选")
+    b_none = QPushButton("全不选")
+    bar.addWidget(b_all)
+    bar.addWidget(b_none)
+    bar.addStretch(1)
+    outer.addLayout(bar)
+    sc = QScrollArea()
+    sc.setWidgetResizable(True)
+    sc.setStyleSheet("QScrollArea{border:1px solid #eee;border-radius:8px;background:#fafafa;}")
+    inner = QWidget()
+    iv = QVBoxLayout(inner)
+    iv.setContentsMargins(8, 6, 8, 6)
+    boxes = []
+    for num, note, host, port in devs:
+        cb = QCheckBox("%s 号  %s  %s" % (num, note or "-", host))
+        cb.setChecked(True)
+        cb.setProperty("mh_host", host)
+        cb.setProperty("mh_port", port)
+        cb.setProperty("mh_num", num)
+        iv.addWidget(cb)
+        boxes.append(cb)
+    iv.addStretch(1)
+    sc.setWidget(inner)
+    outer.addWidget(sc, 1)
+    st = QLabel("共 %d 台，默认全选" % len(devs))
+    st.setWordWrap(True)
+    outer.addWidget(st)
+    bb = QHBoxLayout()
+    b_run = QPushButton("开始对时")
+    b_run.setStyleSheet(
+        "QPushButton{background:#ff3b30;color:#fff;border:none;border-radius:10px;"
+        "padding:7px 18px;font-weight:700;}QPushButton:hover{background:#ff5b52;}")
+    b_close = QPushButton("关闭")
+    bb.addStretch(1)
+    bb.addWidget(b_run)
+    bb.addWidget(b_close)
+    outer.addLayout(bb)
+    b_all.clicked.connect(lambda: [c.setChecked(True) for c in boxes])
+    b_none.clicked.connect(lambda: [c.setChecked(False) for c in boxes])
+    b_close.clicked.connect(dlg.reject)
+
+    poll = QTimer(dlg)
+    poll.setInterval(300)
+
+    def _tick():
+        try:
+            st.setText(_TS_STATE.get("msg") or "")
+            b_run.setEnabled(bool(_TS_STATE.get("done")))
+        except Exception:
+            pass
+
+    poll.timeout.connect(_tick)
+    poll.start()
+
+    def _run():
+        targets = [(c.property("mh_num"), c.property("mh_host"), c.property("mh_port"))
+                   for c in boxes if c.isChecked()]
+        if not targets:
+            st.setText("没勾选任何窗口")
+            return
+        if _TS_STATE.get("busy"):
+            st.setText("上一轮还没跑完")
+            return
+        _TS_STATE["busy"] = True
+        _TS_STATE["done"] = False
+        _TS_STATE["msg"] = "准备中…"
+        _ts_timeserver_ensure()
+
+        def _work():
+            import time
+            ok_num = []
+            fail = []
+            try:
+                _TS_STATE["msg"] = "正在给 %d 台发对时…" % len(targets)
+                for num, host, port in targets:
+                    try:
+                        _ts_cmd(host, port, "runapp")
+                        ok_num.append(num)
+                    except Exception:
+                        fail.append(num)
+                _TS_STATE["msg"] = ("已触发 %d 台，等 %d 秒让手机取时并写入…"
+                                    % (len(ok_num), _TS_WAIT))
+                time.sleep(_TS_WAIT)
+                _TS_STATE["msg"] = "正在关闭对时页…"
+                for num, host, port in targets:
+                    try:
+                        _ts_cmd(host, port, "stopapp", timeout=4)
+                    except Exception:
+                        pass
+                msg = "完成：触发 %d 台，失败 %d 台" % (len(ok_num), len(fail))
+                if fail:
+                    msg += "（失败：" + "、".join(fail[:12]) + "）"
+                _TS_STATE["msg"] = msg
+                _ts_log(msg)
+            except Exception as e:
+                _TS_STATE["msg"] = "出错：%r" % (e,)
+                _ts_log("run err %r" % (e,))
+            finally:
+                _TS_STATE["busy"] = False
+                _TS_STATE["done"] = True
+
+        import threading
+        threading.Thread(target=_work, daemon=True, name="ts_run").start()
+
+    b_run.clicked.connect(_run)
+    _TS_STATE["busy"] = False
+    _TS_STATE["done"] = True
+    _TS_STATE["msg"] = "共 %d 台，默认全选" % len(devs)
+    dlg.exec()
+
+
+def _patch_ip_bind_button(w):
+    """覆盖 ui_tweak 原版：ip 绑定逻辑保持不变，末尾追加「一键对时」。"""
+    try:
+        if getattr(w, "_mh_ipbind_patched", False):
+            try:
+                _ts_btn_patch(w)
+            except Exception as e:
+                _ts_log("patch err %r" % (e,))
+            return
+        from PySide6.QtCore import Qt, QTimer, QSize
+        from PySide6.QtWidgets import (QToolButton, QFrame, QLabel, QWidget,
+                                      QGraphicsDropShadowEffect)
+        from PySide6.QtGui import QColor
+        topbar = w.findChild(QFrame, "topbar")
+        if topbar is None:
+            topbar = w.findChild(QWidget, "topbar")
+        if topbar is None:
+            return
+        lay = topbar.layout()
+        if lay is None:
+            return
+        label = None
+        for lb in topbar.findChildren(QLabel):
+            if str(lb.text() or "").strip() == "刷新间隔":
+                label = lb
+                break
+        if label is None:
+            return
+        idx = lay.indexOf(label)
+        if idx < 0:
+            return
+        w._mh_ipbind_patched = True
+        holder = QWidget(topbar)
+        holder.setObjectName("ipBindHolder")
+        holder.setFixedSize(90, 40)
+        holder.setStyleSheet("QWidget#ipBindHolder{background:transparent;}")
+        btn = QToolButton(holder)
+        btn.setObjectName("ipBindBtn")
+        btn.setText("ip 绑定")
+        btn.setToolTip("窗口绑定 ROS 线路 · 启动/断开 · 改IP")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedSize(82, 32)
+        btn.setStyleSheet(
+            "QToolButton#ipBindBtn{border:none;border-radius:10px;background:#ff3b30;"
+            "color:#ffffff;font-family:'Microsoft YaHei UI';font-size:12px;font-weight:700;}"
+            "QToolButton#ipBindBtn:hover{background:#ff5b52;}"
+            "QToolButton#ipBindBtn:pressed{background:#e0342a;}"
+        )
+        try:
+            sh = QGraphicsDropShadowEffect(btn)
+            sh.setBlurRadius(14)
+            sh.setColor(QColor(229, 28, 35, 190))
+            sh.setOffset(0, 0)
+            btn.setGraphicsEffect(sh)
+        except Exception:
+            pass
+        btn.clicked.connect(lambda _=False, ww=w: _open_ip_bind_panel(ww))
+        lay.insertWidget(idx, holder, 0, Qt.AlignVCenter)
+        btn.move(4, 5)
+        btn.show()
+        holder.show()
+        phase = [0.0]
+        timer = QTimer(w)
+
+        def _tick():
+            try:
+                if not holder.isVisible() or not btn.isVisible():
+                    return
+                import math
+                phase[0] += 0.16
+                dy = int(round((math.sin(phase[0]) * 0.5 + 0.5) * 5))
+                btn.move(4, 5 - dy)
+            except Exception:
+                pass
+
+        timer.timeout.connect(_tick)
+        timer.start(40)
+        holder._mh_bob_timer = timer
+        w.btn_ipbind = holder
+        _log("ip bind button injected before refresh interval")
+        try:
+            _ts_btn_patch(w)
+        except Exception as e:
+            _ts_log("patch err %r" % (e,))
+    except Exception as e:
+        _log("ip bind button err %r" % (e,))
