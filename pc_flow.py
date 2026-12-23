@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e27"
+FLOW_VER = "2026-12-23e28"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4293,9 +4293,10 @@ def _mh_plamp_install():
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None or not hasattr(_RP, "_live_guard_tick"):
         return
-    # 按 FLOW_VER 重装：同一个版本只装一次，换了版本就把旧的换掉（否则改文案不生效）
+    # 按 FLOW_VER 重装：只允许版本更大的装上来，旧版本模块的定时器再来就被挡掉
     _ver = str(globals().get("FLOW_VER", ""))
-    if getattr(_gp, "_mh_plamp_ver", "") == _ver:
+    _curver = str(getattr(_gp, "_mh_plamp_ver", "") or "")
+    if _curver and _ver <= _curver:
         return
 
     def _port_open(_p):
@@ -4497,6 +4498,11 @@ def _mh_pull_lamp_install():
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None:
         return
+    # 版本守卫：旧版本模块的定时器再来就挡掉，避免多个版本互相覆盖把面板刷坏
+    _ver5 = str(globals().get("FLOW_VER", ""))
+    _cur5 = str(getattr(_gp, "_mh_pullver", "") or "")
+    if _cur5 and _ver5 <= _cur5:
+        return
     if not getattr(_RP, "_mh_lamp2_hooked", False):
         try:
             _opull = _RP.pull_wx
@@ -4532,6 +4538,10 @@ def _mh_pull_lamp_install():
         from PySide6.QtCore import QPoint as _QP5, Qt as _Qt5
     except Exception:
         return
+    try:
+        _gp._mh_pullver = _ver5
+    except Exception:
+        pass
     for _w in _QA5.allWidgets():
         try:
             if not isinstance(_w, _RP):
