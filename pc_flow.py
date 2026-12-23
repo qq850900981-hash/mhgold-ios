@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e41"
+FLOW_VER = "2026-12-23e42"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4900,6 +4900,209 @@ try:
             pass
 except Exception as _e_l2:
     _log("pull lamp err %r" % (_e_l2,))
+
+
+_CANCEL_PORT = 19520
+
+
+def _mh_cancel_hit(sec=90):
+    """调用读服务 /cancel：关掉发送闸门 + 把前台窗口还给用户"""
+    import threading as _thA
+    import urllib.request as _urA
+    import urllib.parse as _upA
+
+    def _w():
+        try:
+            body = _upA.urlencode({"sec": str(int(sec))}).encode("utf-8")
+            req = _urA.Request("http://127.0.0.1:%d/cancel" % _CANCEL_PORT, data=body)
+            with _urA.urlopen(req, timeout=8) as r:
+                r.read()
+            _log("取消发送：/cancel ok sec=%s" % sec)
+        except Exception as _e:
+            _log("取消发送 /cancel 失败 %r" % (_e,))
+    try:
+        _thA.Thread(target=_w, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _mh_cancel_resume():
+    """正常点发送前把闸门复位，别让刚才的取消挡住这次真的想发"""
+    try:
+        import urllib.request as _urB
+        import urllib.parse as _upB
+        body = _upB.urlencode({}).encode("utf-8")
+        req = _urB.Request("http://127.0.0.1:%d/resume" % _CANCEL_PORT, data=body)
+        with _urB.urlopen(req, timeout=5) as r:
+            r.read()
+    except Exception:
+        pass
+
+
+def _mh_do_cancel(panel, sec=90):
+    _mh_cancel_hit(sec)
+    try:
+        panel.lab_stat.setText("已取消发送：这一轮马上停手，微信窗口还给你")
+    except Exception:
+        pass
+    try:
+        for _b in (getattr(panel, "_copy_btns", None) or []):
+            if getattr(_b, "_is_cancel", False):
+                _b.setText("已取消")
+    except Exception:
+        pass
+
+
+def _mh_add_cancel_btns(self):
+    """给出货助手每张能出货的卡片补一个微信绿「取消发送」按钮"""
+    try:
+        from PySide6.QtWidgets import QPushButton as _QPB
+        from PySide6.QtCore import Qt as _QtC
+    except Exception:
+        return
+    out = getattr(self, "out", None)
+    if out is None:
+        return
+    spans = getattr(self, "_block_spans", None) or []
+    btns = getattr(self, "_copy_btns", None)
+    if btns is None:
+        btns = []
+        try:
+            self._copy_btns = btns
+        except Exception:
+            return
+    old = [b for b in list(btns) if getattr(b, "_is_cancel", False)]
+    if spans and len(old) == len(spans):
+        return
+    for b in old:
+        try:
+            btns.remove(b)
+            b.hide()
+            b.deleteLater()
+        except Exception:
+            pass
+    if not spans:
+        return
+    try:
+        vp = out.viewport()
+    except Exception:
+        return
+    for _bi, _st, _en in spans:
+        try:
+            btn = _QPB("取消发送", vp)
+            btn.setObjectName("rcvFloatMini")
+            btn.setCursor(_QtC.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton#rcvFloatMini{border:0;border-radius:9px;"
+                "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2bdc6b,stop:1 #07c160);"
+                "color:#ffffff;font-family:\"Microsoft YaHei\";font-size:11px;font-weight:800;"
+                "padding:0 8px;}"
+                "QPushButton#rcvFloatMini:hover{background:#05a851;}")
+            btn._is_cancel = True
+            btn._doc_pos = max(int(_st), int(_en) - 2)
+            btn._doc_len = 0
+            btn._label = "取消发送"
+            btn._base_x = 0
+            btn._base_y = 0
+            btn.clicked.connect(lambda _=False, _p=self: _mh_do_cancel(_p))
+            btn.show()
+            btns.append(btn)
+        except Exception as _e3:
+            _log("取消按钮创建失败 %r" % (_e3,))
+            continue
+    try:
+        self._layout_copy_btns()
+        _tm = getattr(self, "_btn_timer", None)
+        if _tm is not None and not _tm.isActive():
+            _tm.start(40)
+    except Exception:
+        pass
+
+
+def _mh_cancel_btn_install():
+    """出货助手卡片「取消发送」按钮（走 /cancel 让读服务停手并把窗口还回来）"""
+    import sys as _sA
+    _gp = _sA.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None:
+        return
+    _verA = str(globals().get("FLOW_VER", ""))
+    _curA = str(getattr(_gp, "_mh_cancelver", "") or "")
+    if _curA and _verA < _curA:
+        return
+    if getattr(_RP, "_mh_cancel_hooked_ver", "") != _verA:
+        try:
+            if not hasattr(_RP, "_mh_anchor_orig"):
+                _RP._mh_anchor_orig = _RP._on_anchor
+            _oanA = _RP._mh_anchor_orig
+
+            def _on_anchor(self, url, *a, **k):
+                _sX = url.toString() if hasattr(url, "toString") else str(url)
+                if _sX.startswith("cancel:"):
+                    _mh_do_cancel(self)
+                    return
+                return _oanA(self, url, *a, **k)
+
+            _RP._on_anchor = _on_anchor
+
+            if not hasattr(_RP, "_mh_rebuild_orig"):
+                _RP._mh_rebuild_orig = _RP._rebuild_copy_btns
+            _orbA = _RP._mh_rebuild_orig
+
+            def _rebuild_copy_btns(self, *a, **k):
+                r = _orbA(self, *a, **k)
+                try:
+                    _mh_add_cancel_btns(self)
+                except Exception:
+                    pass
+                return r
+
+            _RP._rebuild_copy_btns = _rebuild_copy_btns
+
+            # 正常点发送前把取消闸门复位（取消之后自己又主动发的，要能发出去）
+            if not hasattr(_RP, "_mh_wxpush_orig"):
+                _RP._mh_wxpush_orig = _RP._wx_open_push
+            _owpA = _RP._mh_wxpush_orig
+
+            def _wx_open_push(self, nick, txt, wxid="", group=""):
+                _mh_cancel_resume()
+                return _owpA(self, nick, txt, wxid, group)
+
+            _RP._wx_open_push = _wx_open_push
+            _RP._mh_cancel_hooked_ver = _verA
+            _log("cancel btn hooked ver=%s" % _verA)
+        except Exception as _eA:
+            _log("cancel btn hook err %r" % (_eA,))
+            return
+    try:
+        _gp._mh_cancelver = _verA
+    except Exception:
+        pass
+    try:
+        from PySide6.QtWidgets import QApplication as _QAA
+        for _w in _QAA.allWidgets():
+            try:
+                if isinstance(_w, _RP):
+                    _mh_add_cancel_btns(_w)
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
+try:
+    _mh_cancel_btn_install()
+    _T3 = globals().get("_T")
+    _tm3 = _T3.get("timer") if isinstance(_T3, dict) else None
+    if _tm3 is not None:
+        try:
+            _tm3.timeout.connect(_mh_cancel_btn_install)
+        except Exception:
+            pass
+except Exception as _e_l3:
+    _log("cancel btn err %r" % (_e_l3,))
 
 
 def _mh_abn_silent(text, kind=""):
