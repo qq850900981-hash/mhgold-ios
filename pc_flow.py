@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e14"
+FLOW_VER = "2026-12-23e15"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4543,28 +4543,35 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         _now5 = _t5.time()
-        _pts = float(getattr(_w, "_mh_pull_ts", 0) or 0)
-        _mts = float(getattr(_w, "_mh_match_ts", 0) or 0)
-        _last5 = _mts or _pts
-        _page = (_now5 - _last5) if _last5 else -1.0
         _ncnt = len(getattr(_w, "_raw_groups", []) or [])
         _busy5 = bool(getattr(_w, "_auto_busy", False))
         _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
         _taila = _mh_tail_age(_gp)
+        # 面板最新一条 vs 群里最新一条，差多少就是面板落后多少——这才是「没命中」的真实信号
+        _gt = 0.0
+        for _g5 in (getattr(_w, "_raw_groups", None) or []):
+            try:
+                _tv = float(_g5.get("ts") or 0)
+            except Exception:
+                continue
+            if _tv > _gt:
+                _gt = _tv
+        _tts = _mh_tail_ts(_gp)
+        _lag5 = (_tts - _gt) if (_tts > 0 and _gt > 0) else -1.0
         if _busy5 and _bs5 and (_now5 - _bs5) > 60:
             _txt5, _st5, _kind = "面板 比对卡住", "slow", "比对卡住"
-        elif _page < 0:
-            _txt5, _st5, _kind = "面板 ● 未拉取", "wait", ""
         elif _ncnt <= 0:
             _txt5, _st5, _kind = "面板 0条 · 拉空", "slow", "拉取到 0 条"
-        elif _page > 600:
-            _txt5, _st5, _kind = "面板 %d条 · 停%.0f分" % (_ncnt, _page / 60.0), "dead", "面板比对彻底停了"
-        elif _page > 180:
-            _txt5, _st5, _kind = "面板 %d条 · 停%.0f分" % (_ncnt, _page / 60.0), "slow", "面板比对停了"
+        elif _lag5 < 0:
+            _txt5, _st5, _kind = "面板 %d条 · 未拉取" % _ncnt, "wait", ""
+        elif _lag5 > 600:
+            _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "dead", "面板比对彻底停了"
+        elif _lag5 > 180:
+            _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "slow", "面板比对停了"
         elif _taila > 300:
-            _txt5, _st5, _kind = "面板 %d条 · %.0fs" % (_ncnt, _page), "slow", "群消息 5 分钟没新的"
+            _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "slow", "群消息 5 分钟没新的"
         else:
-            _txt5, _st5, _kind = "面板 %d条 · %.0fs" % (_ncnt, _page), "ok", ""
+            _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "ok", ""
         try:
             if getattr(_w, "_mh_lamp2_st", "") != _st5:
                 _w._mh_lamp2_st = _st5
@@ -4590,6 +4597,16 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         return
+
+
+def _mh_tail_ts(_gp):
+    """群里最新一条的绝对时间戳（秒）"""
+    try:
+        _mh_tail_age(_gp)
+        _c = getattr(_gp, "_mh_tail_cache", None)
+        return float(_c[1]) if _c else 0.0
+    except Exception:
+        return 0.0
 
 
 def _mh_tail_age(_gp):
