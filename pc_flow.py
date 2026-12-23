@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh3"
+FLOW_VER = "2026-12-24tsh4"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6886,5 +6886,104 @@ try:
     if _tm5 is not None:
         _tm5.timeout.connect(_mh_fetch_timer_patch)
     _mh_fetch_timer_patch()
+except Exception:
+    pass
+
+
+# ============ 小屏磁贴「角色总数」扫描减负 ============
+# 原逻辑每 2 秒遍历全部磁贴：每个都 adjustSize/show/raise/findChild/写日志，
+# 130 台时主线程每 2 秒卡 300~600ms（滑动/开大屏都卡）。这里改成：
+# 8 秒一次，只对数量或可见状态真的变化的磁贴调用原绘制函数，其余直接跳过。
+def _mh_role_fast_patch():
+    try:
+        import sys as _s, time as _t
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+        _target = None
+        _rt = None
+        for _mn, _mod in list(_s.modules.items()):
+            try:
+                _d = getattr(_mod, "__dict__", None)
+                if isinstance(_d, dict) and isinstance(_d.get("_ROLE_TILE"), dict):
+                    _r = _d.get("_ROLE_TILE")
+                    if _r.get("timer") is not None:
+                        _target, _rt = _mod, _r
+                        break
+            except Exception:
+                continue
+        if _rt is None or _target is None:
+            _log("role fast patch: _ROLE_TILE not found")
+            return
+        _tm = _rt.get("timer")
+        if _tm is None or getattr(_tm, "_mh_role_fast", False):
+            return
+        try:
+            _tm.timeout.disconnect()
+        except Exception:
+            pass
+        _one = getattr(_target, "_role_tile_one", None)
+        _utr = _s.modules.get("ui_tweak")
+        if _one is None or _utr is None:
+            return
+
+        def _fast_scan():
+            try:
+                _mp = _utr._role_total_refresh()
+                _show = _utr._role_show_enabled()
+                _tiles = list(_rt.get("tiles") or [])
+                _alive = []
+                _changed = 0
+                for _tile in _tiles:
+                    try:
+                        _w = int(_tile.width())
+                        _alive.append(_tile)
+                    except Exception:
+                        continue
+                    try:
+                        _lb = getattr(_tile, "_role_total_lb", None)
+                        if _lb is None:
+                            continue
+                        if not _show:
+                            if _lb.isVisible():
+                                _lb.hide()
+                            continue
+                        _dev = _utr._live_dev_no(_tile)
+                        _n = int(_mp.get(_utr._bind_match_key(_dev), 0) or 0)
+                        _txt = "%d个角色" % _n
+                        if _lb.text() != _txt or not _lb.isVisible():
+                            _one(_tile)
+                            _changed += 1
+                    except Exception:
+                        continue
+                if _alive:
+                    _rt["tiles"] = _alive[-400:]
+                if _changed:
+                    _log("role fast scan updated=%d" % _changed)
+            except Exception as _e:
+                try:
+                    _log("role fast scan err %r" % (_e,))
+                except Exception:
+                    pass
+
+        _tm.timeout.connect(_fast_scan)
+        _tm.setInterval(8000)
+        _tm.start()
+        _tm._mh_role_fast = True
+        _log("role fast patch installed (timer 8s, changed-only)")
+    except Exception as _e:
+        try:
+            _log("role fast patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_role_fast_patch()
+    _T6 = globals().get("_T")
+    _tm6 = _T6.get("timer") if isinstance(_T6, dict) else None
+    if _tm6 is not None:
+        _tm6.timeout.connect(_mh_role_fast_patch)
 except Exception:
     pass
