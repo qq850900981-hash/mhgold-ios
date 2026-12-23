@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts14"
+FLOW_VER = "2026-12-24tsp1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6268,3 +6268,53 @@ def _patch_ip_bind_button(w):
             _ts_log("patch err %r" % (e,))
     except Exception as e:
         _log("ip bind button err %r" % (e,))
+
+
+# ---- 探针：侧栏「锁」与自带 上一台/下一台 按钮现状（只读） ----
+def _mh_probe_side_nav():
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        rows = []
+        for _w in app.topLevelWidgets():
+            if _w.__class__.__name__ != "LiveWindow":
+                continue
+            if getattr(_w, "b_gold", None) is None:
+                continue
+            try:
+                _no = _live_dev_no(_w)
+            except Exception:
+                _no = "?"
+            parts = ["dev=%s" % _no]
+            for attr in ("b_prev", "b_next", "b_lock", "b_reboot_row"):
+                b = getattr(_w, attr, None)
+                if b is None:
+                    parts.append("%s=None" % attr)
+                    continue
+                try:
+                    txt = b.text()
+                except Exception:
+                    txt = "-"
+                try:
+                    hid = b.isHidden()
+                except Exception:
+                    hid = "?"
+                try:
+                    g = b.geometry()
+                    geo = "%dx%d@(%d,%d)" % (g.width(), g.height(), g.x(), g.y())
+                except Exception:
+                    geo = "?"
+                parts.append("%s[txt=%r hid=%s %s cls=%s]" % (
+                    attr, txt, hid, geo, b.__class__.__name__))
+            _side = getattr(_w, "_side", None)
+            if _side is not None and _side.layout() is not None:
+                parts.append("lay_count=%d" % _side.layout().count())
+            rows.append(" | ".join(parts))
+        _log("side nav probe >>> " + " ;; ".join(rows))
+    except Exception as e:
+        _log("side nav probe err %r" % (e,))
+
+
+_mh_probe_side_nav()
