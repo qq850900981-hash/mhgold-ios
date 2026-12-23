@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e37"
+FLOW_VER = "2026-12-23e38"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4369,26 +4369,21 @@ def _mh_plamp_install():
                     self._mh_lb_cmp = _lbc
                     _lbc.show()
                     _log("cmp lamp created(parent=window)")
-                if _lu is not None and _lu.isVisible():
+                if not self.isVisible():
+                    if _lbc.isVisible():
+                        _lbc.hide()
+                elif _lu is not None and _lu.isVisible():
                     _gu = _lu.mapTo(_W5, _QPc(0, 0))
                     _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_lu.height()))
                     if not _lbc.isVisible():
                         _lbc.show()
                     _lbc.raise_()
-                    if int(getattr(self, "_mh_cmp_logged", 0) or 0) < 3:
-                        self._mh_cmp_logged = int(getattr(self, "_mh_cmp_logged", 0) or 0) + 1
-                        _log("cmp lamp geo set x=%d y=%d w=%d vis=%s panel=%dx%d" % (
-                            _lbc.x(), _lbc.y(), _lbc.width(), _lbc.isVisible(),
-                            self.width(), self.height()))
                     _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
-                    _mn = getattr(self, "_mh_match_n", None)
-                    if not (isinstance(_mn, int) and _mn >= 0):
-                        try:
-                            _rr = getattr(self, "_res", None) or {}
-                            if isinstance(_rr, dict) and "hits" in _rr:
-                                _mn = len(_rr.get("hits") or [])
-                        except Exception:
-                            _mn = None
+                    try:
+                        _mn = sum(len((x or {}).get("hits") or [])
+                                  for x in (getattr(self, "_blocks_data", None) or []))
+                    except Exception:
+                        _mn = None
                     if _mts <= 0:
                         _t6, _st6 = "比对 未跑", "dead"
                     else:
@@ -4399,7 +4394,7 @@ def _mh_plamp_install():
                             _ags = "%.0f分前" % (_age6 / 60.0)
                         else:
                             _ags = "%.0f时前" % (_age6 / 3600.0)
-                        _ns = ("%d条" % _mn) if isinstance(_mn, int) and _mn >= 0 else "—"
+                        _ns = ("可出 %d条" % _mn) if isinstance(_mn, int) and _mn >= 0 else "—"
                         _t6 = "比对 %s · %s" % (_ags, _ns)
                         _st6 = "ok" if _age6 < 180 else ("slow" if _age6 < 600 else "dead")
                     if _lbc.text() != _t6:
