@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e45"
+FLOW_VER = "2026-12-23e46"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4972,16 +4972,24 @@ def _mh_add_cancel_btns(self):
         except Exception:
             return
     old = [b for b in list(btns) if getattr(b, "_is_cancel", False)]
-    _log("取消按钮：spans=%d old=%d" % (len(spans), len(old)))
-    if old:
-        try:
-            _log("取消按钮现状 %s | out可见=%s vp=%s" % (
-                [(b._base_x, b._base_y, b.width(), b.height(), b.isVisible(), b.text()) for b in old],
-                out.isVisible(), (out.viewport().width(), out.viewport().height())))
-        except Exception:
-            pass
-    if spans and len(old) == len(spans):
+    try:
+        _key = tuple((int(a[1]), int(a[2])) for a in spans)
+    except Exception:
+        _key = ()
+    # 块结构没变就一行日志都不打、什么都不重建（这个函数每 40ms~1s 会被调，重建会卡面板）
+    if old and getattr(self, "_mh_cancel_key", None) == _key:
         return
+    if not spans:
+        return
+    try:
+        _log("取消按钮：panel=%s 显示=%s out显示=%s spans=%d old=%d 全部按钮=%d" % (
+            id(self), self.isVisible(), out.isVisible(), len(spans), len(old), len(btns)))
+    except Exception:
+        pass
+    try:
+        self._mh_cancel_key = _key
+    except Exception:
+        pass
     for b in old:
         try:
             btns.remove(b)
@@ -4989,8 +4997,6 @@ def _mh_add_cancel_btns(self):
             b.deleteLater()
         except Exception:
             pass
-    if not spans:
-        return
     try:
         vp = out.viewport()
     except Exception:
@@ -5088,6 +5094,15 @@ def _mh_cancel_btn_install():
             return
     try:
         _gp._mh_cancelver = _verA
+    except Exception:
+        pass
+    # 遍历几万个控件不便宜，3 秒一次足够（新开的面板也能在 3 秒内补上按钮）
+    try:
+        import time as _tC
+        _nowC = _tC.time()
+        if _nowC - float(getattr(_gp, "_mh_cancel_t", 0) or 0) < 3.0:
+            return
+        _gp._mh_cancel_t = _nowC
     except Exception:
         pass
     try:
