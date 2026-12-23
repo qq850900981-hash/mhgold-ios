@@ -21,6 +21,7 @@ jobs:
             -framework UIKit -framework Foundation \
             timesync/TimeSync.m -o "$APP/TimeSync"
           clang -arch arm64 -miphoneos-version-min=13.0 -isysroot "$SDK" -O2 \
+            -framework CoreFoundation \
             timesync/TimeSyncHelper.c -o "$APP/TimeSyncHelper"
           cp timesync/Info.plist "$APP/Info.plist"
           chmod +x "$APP/TimeSync" "$APP/TimeSyncHelper"
