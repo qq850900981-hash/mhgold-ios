@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh5"
+FLOW_VER = "2026-12-24tsh6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7095,5 +7095,235 @@ def _mh_perf_fix():
 
 try:
     _mh_perf_fix()
+except Exception:
+    pass
+
+
+# ============ 彻底移除小屏磁贴「角色总数」浮层 ============
+def _mh_remove_role_overlay():
+    try:
+        import sys as _sro
+        from PySide6.QtWidgets import QApplication as _Qro
+        _u = _sro.modules.get("ui_tweak")
+        _target = None
+        _rt = None
+        for _mn, _mod in list(_sro.modules.items()):
+            try:
+                _d = getattr(_mod, "__dict__", None)
+                if isinstance(_d, dict) and isinstance(_d.get("_ROLE_TILE"), dict):
+                    _target, _rt = _mod, _d["_ROLE_TILE"]
+                    break
+            except Exception:
+                continue
+        if _target is None:
+            _log("remove role overlay: module not found")
+            return
+
+        def _clean_tile(tile):
+            try:
+                lb = getattr(tile, "_role_total_lb", None)
+                if lb is not None:
+                    try:
+                        lb.hide()
+                        lb.setParent(None)
+                        lb.deleteLater()
+                    except Exception:
+                        pass
+                    try:
+                        tile._role_total_lb = None
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        _tm = _rt.get("timer")
+        if _tm is not None:
+            try:
+                _tm.stop()
+                _tm.timeout.disconnect()
+            except Exception:
+                pass
+            try:
+                _tm.deleteLater()
+            except Exception:
+                pass
+        _rt["timer"] = None
+        _rt["removed"] = True
+        for _tile in list(_rt.get("tiles") or []):
+            _clean_tile(_tile)
+        _rt["tiles"] = []
+        # 以后 style patch 再调也只会清理，不再创建
+        _target.__dict__["_role_tile_one"] = lambda tile=None: _clean_tile(tile)
+        _target.__dict__["_role_tile_boot"] = lambda: None
+        _target.__dict__["_role_tile_scan"] = lambda: None
+        _target.__dict__["_role_tile_lb"] = lambda tile=None: None
+        try:
+            _orig_cb = _target.__dict__.get("_orig_open_settings2")
+            _dc = _target.__dict__.get("dc")
+            if _orig_cb is not None and _dc is not None:
+                _dc.MainWindow.open_settings = _orig_cb
+        except Exception:
+            pass
+        # 扫一次现存控件，把已有浮层删干净
+        app = _Qro.instance()
+        if app is not None:
+            try:
+                for _w in app.allWidgets():
+                    try:
+                        if _w.objectName() == "tileRoleTotal":
+                            _w.hide()
+                            _w.setParent(None)
+                            _w.deleteLater()
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        try:
+            _u._log("role overlay removed: timer stopped, labels deleted")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            _log("remove role overlay err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_remove_role_overlay()
+    _T7 = globals().get("_T")
+    _tm7 = _T7.get("timer") if isinstance(_T7, dict) else None
+    if _tm7 is not None:
+        _tm7.timeout.connect(_mh_remove_role_overlay)
+except Exception:
+    pass
+
+
+# ============ 主线程安全生效：云端热载入在后台线程，QTimer 必须回到 GUI 线程启动 ============
+def _mh_ui_mainthread_fix():
+    try:
+        import sys as _smt
+        from PySide6.QtCore import QObject as _QOmt, Signal as _SIGmt, Slot as _SLmt, Qt as _Qtm
+        from PySide6.QtWidgets import QApplication as _QAmt
+        app = _QAmt.instance()
+        if app is None:
+            return
+        _u = _smt.modules.get("ui_tweak")
+
+        def _apply():
+            try:
+                if _u is None:
+                    return
+                _T = _u.__dict__.get("_T") or globals().get("_T") or {}
+                t = _T.get("timer")
+                if t is not None and not getattr(t, "_mh_gui_fixed", False):
+                    try:
+                        t.timeout.disconnect()
+                    except Exception:
+                        pass
+                    st = {"n": [0]}
+
+                    def _tick():
+                        try:
+                            st["n"][0] += 1
+                            n = st["n"][0]
+                            try:
+                                _u._scan()
+                            except Exception:
+                                pass
+                            if n % 3 == 1:
+                                try:
+                                    # 新开的 LiveWindow 立即补侧栏按钮（只遍历顶层窗口，不做 allWidgets）
+                                    for w in app.topLevelWidgets():
+                                        if w.__class__.__name__ == "LiveWindow" and not getattr(w, "_mh_side_ready", False):
+                                            w._mh_side_ready = False
+                                            w._mh_side_dirty = True
+                                    _scan_new_live_windows()
+                                except Exception:
+                                    pass
+                            if n % 12 == 1:
+                                for fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                                    try:
+                                        f = getattr(_u, fn, None)
+                                        if callable(f):
+                                            f()
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+
+                    def _scan_new_live_windows():
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                if getattr(w, "_mh_side_dirty", False) or not getattr(w, "_mh_side_ready", False):
+                                    b = getattr(w, "b_rot", None)
+                                    if b is not None:
+                                        _u._patch_rot_button(w)
+                                        w._mh_side_ready = True
+                                        w._mh_side_dirty = False
+                                    else:
+                                        w._mh_side_dirty = True
+                            except Exception:
+                                pass
+
+                    t.setInterval(800)
+                    t.timeout.connect(_tick)
+                    t.start()
+                    t._mh_gui_fixed = True
+                    t._mh_perf_fixed = True
+                    try:
+                        _u._log("ui timer restarted in GUI thread 800ms")
+                    except Exception:
+                        pass
+                    try:
+                        _mh_remove_role_overlay()
+                    except Exception:
+                        pass
+                    try:
+                        _scan_new_live_windows()
+                    except Exception:
+                        pass
+            except Exception as _e:
+                try:
+                    _u._log("ui mainthread apply err %r" % (_e,))
+                except Exception:
+                    pass
+
+        class _Bridge(_QOmt):
+            sig = _SIGmt()
+
+            def __init__(self, fn):
+                super().__init__()
+                self._fn = fn
+                self.sig.connect(self._go)
+
+            @_SLmt()
+            def _go(self):
+                try:
+                    self._fn()
+                except Exception:
+                    pass
+
+        br = _Bridge(_apply)
+        br.moveToThread(app.thread())
+        try:
+            _u.__dict__["_mh_ui_bridge"] = br
+        except Exception:
+            globals()["_mh_ui_bridge"] = br
+        br.sig.emit()
+    except Exception as _e:
+        try:
+            import sys as _s2
+            _u2 = _s2.modules.get("ui_tweak")
+            if _u2 is not None:
+                _u2._log("ui mainthread bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_ui_mainthread_fix()
 except Exception:
     pass
