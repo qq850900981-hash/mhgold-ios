@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e35"
+FLOW_VER = "2026-12-23e36"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4351,7 +4351,7 @@ def _mh_plamp_install():
             try:
                 import time as _t2
                 from PySide6.QtWidgets import QLabel as _QLc
-                from PySide6.QtCore import QPoint as _QPc
+                from PySide6.QtCore import QPoint as _QPc, Qt as _Qtc
                 _W5 = self.window()
                 _lu = getattr(self, "_mh_lb_pull", None)
                 _lbc = getattr(self, "_mh_lb_cmp", None)
@@ -4363,7 +4363,7 @@ def _mh_plamp_install():
                     except Exception:
                         pass
                     _lbc = _QLc(_W5)
-                    _lbc.setAlignment(132)
+                    _lbc.setAlignment(_Qtc.AlignCenter)
                     _lbc.setText("比对 未跑")
                     _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
                     self._mh_lb_cmp = _lbc
