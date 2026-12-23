@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsn5"
+FLOW_VER = "2026-12-24tsg1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6475,3 +6475,50 @@ def _mh_nav_verify():
 
 
 _mh_nav_verify()
+
+
+def _mh_probe_sel():
+    try:
+        from PySide6.QtWidgets import QApplication, QCheckBox, QAbstractButton
+        app = QApplication.instance()
+        if app is None:
+            return
+        ws = app.allWidgets()
+        # 1) 所有复选框
+        cbs = []
+        for w in ws:
+            if isinstance(w, QCheckBox):
+                try:
+                    t = w.text()
+                except Exception:
+                    t = "-"
+                cbs.append("%r chk=%s par=%s" % (t[:16], w.isChecked(),
+                                                 w.parentWidget().__class__.__name__ if w.parentWidget() else None))
+        _log("probe_sel checkboxes n=%d >>> %s" % (len(cbs), " ;; ".join(cbs[:12])))
+        # 2) GoldPanel 的已勾选集合
+        for w in ws:
+            if w.__class__.__name__ != "GoldPanel":
+                continue
+            names = [a for a in dir(w) if ("sel" in a.lower() or "check" in a.lower()) and not a.startswith("__")]
+            info = ["attrs=%s" % ",".join(names[:12])]
+            rs = getattr(w, "row_sel", None)
+            if rs is not None:
+                try:
+                    info.append("row_sel n=%d sample=%s" % (len(rs), list(rs)[:3]))
+                except Exception:
+                    info.append("row_sel type=%s" % type(rs))
+            for nm in ("sel", "selected", "dev_sel", "checked"):
+                v = getattr(w, nm, None)
+                if v is None:
+                    continue
+                try:
+                    info.append("%s n=%d" % (nm, len(v)))
+                except Exception:
+                    info.append("%s=%r" % (nm, v))
+            _log("probe_sel goldpanel >>> " + " | ".join(info))
+            break
+    except Exception as e:
+        _log("probe_sel err %r" % (e,))
+
+
+_mh_probe_sel()
