@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e11"
+FLOW_VER = "2026-12-23e12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4500,8 +4500,14 @@ def _mh_pull_lamp_install():
                 return
         try:
             _p5 = _live.mapTo(_w, _QP5(0, 0))
-            _wid = max(96, int(_live.width()) + 8)
+            _wid = max(112, int(_live.width()) + 34)
             _lb.setGeometry(int(_p5.x()), max(0, int(_p5.y()) - 23), _wid, 21)
+            _lb.raise_()
+            if not getattr(_w, "_mh_lamp2_geo_logged", False):
+                _w._mh_lamp2_geo_logged = True
+                _log("pull lamp geo x=%d y=%d w=%d h=21 (live %dx%d@%d,%d)" % (
+                    int(_p5.x()), max(0, int(_p5.y()) - 23), _wid,
+                    int(_live.width()), int(_live.height()), int(_p5.x()), int(_p5.y())))
         except Exception:
             pass
         _now5 = _t5.time()
@@ -4527,7 +4533,54 @@ def _mh_pull_lamp_install():
                 _lb.setText(_txt5)
         except Exception:
             pass
+        # 灯变黄/红时，跟「新命中」一样在桌面上弹一张提示卡，同一类异常 10 分钟内只弹一次
+        try:
+            if _st5 in ("slow", "dead"):
+                _kind = "比对卡住" if "卡住" in _txt5 else ("面板拉取停了" if _st5 == "slow" else "面板彻底停了")
+                _last5 = getattr(_w, "_mh_abn_kind", "")
+                _lastts5 = float(getattr(_w, "_mh_abn_ts", 0) or 0)
+                if _last5 != _kind or (_now5 - _lastts5) > 600:
+                    _w._mh_abn_kind = _kind
+                    _w._mh_abn_ts = _now5
+                    _mh_abn_popup("出货助手异常：%s\n%s" % (_kind, _txt5))
+                    _log("abn popup: %s | %s" % (_kind, _txt5))
+            else:
+                if getattr(_w, "_mh_abn_kind", ""):
+                    _w._mh_abn_kind = ""
+        except Exception:
+            pass
         return
+
+
+def _mh_abn_popup(text):
+    """桌面提示卡：无边框置顶、不阻塞、点一下关掉，12 秒自动消失"""
+    try:
+        import time as _t6
+        from PySide6.QtWidgets import QApplication as _QA6, QWidget as _QW6, QLabel as _QL6, QVBoxLayout as _QV6
+        from PySide6.QtCore import Qt as _Qt6, QTimer as _QT6
+        _w6 = _QW6(None)
+        _w6.setWindowFlags(_Qt6.FramelessWindowHint | _Qt6.WindowStaysOnTopHint | _Qt6.Tool)
+        _w6.setAttribute(_Qt6.WA_TranslucentBackground, True)
+        _w6.setFixedWidth(440)
+        _lay6 = _QV6(_w6)
+        _lay6.setContentsMargins(0, 0, 0, 0)
+        _c6 = _QL6(text)
+        _c6.setWordWrap(True)
+        _c6.setStyleSheet("background:#fff6e3;border:2px solid #f07a1a;border-radius:16px;"
+                          "color:#c22a1c;font-size:15px;font-weight:900;padding:14px 16px;")
+        _lay6.addWidget(_c6)
+        _w6.mousePressEvent = lambda _e: _w6.close()
+        _c6.mousePressEvent = lambda _e: _w6.close()
+        _w6.adjustSize()
+        _sc6 = _QA6.primaryScreen().availableGeometry()
+        _w6.move(_sc6.right() - _w6.width() - 26, _sc6.bottom() - _w6.height() - 120)
+        _w6.show()
+        _w6.raise_()
+        _QT6.singleShot(12000, _w6.close)
+        return _w6
+    except Exception as _e7:
+        _log("abn popup err %r" % (_e7,))
+        return None
 
 
 try:
