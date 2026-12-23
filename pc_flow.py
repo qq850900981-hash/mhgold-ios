@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e47"
+FLOW_VER = "2026-12-23e48"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5037,25 +5037,36 @@ def _mh_add_cancel_btns(self):
 
 
 _MH_CXL_KEY = "&nbsp;复制&nbsp;</span></a></div>"
+_MH_CXL_KEY2 = "</table></td></tr></table>"
 _MH_CXL_LINK = ('<a href="cancel:%d" style="text-decoration:none">'
                 '<span style="background-color:#07c160;color:#ffffff;font-size:11px;'
                 'font-weight:800">&nbsp;取消发送&nbsp;</span></a>')
 
 
 def _mh_cxl_inject(html):
-    """在每张卡片「复制」后面插一个微信绿的「取消发送」链接（纯富文本，不建控件）"""
+    """在每张卡片尾部插一个微信绿的「取消发送」链接（纯富文本，不建控件）"""
     try:
         _h = str(html or "")
         if not _h or "cancel:" in _h:
             return html
-        _parts = _h.split(_MH_CXL_KEY)
+        _key = _MH_CXL_KEY if _MH_CXL_KEY in _h else _MH_CXL_KEY2
+        _parts = _h.split(_key)
         if len(_parts) < 2:
+            try:
+                _log("cancel inject: 没找到锚点 len=%d head=%s" % (len(_h), _h[:80]))
+            except Exception:
+                pass
             return html
         _out = [_parts[0]]
         for _i, _seg in enumerate(_parts[1:]):
-            _out.append(_MH_CXL_KEY)
-            _out.append(_MH_CXL_LINK % _i)
+            _out.append(_key)
+            _out.append('<div style="text-align:right;margin:4px 2px 2px 2px">'
+                        + (_MH_CXL_LINK % _i) + "</div>")
             _out.append(_seg)
+        try:
+            _log("cancel inject: 插了 %d 个取消链接 key=%s" % (len(_parts) - 1, _key[:12]))
+        except Exception:
+            pass
         return "".join(_out)
     except Exception:
         return html
