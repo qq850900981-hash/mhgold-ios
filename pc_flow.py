@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e18"
+FLOW_VER = "2026-12-23e19"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4311,10 +4311,7 @@ def _mh_plamp_install():
     _orig_tick = getattr(_cur, "_mh_prev", None) or _cur
 
     def _tick(self, force=False):
-        try:
-            _orig_tick(self, force)
-        except Exception:
-            pass
+        # 不再调用旧补丁链：旧链闭包指向旧模块的 _mh_abn_popup，会一直弹无按钮的旧卡
         try:
             _lb = getattr(self, "lb_live", None)
             if _lb is None:
@@ -4364,6 +4361,13 @@ def _mh_plamp_install():
             else:
                 self._live_style("dead", _s + " 全断")
                 _k2 = "读服务 19520、发服务 19530 都断了"
+            # 顺手清掉旧版留下、没有「知道了」按钮的异常卡
+            try:
+                if _t5.time() - float(_MH_LAST_CLEAN[0] or 0) > 10:
+                    _MH_LAST_CLEAN[0] = _t5.time()
+                    _mh_cleanup_legacy_cards()
+            except Exception:
+                pass
             # 这盏灯出问题，同样弹命中弹窗那种提醒卡（同类 10 分钟只弹一次）
             try:
                 import time as _t3
@@ -4674,6 +4678,7 @@ def _mh_push_alert(kind, text):
 
 
 _MH_ABN_CARDS = []
+_MH_LAST_CLEAN = [0.0]
 
 
 def _mh_abn_popup(text, kind=""):
