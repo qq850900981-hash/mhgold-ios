@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e38"
+FLOW_VER = "2026-12-23e39"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4379,11 +4379,13 @@ def _mh_plamp_install():
                         _lbc.show()
                     _lbc.raise_()
                     _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
-                    try:
-                        _mn = sum(len((x or {}).get("hits") or [])
-                                  for x in (getattr(self, "_blocks_data", None) or []))
-                    except Exception:
-                        _mn = None
+                    _mn = getattr(self, "_mh_match_n", None)
+                    if not (isinstance(_mn, int) and _mn >= 0):
+                        try:
+                            _mn = sum(len((x or {}).get("hits") or [])
+                                      for x in (getattr(self, "_blocks_data", None) or []))
+                        except Exception:
+                            _mn = None
                     if _mts <= 0:
                         _t6, _st6 = "比对 未跑", "dead"
                     else:
@@ -4601,6 +4603,25 @@ def _mh_pull_lamp_install():
 
             _RP.pull_wx = _pull_wx
             _RP._on_matched = _on_matched
+            if not hasattr(_RP, "_mh_oad_orig"):
+                _RP._mh_oad_orig = _RP._on_auto_done
+            _oadr = _RP._mh_oad_orig
+
+            def _on_auto_done(self, p):
+                r = _oadr(self, p)
+                try:
+                    _r7 = (p or {}).get("res") or []
+                    if p and p.get("ok") and _r7:
+                        self._mh_match_ts = _t5.time()
+                        _n7 = 0
+                        for _x7 in _r7:
+                            _n7 += len((_x7 or {}).get("hits") or [])
+                        self._mh_match_n = _n7
+                except Exception:
+                    pass
+                return r
+
+            _RP._on_auto_done = _on_auto_done
             _RP._mh_lamp2_hooked = True
             _RP._mh_lamp2_hooked_ver = _ver5
             _log("pull lamp hooked ver=%s" % _ver5)
