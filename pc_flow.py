@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e30"
+FLOW_VER = "2026-12-23e31"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4347,6 +4347,45 @@ def _mh_plamp_install():
                 _tailtxt = "末%.0f时" % (_taila / 3600.0)
             _rd = _port_open(19520)
             _wr = _port_open(19530)
+            # 灯走这个 tick（它一定是当前版本在跑），在上灯左边挂一条「比对」灯条
+            try:
+                import time as _t2
+                _lu = getattr(self, "_mh_lb_pull", None)
+                _lbc = getattr(self, "_mh_lb_cmp", None)
+                if _lbc is None:
+                    from PySide6.QtWidgets import QLabel as _QLc
+                    _lbc = _QLc(self)
+                    _lbc.setAlignment(132)
+                    _lbc.setText("比对 未跑")
+                    _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
+                    self._mh_lb_cmp = _lbc
+                    _lbc.show()
+                if _lu is not None and _lu.isVisible():
+                    _gu = _lu.geometry()
+                    _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_gu.height()))
+                    _lbc.raise_()
+                    _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
+                    _mn = getattr(self, "_mh_match_n", None)
+                    if _mts <= 0:
+                        _t6, _st6 = "比对 未跑", "dead"
+                    else:
+                        _age6 = _t2.time() - _mts
+                        if _age6 < 90:
+                            _ags = "%.0fs前" % _age6
+                        elif _age6 < 3600:
+                            _ags = "%.0f分前" % (_age6 / 60.0)
+                        else:
+                            _ags = "%.0f时前" % (_age6 / 3600.0)
+                        _ns = ("%d条" % _mn) if isinstance(_mn, int) and _mn >= 0 else "—"
+                        _t6 = "比对 %s · %s" % (_ags, _ns)
+                        _st6 = "ok" if _age6 < 180 else ("slow" if _age6 < 600 else "dead")
+                    if _lbc.text() != _t6:
+                        _lbc.setText(_t6)
+                    if getattr(self, "_mh_cmp_st", "") != _st6:
+                        self._mh_cmp_st = _st6
+                        _lbc.setStyleSheet(_MH_LAMP_QSS.get(_st6, _MH_LAMP_QSS["wait"]))
+            except Exception as _e6c:
+                pass
             _s = "读 %s %s 发 %s" % ("●" if _rd else "✕", _tailtxt, "●" if _wr else "✕")
             _k2 = ""
             if _rd and _wr:
@@ -4593,43 +4632,6 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         _now5 = _t5.time()
-        # 上灯左边的比对灯条：上一次比对完成多久前 + 这一轮比对了多少条
-        try:
-            _lbc = getattr(_w, "_mh_lb_cmp", None)
-            if _lbc is None:
-                _lbc = _QL5(_w)
-                _lbc.setAlignment(_Qt5.AlignCenter)
-                _lbc.setText("比对 未跑")
-                _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
-                _w._mh_lb_cmp = _lbc
-                _lbc.show()
-            _p6 = _live.mapTo(_w, _QP5(0, 0))
-            _w6b = 132
-            _lbc.setGeometry(max(0, int(_p6.x()) - _w6b - 6),
-                             max(0, int(_p6.y()) - 23), _w6b, 21)
-            _lbc.raise_()
-            _mts6 = float(getattr(_w, "_mh_match_ts", 0) or 0)
-            _mn6 = getattr(_w, "_mh_match_n", None)
-            if _mts6 <= 0:
-                _t6, _st6 = "比对 未跑", "dead"
-            else:
-                _age6 = _now5 - _mts6
-                if _age6 < 90:
-                    _ags6 = "%.0fs前" % _age6
-                elif _age6 < 3600:
-                    _ags6 = "%.0f分前" % (_age6 / 60.0)
-                else:
-                    _ags6 = "%.0f时前" % (_age6 / 3600.0)
-                _ns6 = ("%d条" % _mn6) if isinstance(_mn6, int) and _mn6 >= 0 else "—"
-                _t6 = "比对 %s · %s" % (_ags6, _ns6)
-                _st6 = "ok" if _age6 < 180 else ("slow" if _age6 < 600 else "dead")
-            if _lbc.text() != _t6:
-                _lbc.setText(_t6)
-            if getattr(_w, "_mh_cmp_st", "") != _st6:
-                _w._mh_cmp_st = _st6
-                _lbc.setStyleSheet(_MH_LAMP_QSS.get(_st6, _MH_LAMP_QSS["wait"]))
-        except Exception as _e6b:
-            pass
         _ncnt = len(getattr(_w, "_raw_groups", []) or [])
         _busy5 = bool(getattr(_w, "_auto_busy", False))
         _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
