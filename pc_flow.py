@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e33"
+FLOW_VER = "2026-12-23e34"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4364,6 +4364,8 @@ def _mh_plamp_install():
                 if _lu is not None and _lu.isVisible():
                     _gu = _lu.geometry()
                     _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_gu.height()))
+                    if not _lbc.isVisible():
+                        _lbc.show()
                     _lbc.raise_()
                     if int(getattr(self, "_mh_cmp_logged", 0) or 0) < 3:
                         self._mh_cmp_logged = int(getattr(self, "_mh_cmp_logged", 0) or 0) + 1
