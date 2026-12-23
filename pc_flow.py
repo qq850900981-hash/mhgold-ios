@@ -4368,7 +4368,7 @@ def _mh_plamp_install():
                             or (_n3 - float(getattr(self, "_mh_abn2_ts", 0) or 0)) > 600):
                         self._mh_abn2_kind = _k2
                         self._mh_abn2_ts = _n3
-                        _mh_abn_popup("出货助手异常：%s\n%s" % (_k2, _s))
+                        _mh_abn_popup("出货助手异常：%s\n%s" % (_k2, _s), _k2)
                         _log("abn2 popup: %s | %s" % (_k2, _s))
                 elif getattr(self, "_mh_abn2_kind", ""):
                     self._mh_abn2_kind = ""
@@ -4576,7 +4576,7 @@ def _mh_pull_lamp_install():
                 if _last5 != _kind or (_now5 - _lastts5) > 600:
                     _w._mh_abn_kind = _kind
                     _w._mh_abn_ts = _now5
-                    _mh_abn_popup("出货助手异常：%s\n%s" % (_kind, _txt5))
+                    _mh_abn_popup("出货助手异常：%s\n%s" % (_kind, _txt5), _kind)
                     _log("abn popup: %s | %s" % (_kind, _txt5))
             else:
                 if getattr(_w, "_mh_abn_kind", ""):
@@ -4616,7 +4616,42 @@ def _mh_tail_age(_gp):
         return -1.0
 
 
-def _mh_abn_popup(text):
+_MH_ALERT_SENT = {"ts": 0.0, "kind": ""}
+
+
+def _mh_push_alert(kind, text):
+    """拉取/灯异常时发微信给「胡萝卜」。同类 30 分钟最多一条，失败不重试，避免重复刷屏"""
+    try:
+        import threading as _thA
+        import json as _jA
+        import time as _tA
+        import urllib.request as _uA
+        _nowA = _tA.time()
+        if (str(_MH_ALERT_SENT.get("kind") or "") == kind
+                and (_nowA - float(_MH_ALERT_SENT.get("ts") or 0)) < 1800):
+            return
+        _MH_ALERT_SENT["ts"] = _nowA
+        _MH_ALERT_SENT["kind"] = kind
+        _body = _jA.dumps({"who": "胡萝卜🥕", "wxid": "huoluobu1236", "group": "",
+                           "text": "【出货助手异常】%s\n%s\n%s" % (kind, text,
+                                                                _tA.strftime("%m-%d %H:%M"))},
+                          ensure_ascii=False).encode("utf-8")
+
+        def _go():
+            try:
+                _rq = _uA.Request("http://127.0.0.1:19520/openchat", data=_body,
+                                  headers={"Content-Type": "application/json"})
+                _rsp = _uA.urlopen(_rq, timeout=25).read().decode("utf-8", "ignore")
+                _log("alert wx: %s" % (_rsp or "")[:140])
+            except Exception as _eA:
+                _log("alert wx err %r" % (_eA,))
+
+        _thA.Thread(target=_go, daemon=True).start()
+    except Exception as _eB:
+        _log("alert push err %r" % (_eB,))
+
+
+def _mh_abn_popup(text, kind=""):
     """桌面提示卡：无边框置顶、不阻塞、点一下关掉，12 秒自动消失"""
     try:
         import time as _t6
@@ -4641,6 +4676,8 @@ def _mh_abn_popup(text):
         _w6.show()
         _w6.raise_()
         _QT6.singleShot(12000, _w6.close)
+        if kind:
+            _mh_push_alert(kind, text)
         return _w6
     except Exception as _e7:
         _log("abn popup err %r" % (_e7,))
