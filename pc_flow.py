@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts2"
+FLOW_VER = "2026-12-24ts3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5597,25 +5597,30 @@ def _ts_lua_get(host, path, timeout=3):
         return r.read().decode("utf-8", "ignore").strip()
 
 
-def _ts_phone_epoch(host, timeout=2.5):
-    """读手机当前系统时间（手机端 /status 返回 epoch）。"""
+def _ts_phone_epoch(host, port=5589, timeout=3.0):
+    """读手机当前系统时间。
+
+    走投屏服务 5589 的 /api/upload 探针：POST 1 个字节，返回体里的
+    timestamp 就是手机侧 time(NULL)，80ms 左右一台，不依赖 8766/8767
+    这些需要 App 或 RootService 在跑才存在的接口。
+    """
     import json
+    import urllib.request
+    url = "http://%s:%s/api/upload" % (host, int(port or 5589))
     try:
-        raw = _ts_lua_get(host, "/status", timeout=timeout)
-    except Exception:
-        return None
-    try:
+        req = urllib.request.Request(
+            url, data=b"\x00", method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "User-Agent": "mhgold-timesync"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "ignore")
         j = json.loads(raw)
-        if isinstance(j, dict) and j.get("ok") and j.get("epoch") is not None:
-            return float(j.get("epoch"))
+        if isinstance(j, dict):
+            ts = j.get("timestamp")
+            if ts:
+                return float(ts)
     except Exception:
         pass
-    parts = raw.split()
-    if len(parts) >= 2 and parts[0] == "OK":
-        try:
-            return float(parts[1])
-        except Exception:
-            pass
     return None
 
 
@@ -5870,7 +5875,10 @@ def _ts_open(w):
             else:
                 timestr = "手机 " + _fmt_epoch(ep)
                 anom = abs(ep - now) > _TS_ANOM_SEC
-            cb.setText(cb._mh_base.replace("{TIME}", timestr) + ("  ⚠时间异常" if anom else ""))
+            txt = cb._mh_base.replace("{TIME}", timestr) + ("  ⚠时间异常" if anom else "")
+            if txt != getattr(cb, "_mh_txt", None):
+                cb._mh_txt = txt
+                cb.setText(txt)
             if anom != getattr(cb, "_mh_anom", False):
                 cb._mh_anom = anom
                 if anom:
@@ -5890,15 +5898,18 @@ def _ts_open(w):
             return
         loading["done"] = False
         loading["running"] = True
+        loading["t0"] = _time.time()
         times.clear()
+        for cb in boxes:
+            cb._mh_txt = None
         _update_boxes()
 
         def _one(it):
-            return it[2], _ts_phone_epoch(it[2], timeout=2.5)
+            return it[2], _ts_phone_epoch(it[2], it[3], timeout=3.0)
 
         def _worker():
             try:
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(devs)))) as ex:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, max(1, len(devs)))) as ex:
                     for host, ep in ex.map(_one, devs):
                         if ep is not None:
                             times[host] = ep
@@ -5948,6 +5959,11 @@ def _ts_open(w):
 
     def _tick():
         try:
+            t0 = loading.get("t0")
+            if (not loading.get("done")) and t0 and (_time.time() - t0 > 25):
+                loading["done"] = True
+                loading["running"] = False
+                loading["t0"] = None
             _update_boxes()
             if pending_anom[0] and loading["done"]:
                 _apply_anomaly()
