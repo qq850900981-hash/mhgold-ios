@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e19"
+FLOW_VER = "2026-12-23e20"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4389,6 +4389,26 @@ def _mh_plamp_install():
     _tick._mh_prev = _orig_tick
     _RP._live_guard_tick = _tick
     _gp._mh_plamp_ver = _ver
+    # 热载入会重建 gold_panel.RecvPanel，屏幕上那个面板实例还挂在旧类上，
+    # 只改新类没用（旧类 tick 一直在弹无按钮的旧卡）。把同一个 _tick 装到实例真正的类上。
+    try:
+        from PySide6.QtWidgets import QApplication as _QA9
+        _seen9 = []
+        for _w9 in _QA9.allWidgets():
+            try:
+                if not hasattr(_w9, "lb_live"):
+                    continue
+                _c9 = type(_w9)
+                if _c9 is _RP or _c9 in _seen9:
+                    continue
+                _seen9.append(_c9)
+                _c9._live_guard_tick = _tick
+                _c9._mh_plamp_ver = _ver
+                _log("port lamp rebound to live class %s ver=%s" % (_c9.__name__, _ver))
+            except Exception:
+                pass
+    except Exception as _e9:
+        _log("rebind live class err %r" % (_e9,))
     _log("port lamp installed ver=%s: 读19520 发19530" % _ver)
 
 
@@ -4761,7 +4781,7 @@ def _mh_cleanup_legacy_cards():
         _n8 = 0
         for _w8 in _app8.allWidgets():
             try:
-                if not _w8.isWindow() or not _w8.isVisible():
+                if not _w8.isWindow():
                     continue
                 _hit8 = False
                 for _l8 in _w8.findChildren(_QL8):
