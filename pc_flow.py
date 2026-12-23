@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e9"
+FLOW_VER = "2026-12-23e10"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4367,3 +4367,53 @@ try:
             pass
 except Exception as _e_pl:
     _log("port lamp err %r" % (_e_pl,))
+
+
+# ============ 收货助手数据源修正：指向真正在跑的监听池 ============
+# 程序是昨晚启动的，那时 %APPDATA%\梦幻投屏\wxrt 还没建，gold_panel 的 WXSNIFF 被锁死在
+# C:\wxsniff 那份旧副本（只有 20 来人、时间停在 09:30 之前）。真正在主跑的监听写的是
+# %APPDATA%\梦幻投屏\wxrt，人更多、时间是最新的。这里把模块里的路径改过去，并立刻重拉一次。
+def _mh_rawdir_install():
+    import sys as _s3
+    import os as _o3
+    _gp = _s3.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _p = _o3.path.join(_o3.environ.get("APPDATA", ""), "梦幻投屏", "wxrt")
+    if not _p or not _o3.path.isdir(_p):
+        return
+    if not _o3.path.exists(_o3.path.join(_p, "rcv_raw.json")):
+        return
+    _old = getattr(_gp, "WXSNIFF", "")
+    if _old and _o3.path.normcase(_old) == _o3.path.normcase(_p):
+        if getattr(_gp, "_mh_rawdir_done", False):
+            return
+    _gp.WXSNIFF = _p
+    _gp.RAW_PATH = _o3.path.join(_p, "rcv_raw.json")
+    _gp._mh_rawdir_done = True
+    _log("raw dir -> %s (was %s)" % (_p, _old))
+    try:
+        from PySide6.QtWidgets import QApplication as _QA
+        for _w in _QA.allWidgets():
+            if hasattr(_w, "pull_wx") and hasattr(_w, "_raw_groups"):
+                try:
+                    _w.pull_wx()
+                    _log("raw dir repull ok")
+                except Exception:
+                    pass
+                break
+    except Exception as _e3:
+        _log("raw dir repull err %r" % (_e3,))
+
+
+try:
+    _mh_rawdir_install()
+    _T1 = globals().get("_T")
+    _tm1 = _T1.get("timer") if isinstance(_T1, dict) else None
+    if _tm1 is not None:
+        try:
+            _tm1.timeout.connect(_mh_rawdir_install)
+        except Exception:
+            pass
+except Exception as _e_rd:
+    _log("rawdir err %r" % (_e_rd,))
