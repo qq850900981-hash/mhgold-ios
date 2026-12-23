@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e55"
+FLOW_VER = "2026-12-23e56"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5110,10 +5110,38 @@ def _mh_cancel_btn_install():
             if not isinstance(_w, _RP):
                 continue
             _nSee += 1
-            if getattr(_w, "_mh_cxl_btn", None) is not None:
-                continue
             _live = getattr(_w, "lb_live", None)
             _vl = _w.layout()
+            _old = getattr(_w, "_mh_cxl_btn", None)
+            if _old is not None:
+                # 之前某版装过按钮：不管它当时插哪儿，统一挪回标题栏 lbs_live 右边并显示出来
+                try:
+                    _lay0 = _findhl(_w, _live) if _live is not None else None
+                    _vis0 = False
+                    try:
+                        _vis0 = bool(_old.isVisible())
+                    except Exception:
+                        _vis0 = False
+                    _in0 = -1
+                    if _lay0 is not None and _live is not None:
+                        _in0 = int(_lay0.indexOf(_old))
+                        if _in0 < 0:
+                            _i0 = int(_lay0.indexOf(_live))
+                            _lay0.insertWidget(_i0 + 1 if _i0 >= 0 else 0, _old)
+                            _in0 = int(_lay0.indexOf(_old))
+                    try:
+                        _old.setFixedHeight(26)
+                        _old.show()
+                    except Exception:
+                        pass
+                    if getattr(_mh_cancel_btn_install, "_n", 0) <= 6:
+                        _log("cancel bar fix: 老按钮 vis=%s inlay=%d" % (_vis0, _in0))
+                except Exception as _e1:
+                    try:
+                        _log("cancel bar fix err %r" % (_e1,))
+                    except Exception:
+                        pass
+                continue
             if _live is None or _vl is None:
                 _nNoLive += 1
                 continue
