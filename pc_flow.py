@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e39"
+FLOW_VER = "2026-12-23e40"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1183,6 +1183,11 @@ def _clean_email_in_targets(el, targets):
                 return True
             a2, _s2, _d2 = tt.partition("@")
             if len(a1) >= 5 and a1 == a2:
+                return True
+            # OCR 截断兜底：同域名且识别出的本地部分是后台账号本地部分的片段
+            # （如后台 757578882@qq.com 在列表里被读成 8882@qq.com）→ 当同一账号保留，不删
+            if _d1 and _d2 and _d1 == _d2 and len(a1) >= 4 and a2 and (
+                    a2.startswith(a1) or a2.endswith(a1) or a1 in a2):
                 return True
     except Exception:
         pass
