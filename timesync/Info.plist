@@ -44,5 +44,15 @@
     </dict>
     <key>NSLocalNetworkUsageDescription</key>
     <string>用于连接电脑投屏授时服务，校准手机系统时间。</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>用于开机后在后台自动刷新系统时间、语言和地区设置。</string>
+    <key>NSLocationAlwaysUsageDescription</key>
+    <string>用于开机后在后台自动刷新系统时间、语言和地区设置。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>用于开机后在后台自动刷新系统时间、语言和地区设置。</string>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>location</string>
+    </array>
 </dict>
 </plist>
