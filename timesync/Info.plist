@@ -54,6 +54,17 @@
     <array>
         <string>location</string>
     </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.mhgold.timesync</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>mhgoldtimesync</string>
+            </array>
+        </dict>
+    </array>
     <key>CFBundleIcons</key>
     <dict>
         <key>CFBundlePrimaryIcon</key>
