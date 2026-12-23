@@ -7,6 +7,8 @@
 #import <sys/socket.h>
 #import <netdb.h>
 #import <arpa/inet.h>
+#import <netinet/in.h>
+#import <ifaddrs.h>
 #import <unistd.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -218,6 +220,394 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+// ==================== 内置静默安装 HTTP 接口 ====================
+// GET  /              状态（端口/地址/上次安装结果）
+// GET  /ping          心跳
+// GET  /sync          立即对时
+// GET  /install?name=<ipa 文件名>   在常用目录里找同名 ipa 并安装
+// GET  /install?path=<ipa 绝对路径> 直接安装
+// POST /install       body 直接是 ipa 文件内容
+// 安装由 bundle 内 TimeSyncHelper install <ipa> 完成（它调 trollstorehelper 静默安装）
+#include <stdio.h>
+
+#define TS_HTTP_PORT 8767
+#define TS_API_VER "1.1"
+
+static NSString *ts_last_install = nil;
+
+static NSString *ts_helper_path(void)
+{
+    return [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+}
+
+static NSString *ts_wifi_ip(void)
+{
+    struct ifaddrs *ifa = NULL;
+    if (getifaddrs(&ifa) != 0) return @"";
+    NSString *res = @"";
+    for (struct ifaddrs *p = ifa; p; p = p->ifa_next) {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+        NSString *nm = p->ifa_name ? [NSString stringWithUTF8String:p->ifa_name] : @"";
+        if (![nm isEqualToString:@"en0"]) continue;
+        char ip[INET_ADDRSTRLEN] = {0};
+        struct sockaddr_in *sin = (struct sockaddr_in *)p->ifa_addr;
+        if (inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip))) res = [NSString stringWithUTF8String:ip];
+        break;
+    }
+    freeifaddrs(ifa);
+    return res;
+}
+
+// 以 root(persona 0) 执行任意可执行文件，收 stdout+stderr
+static int runRootExec(NSString *exePath, NSArray<NSString *> *argsList, NSString **output)
+{
+    const char *path = exePath.UTF8String;
+    if (!path) return 1;
+    NSUInteger n = argsList.count;
+    char **args = (char **)calloc(n + 2, sizeof(char *));
+    if (!args) return 1;
+    args[0] = strdup(path);
+    for (NSUInteger i = 0; i < n; i++) args[i + 1] = strdup(argsList[i].UTF8String);
+    args[n + 1] = NULL;
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_set_persona_np(&attr, 99, POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    posix_spawnattr_set_persona_uid_np(&attr, 0);
+    posix_spawnattr_set_persona_gid_np(&attr, 0);
+
+    int outPipe[2] = {-1, -1};
+    if (pipe(outPipe) != 0) {
+        posix_spawnattr_destroy(&attr);
+        for (NSUInteger i = 0; i <= n; i++) if (args[i]) free(args[i]);
+        free(args);
+        if (output) *output = @"pipe failed";
+        return 1;
+    }
+    posix_spawn_file_actions_t action;
+    posix_spawn_file_actions_init(&action);
+    posix_spawn_file_actions_adddup2(&action, outPipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&action, outPipe[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&action, outPipe[0]);
+
+    pid_t pid = 0;
+    int err = posix_spawn(&pid, path, &action, &attr, args, NULL);
+    posix_spawnattr_destroy(&attr);
+    posix_spawn_file_actions_destroy(&action);
+    close(outPipe[1]);
+    for (NSUInteger i = 0; i <= n; i++) if (args[i]) free(args[i]);
+    free(args);
+
+    if (err != 0) {
+        close(outPipe[0]);
+        if (output) *output = [NSString stringWithFormat:@"spawn err=%d (%s)", err, strerror(err)];
+        return err;
+    }
+
+    NSMutableData *outData = [NSMutableData data];
+    char rbuf[1024];
+    ssize_t rn;
+    while ((rn = read(outPipe[0], rbuf, sizeof(rbuf))) > 0) {
+        [outData appendBytes:rbuf length:(NSUInteger)rn];
+    }
+    close(outPipe[0]);
+
+    int status = -1;
+    waitpid(pid, &status, 0);
+    if (output) {
+        NSString *s = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding];
+        *output = s ?: @"";
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static NSString *ts_trim(NSString *s)
+{
+    if (!s) return @"";
+    return [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+}
+
+static NSString *ts_install_ipa(NSString *ipa)
+{
+    if (ipa.length == 0) return @"FAIL empty path";
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:ipa]) return [@"FAIL not found " stringByAppendingString:ipa];
+    NSString *helper = ts_helper_path();
+    if (![fm isExecutableFileAtPath:helper]) return @"FAIL TimeSyncHelper missing";
+    NSString *out = @"";
+    int rc = runRootExec(helper, @[@"install", ipa], &out);
+    NSString *msg = [NSString stringWithFormat:@"%@ rc=%d %@",
+                     rc == 0 ? @"OK" : @"FAIL", rc, ts_trim(out)];
+    ts_last_install = msg;
+    NSLog(@"[tsapi] install %@ -> %@", ipa, msg);
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"tsapi_install" object:nil];
+    return msg;
+}
+
+static NSString *ts_find_ipa(NSString *name)
+{
+    if (name.length == 0) return nil;
+    NSMutableArray *dirs = [NSMutableArray array];
+    NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    if (docs.count) [dirs addObject:docs[0]];
+    [dirs addObjectsFromArray:@[
+        @"/var/mobile/Media/uploads",
+        @"/var/mobile/Media/com.nx.RootCore/uploads",
+        @"/var/mobile/Media/手机基座/接收文件",
+        @"/var/mobile/Documents",
+        @"/tmp"
+    ]];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *d in dirs) {
+        NSString *p = [d stringByAppendingPathComponent:name];
+        if ([fm fileExistsAtPath:p]) return p;
+    }
+    return nil;
+}
+
+static int ts_send_all(int fd, const void *buf, size_t len)
+{
+    const char *p = (const char *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t n = send(fd, p + off, len - off, 0);
+        if (n <= 0) return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+static void ts_http_reply(int fd, NSString *body)
+{
+    NSData *d = [body dataUsingEncoding:NSUTF8StringEncoding];
+    if (!d) d = [NSData data];
+    char hdr[512];
+    int hl = snprintf(hdr, sizeof(hdr),
+                      "HTTP/1.1 200 OK\r\n"
+                      "Content-Type: text/plain; charset=utf-8\r\n"
+                      "Content-Length: %lu\r\n"
+                      "Cache-Control: no-store\r\n"
+                      "Access-Control-Allow-Origin: *\r\n"
+                      "Connection: close\r\n\r\n",
+                      (unsigned long)d.length);
+    ts_send_all(fd, hdr, (size_t)hl);
+    if (d.length > 0) ts_send_all(fd, d.bytes, d.length);
+}
+
+static NSString *ts_url_decode(NSString *s)
+{
+    if (s.length == 0) return @"";
+    NSMutableString *out = [NSMutableString string];
+    const char *c = s.UTF8String;
+    if (!c) return s;
+    size_t len = strlen(c);
+    for (size_t i = 0; i < len; i++) {
+        if (c[i] == '%' && i + 2 < len) {
+            char hex[3] = {c[i + 1], c[i + 2], 0};
+            unsigned int v = 0;
+            if (sscanf(hex, "%2x", &v) == 1) {
+                [out appendFormat:@"%c", (char)v];
+                i += 2;
+                continue;
+            }
+        }
+        if (c[i] == '+') {
+            [out appendString:@" "];
+            continue;
+        }
+        [out appendFormat:@"%c", c[i]];
+    }
+    return out;
+}
+
+static NSString *ts_status_text(void)
+{
+    NSString *ip = ts_wifi_ip();
+    return [NSString stringWithFormat:
+            @"TIMESYNC " TS_API_VER @"\nport=%d\nip=%@\nhelper=%@\nlast_install=%@\n\n"
+            @"API:\n"
+            @"  GET  /ping\n"
+            @"  GET  /sync\n"
+            @"  GET  /install?name=<ipa文件名>\n"
+            @"  GET  /install?path=<ipa绝对路径>\n"
+            @"  POST /install   (body=ipa)\n",
+            TS_HTTP_PORT,
+            ip.length ? ip : @"?",
+            ts_helper_path(),
+            ts_last_install ?: @"(none)"];
+}
+
+static void ts_http_handle(int fd)
+{
+    struct timeval tv;
+    tv.tv_sec = 180;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    NSMutableData *buf = [NSMutableData data];
+    char chunk[8192];
+    NSData *sep = [@"\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger headerEnd = (NSUInteger)NSNotFound;
+    while (buf.length < 65536) {
+        NSRange r = [buf rangeOfData:sep options:0 range:NSMakeRange(0, buf.length)];
+        if (r.location != NSNotFound) {
+            headerEnd = r.location + sep.length;
+            break;
+        }
+        ssize_t n = recv(fd, chunk, sizeof(chunk), 0);
+        if (n <= 0) return;
+        [buf appendBytes:chunk length:(NSUInteger)n];
+    }
+    if (headerEnd == (NSUInteger)NSNotFound) {
+        ts_http_reply(fd, @"FAIL bad request\n");
+        return;
+    }
+
+    NSString *headStr = [[NSString alloc] initWithData:[buf subdataWithRange:NSMakeRange(0, headerEnd)]
+                                              encoding:NSUTF8StringEncoding];
+    if (!headStr) headStr = @"";
+    NSArray *lines = [headStr componentsSeparatedByString:@"\r\n"];
+    NSString *first = lines.count ? lines[0] : @"";
+    NSArray *parts = [first componentsSeparatedByString:@" "];
+    NSString *method = parts.count > 0 ? parts[0] : @"";
+    NSString *target = parts.count > 1 ? parts[1] : @"/";
+    NSString *path = target;
+    NSString *query = @"";
+    NSRange qr = [target rangeOfString:@"?"];
+    if (qr.location != NSNotFound) {
+        path = [target substringToIndex:qr.location];
+        query = [target substringFromIndex:qr.location + 1];
+    }
+
+    long long contentLen = 0;
+    BOOL expect100 = NO;
+    for (NSString *ln in lines) {
+        NSString *low = [ln lowercaseString];
+        if ([low hasPrefix:@"content-length:"]) {
+            contentLen = [[ln substringFromIndex:15] longLongValue];
+        } else if ([low hasPrefix:@"expect:"] && [low rangeOfString:@"100-continue"].location != NSNotFound) {
+            expect100 = YES;
+        }
+    }
+    if (expect100) ts_send_all(fd, "HTTP/1.1 100 Continue\r\n\r\n", 25);
+
+    NSString *qPath = nil;
+    NSString *qName = nil;
+    for (NSString *kv in [query componentsSeparatedByString:@"&"]) {
+        NSRange eq = [kv rangeOfString:@"="];
+        if (eq.location == NSNotFound) continue;
+        NSString *k = [kv substringToIndex:eq.location];
+        NSString *v = ts_url_decode([kv substringFromIndex:eq.location + 1]);
+        if ([k isEqualToString:@"path"]) qPath = v;
+        else if ([k isEqualToString:@"name"]) qName = v;
+    }
+
+    if ([method isEqualToString:@"POST"] && [path isEqualToString:@"/install"]) {
+        if (contentLen <= 0) {
+            ts_http_reply(fd, @"FAIL need Content-Length\n");
+            return;
+        }
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                         [NSString stringWithFormat:@"ts_upload_%d.ipa", (int)time(NULL)]];
+        FILE *fp = fopen(tmp.UTF8String, "wb");
+        if (!fp) {
+            ts_http_reply(fd, @"FAIL open tmp\n");
+            return;
+        }
+        long long already = 0;
+        if (buf.length > headerEnd) {
+            NSData *pre = [buf subdataWithRange:NSMakeRange(headerEnd, buf.length - headerEnd)];
+            fwrite(pre.bytes, 1, pre.length, fp);
+            already = (long long)pre.length;
+        }
+        long long remain = contentLen - already;
+        char wbuf[65536];
+        while (remain > 0) {
+            long long want = remain < (long long)sizeof(wbuf) ? remain : (long long)sizeof(wbuf);
+            ssize_t n = recv(fd, wbuf, (size_t)want, 0);
+            if (n <= 0) break;
+            fwrite(wbuf, 1, (size_t)n, fp);
+            remain -= (long long)n;
+        }
+        fclose(fp);
+        if (remain > 0) {
+            [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+            ts_http_reply(fd, [NSString stringWithFormat:@"FAIL upload incomplete remain=%lld\n", remain]);
+            return;
+        }
+        NSString *res = ts_install_ipa(tmp);
+        if ([res hasPrefix:@"OK"]) [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+        ts_http_reply(fd, [res stringByAppendingString:@"\n"]);
+        return;
+    }
+
+    if ([path isEqualToString:@"/install"]) {
+        NSString *ipa = nil;
+        if (qPath.length) ipa = qPath;
+        else if (qName.length) ipa = ts_find_ipa(qName);
+        if (!ipa) {
+            ts_http_reply(fd, @"FAIL missing path/name or file not found\n");
+            return;
+        }
+        ts_http_reply(fd, [ts_install_ipa(ipa) stringByAppendingString:@"\n"]);
+        return;
+    }
+
+    if ([path isEqualToString:@"/sync"] || [path isEqualToString:@"/timesync"]) {
+        id app = [UIApplication sharedApplication].delegate;
+        SEL sel = NSSelectorFromString(@"syncNow:");
+        if ([app respondsToSelector:sel]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [app performSelector:sel withObject:nil];
+#pragma clang diagnostic pop
+        }
+        ts_http_reply(fd, @"OK sync started\n");
+        return;
+    }
+
+    ts_http_reply(fd, ts_status_text());
+}
+
+static void ts_start_http_server(void)
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        int srv = socket(AF_INET, SOCK_STREAM, 0);
+        if (srv < 0) {
+            NSLog(@"[tsapi] socket failed");
+            return;
+        }
+        int on = 1;
+        setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET;
+        a.sin_port = htons(TS_HTTP_PORT);
+        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        if (bind(srv, (struct sockaddr *)&a, sizeof(a)) != 0) {
+            NSLog(@"[tsapi] bind %d failed errno=%d", TS_HTTP_PORT, errno);
+            close(srv);
+            return;
+        }
+        if (listen(srv, 16) != 0) {
+            NSLog(@"[tsapi] listen failed errno=%d", errno);
+            close(srv);
+            return;
+        }
+        NSLog(@"[tsapi] listening on %d", TS_HTTP_PORT);
+        while (1) {
+            int c = accept(srv, NULL, NULL);
+            if (c < 0) {
+                usleep(200000);
+                continue;
+            }
+            ts_http_handle(c);
+            close(c);
+        }
+    });
+}
+
 @interface AppDelegate : UIResponder <UIApplicationDelegate, CLLocationManagerDelegate>
 @property (strong, nonatomic) UIWindow *window;
 @property (strong, nonatomic) UILabel *nowLabel;
@@ -225,6 +615,11 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
 @property (strong, nonatomic) UITextField *serverField;
 @property (strong, nonatomic) UIButton *syncButton;
 @property (strong, nonatomic) NSTimer *timer;
+@property (strong, nonatomic) UILabel *apiLabel;
+@property (assign, nonatomic) UIBackgroundTaskIdentifier bgTask;
+- (NSString *)apiText;
+- (void)refreshApiLabel;
+- (void)keepAlive;
 @property (strong, nonatomic) CLLocationManager *locationManager;
 @property (assign, nonatomic) BOOL syncing;
 @end
@@ -279,6 +674,11 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     [self buildUIInView:vc.view];
     [self startBootAutoRefresh];
     [self refreshNow];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(refreshApiLabel)
+                                                 name:@"tsapi_install"
+                                               object:nil];
+    ts_start_http_server();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(fromLocation ? 0.1 : 0.5) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [self syncNow:nil];
     });
@@ -300,11 +700,36 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
 {
     [self startBootAutoRefresh];
     [self refreshNow];
+    [self refreshApiLabel];
     if (!self.syncing) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self syncNow:nil];
         });
     }
+}
+
+// 后台续命：让 8767 安装接口在 App 被切后台后仍然可用
+- (void)keepAlive
+{
+    UIApplication *app = [UIApplication sharedApplication];
+    self.bgTask = [app beginBackgroundTaskWithExpirationHandler:^{
+        if (self.bgTask != UIBackgroundTaskInvalid) {
+            [app endBackgroundTask:self.bgTask];
+            self.bgTask = UIBackgroundTaskInvalid;
+        }
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.bgTask != UIBackgroundTaskInvalid) {
+            [app endBackgroundTask:self.bgTask];
+            self.bgTask = UIBackgroundTaskInvalid;
+        }
+        [self keepAlive];
+    });
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application
+{
+    [self keepAlive];
 }
 
 - (void)buildUIInView:(UIView *)view
@@ -377,6 +802,32 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     foot.numberOfLines = 0;
     foot.textAlignment = NSTextAlignmentCenter;
     [view addSubview:foot];
+    y += 84;
+
+    self.apiLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 76)];
+    self.apiLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    self.apiLabel.font = [UIFont systemFontOfSize:12];
+    self.apiLabel.numberOfLines = 0;
+    self.apiLabel.textAlignment = NSTextAlignmentCenter;
+    self.apiLabel.text = [self apiText];
+    [view addSubview:self.apiLabel];
+}
+
+- (NSString *)apiText
+{
+    NSString *ip = ts_wifi_ip();
+    NSString *addr = [NSString stringWithFormat:@"http://%@:%d", ip.length ? ip : @"本机IP", TS_HTTP_PORT];
+    NSString *last = ts_last_install ? [NSString stringWithFormat:@"\n上次安装：%@", ts_last_install] : @"";
+    return [NSString stringWithFormat:
+            @"静默安装接口 " TS_API_VER @"  %@\nPOST %@/install 传 ipa；GET %@/install?name=文件名%@",
+            addr, addr, addr, last];
+}
+
+- (void)refreshApiLabel
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.apiLabel) self.apiLabel.text = [self apiText];
+    });
 }
 
 - (void)refreshNow
