@@ -48,6 +48,75 @@ static void writeMobileBoolAnyHost(const char *domain, const char *key, int valu
     CFRelease(k);
 }
 
+// 读取 mobile 用户的字符串偏好
+static int mobileStringEquals(const char *domain, const char *key, const char *expected)
+{
+    CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFPropertyListRef v = CFPreferencesCopyValue(k, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    int eq = 0;
+    if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
+        CFStringRef s = (CFStringRef)v;
+        CFStringRef e = CFStringCreateWithCString(NULL, expected, kCFStringEncodingUTF8);
+        eq = CFEqual(s, e) ? 1 : 0;
+        CFRelease(e);
+    }
+    if (v) CFRelease(v);
+    CFRelease(d);
+    CFRelease(k);
+    return eq;
+}
+
+static void writeMobileString(const char *domain, const char *key, const char *value, Boolean anyHost)
+{
+    CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFStringRef v = CFStringCreateWithCString(NULL, value, kCFStringEncodingUTF8);
+    CFStringRef user = CFSTR("mobile");
+    CFStringRef host = anyHost ? kCFPreferencesAnyHost : kCFPreferencesCurrentHost;
+    CFPreferencesSetValue(k, v, d, user, host);
+    CFPreferencesSynchronize(d, user, host);
+    CFRelease(v);
+    CFRelease(d);
+    CFRelease(k);
+}
+
+static int mobileLanguagesIsChinese(void)
+{
+    CFStringRef d = CFSTR(".GlobalPreferences");
+    CFStringRef k = CFSTR("AppleLanguages");
+    CFPropertyListRef v = CFPreferencesCopyValue(k, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    int ok = 0;
+    if (v && CFGetTypeID(v) == CFArrayGetTypeID()) {
+        CFArrayRef arr = (CFArrayRef)v;
+        if (CFArrayGetCount(arr) > 0) {
+            CFPropertyListRef first = CFArrayGetValueAtIndex(arr, 0);
+            if (first && CFGetTypeID(first) == CFStringGetTypeID()) {
+                CFStringRef s = (CFStringRef)first;
+                if (CFStringHasPrefix(s, CFSTR("zh-Hans"))) ok = 1;
+            }
+        }
+    }
+    if (v) CFRelease(v);
+    return ok;
+}
+
+static void writeMobileLanguagesChinese(void)
+{
+    CFStringRef d = CFSTR(".GlobalPreferences");
+    CFStringRef k = CFSTR("AppleLanguages");
+    CFStringRef langs[2];
+    langs[0] = CFSTR("zh-Hans-CN");
+    langs[1] = CFSTR("zh-Hans");
+    CFArrayRef arr = CFArrayCreate(NULL, (const void **)langs, 2, &kCFTypeArrayCallBacks);
+    CFStringRef user = CFSTR("mobile");
+    CFPreferencesSetValue(k, arr, d, user, kCFPreferencesCurrentHost);
+    CFPreferencesSynchronize(d, user, kCFPreferencesCurrentHost);
+    CFPreferencesSetValue(k, arr, d, user, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(d, user, kCFPreferencesAnyHost);
+    CFRelease(arr);
+}
+
 // 找到 SpringBoard 进程并结束，触发重新加载（桌面状态栏刷新 24 小时制）
 static int respring(void)
 {
@@ -109,21 +178,30 @@ int main(int argc, char **argv)
         fflush(stdout);
     }
 
-    // 写入 24 小时制（mobile 用户）
+    // 写入 24 小时制、简体中文、地区中国（mobile 用户）
     int was24 = readMobileBool(".GlobalPreferences", "AppleICUForce24HourTime");
+    int langOK = mobileLanguagesIsChinese();
+    int localeOK = mobileStringEquals(".GlobalPreferences", "AppleLocale", "zh_CN");
     writeMobileBool(".GlobalPreferences", "AppleICUForce24HourTime", 1);
     writeMobileBool(".GlobalPreferences", "AppleICUForce12HourTime", 0);
     writeMobileBoolAnyHost(".GlobalPreferences", "AppleICUForce24HourTime", 1);
     writeMobileBoolAnyHost(".GlobalPreferences", "AppleICUForce12HourTime", 0);
     writeMobileBool("com.apple.springboard", "SB24HourTime", 1);
+    if (!langOK) writeMobileLanguagesChinese();
+    if (!localeOK) {
+        writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", false);
+        writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", true);
+    }
+    if (!langOK || !localeOK) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.apple.language.changed"), NULL, NULL, true);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.apple.locale.changed"), NULL, NULL, true);
+    }
 
     int resp = 0;
-    if (!was24 || do_24h) {
+    if (!was24 || !langOK || !localeOK || do_24h) {
         resp = respring();
-        printf("24h=1 respring=%d\n", resp);
-    } else {
-        printf("24h=1 (already)\n");
     }
+    printf("24h=1 lang=%s locale=%s respring=%d\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN", resp);
     fflush(stdout);
     return time_ok ? 0 : 1;
 }
