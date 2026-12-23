@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e49"
+FLOW_VER = "2026-12-23e50"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5047,6 +5047,16 @@ def _mh_cxl_inject(html):
     """在每张卡片尾部插一个微信绿的「取消发送」链接（纯富文本，不建控件）"""
     try:
         _h = str(html or "")
+    except Exception:
+        return html
+    try:
+        if not getattr(_mh_cxl_inject, "_n", 0):
+            _mh_cxl_inject._n = 1
+            _log("cancel inject 首次: len=%d hasKey=%s hasKey2=%s hasCopy=%s" % (
+                len(_h), _MH_CXL_KEY in _h, _MH_CXL_KEY2 in _h, "复制" in _h))
+    except Exception:
+        pass
+    try:
         if not _h or "cancel:" in _h:
             return html
         _key = _MH_CXL_KEY if _MH_CXL_KEY in _h else _MH_CXL_KEY2
