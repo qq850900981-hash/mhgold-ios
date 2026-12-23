@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e17"
+FLOW_VER = "2026-12-23e18"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4744,3 +4744,46 @@ try:
             pass
 except Exception as _e_l2:
     _log("pull lamp err %r" % (_e_l2,))
+
+
+def _mh_cleanup_legacy_cards():
+    """关掉热载入之前留下的旧异常卡（那种没有「知道了」按钮、点也点不掉的）"""
+    try:
+        from PySide6.QtWidgets import QApplication as _QA8, QLabel as _QL8, QPushButton as _QB8
+        _app8 = _QA8.instance()
+        if _app8 is None:
+            return 0
+        _n8 = 0
+        for _w8 in _app8.allWidgets():
+            try:
+                if not _w8.isWindow() or not _w8.isVisible():
+                    continue
+                _hit8 = False
+                for _l8 in _w8.findChildren(_QL8):
+                    if "出货助手异常" in (_l8.text() or ""):
+                        _hit8 = True
+                        break
+                if not _hit8:
+                    continue
+                if _w8.findChildren(_QB8):
+                    continue
+                _w8.hide()
+                _w8.close()
+                _w8.deleteLater()
+                _n8 += 1
+            except Exception:
+                pass
+        if _n8:
+            _log("legacy abn card closed x%d" % _n8)
+        return _n8
+    except Exception as _e8:
+        _log("legacy card cleanup err %r" % (_e8,))
+        return 0
+
+
+try:
+    from PySide6.QtCore import QTimer as _QT8
+    for _ms8 in (200, 1500, 5000, 15000):
+        _QT8.singleShot(_ms8, _mh_cleanup_legacy_cards)
+except Exception as _e_c8:
+    _log("legacy card schedule err %r" % (_e_c8,))
