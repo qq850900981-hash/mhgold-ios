@@ -37,7 +37,7 @@ jobs:
           APP=out/Payload/TimeSync.app
           rm -rf out
           mkdir -p "$APP"
-          CFLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fuse-ld=/usr/lib/llvm-14/bin/ld64.lld -O2"
+          CFLAGS="-target arm64-apple-ios13.0 -isysroot $SDK -fuse-ld=/usr/lib/llvm-14/bin/ld64.lld -Wl,-platform_version,ios,13.0,15.6 -O2"
           clang $CFLAGS -fobjc-arc -framework UIKit -framework Foundation -framework CoreLocation \
             timesync/TimeSync.m -o "$APP/TimeSync"
           clang $CFLAGS -framework CoreFoundation \
