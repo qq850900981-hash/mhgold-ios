@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e44"
+FLOW_VER = "2026-12-23e45"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4973,6 +4973,13 @@ def _mh_add_cancel_btns(self):
             return
     old = [b for b in list(btns) if getattr(b, "_is_cancel", False)]
     _log("取消按钮：spans=%d old=%d" % (len(spans), len(old)))
+    if old:
+        try:
+            _log("取消按钮现状 %s | out可见=%s vp=%s" % (
+                [(b._base_x, b._base_y, b.width(), b.height(), b.isVisible(), b.text()) for b in old],
+                out.isVisible(), (out.viewport().width(), out.viewport().height())))
+        except Exception:
+            pass
     if spans and len(old) == len(spans):
         return
     for b in old:
