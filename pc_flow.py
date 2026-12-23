@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsp4"
+FLOW_VER = "2026-12-24tsp5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6317,42 +6317,51 @@ def _mh_probe_side_nav():
         _log("side nav probe err %r" % (e,))
 
 
-def _mh_probe_side_nav4():
+def _mh_probe_side_nav5():
     try:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
         if app is None:
             return
         ws = app.allWidgets()
-        hits = []
-        texts = 0
+        rows = []
         for _w in ws:
-            t = None
-            try:
-                t = _w.text()
-            except Exception:
-                try:
-                    t = _w.windowTitle()
-                except Exception:
-                    t = None
-            if not t:
+            bk = getattr(_w, "b_lock", None)
+            if bk is None:
                 continue
-            texts += 1
-            if "锁" in str(t):
-                g = _w.geometry()
-                par = None
+            try:
+                title = _w.windowTitle()
+            except Exception:
+                title = "?"
+            info = ["%s title=%r" % (_w.__class__.__name__, title)]
+            for attr in ("b_prev", "b_next", "b_lock"):
+                b = getattr(_w, attr, None)
+                if b is None:
+                    info.append("%s=None" % attr)
+                    continue
                 try:
-                    pw = _w.parentWidget()
-                    par = pw.__class__.__name__ if pw is not None else None
+                    t = b.text()
                 except Exception:
-                    par = "?"
-                hits.append("%s text=%r %dx%d@(%d,%d) hid=%s par=%s" % (
-                    _w.__class__.__name__, str(t)[:12], g.width(), g.height(),
-                    g.x(), g.y(), _w.isHidden(), par))
-        _log("probe4 all=%d withtext=%d hits=%d >>> %s" % (
-            len(ws), texts, len(hits), " ;; ".join(hits[:8])))
+                    t = "-"
+                g = b.geometry()
+                info.append("%s[txt=%r %dx%d@(%d,%d) hid=%s]" % (
+                    attr, t, g.width(), g.height(), g.x(), g.y(), b.isHidden()))
+            side = getattr(_w, "_side", None)
+            if side is None and bk is not None:
+                side = bk.parentWidget()
+            if side is not None:
+                info.append("side=%dx%d" % (side.width(), side.height()))
+                try:
+                    pws = [c for c in side.children() if c.__class__.__name__ in ("QPushButton", "QToolButton")]
+                    info.append("sib_n=%d" % len(pws))
+                except Exception:
+                    pass
+            rows.append(" | ".join(info))
+            if len(rows) >= 3:
+                break
+        _log("probe5 hits=%d >>> %s" % (len(rows), " ;; ".join(rows)))
     except Exception as e:
-        _log("probe4 err %r" % (e,))
+        _log("probe5 err %r" % (e,))
 
 
-_mh_probe_side_nav4()
+_mh_probe_side_nav5()
