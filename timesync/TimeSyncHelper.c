@@ -27,4 +27,5 @@ int main(int argc, char **argv)
     int e = errno;
     printf("uid=%d euid=%d settimeofday=%d errno=%d (%s)\n", getuid(), geteuid(), r, e, strerror(e));
     fflush(stdout);
-    return r == 0 ? 0 : 1;`n}
+    return r == 0 ? 0 : 1;
+}
