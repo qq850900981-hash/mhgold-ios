@@ -4954,7 +4954,8 @@ def _mh_do_cancel(panel, sec=90):
 
 
 def _mh_add_cancel_btns(self):
-    """给出货助手每张能出货的卡片补一个微信绿「取消发送」按钮"""
+    """已停用：卡片按钮反复重建会拖死主线程（e46 曾把 138 窗卡住），保持空实现"""
+    return
     try:
         from PySide6.QtWidgets import QPushButton as _QPB
         from PySide6.QtCore import Qt as _QtC
@@ -5036,6 +5037,11 @@ def _mh_add_cancel_btns(self):
 
 
 def _mh_cancel_btn_install():
+    """已停用（见 _mh_cancel_panic）"""
+    return
+
+
+def _mh_cancel_btn_install_old():
     """出货助手卡片「取消发送」按钮（走 /cancel 让读服务停手并把窗口还回来）"""
     import sys as _sA
     _gp = _sA.modules.get("gold_panel")
@@ -5117,17 +5123,56 @@ def _mh_cancel_btn_install():
         pass
 
 
-try:
-    _mh_cancel_btn_install()
-    _T3 = globals().get("_T")
-    _tm3 = _T3.get("timer") if isinstance(_T3, dict) else None
-    if _tm3 is not None:
+def _mh_cancel_panic():
+    """紧急止血：把各版本 pc_flow 模块里的「取消发送」按钮补丁全换成空壳，
+    恢复被包装的 _btn_anim_start，删掉残留按钮（e46 那版每 40ms 重建按钮会把主线程拖死）"""
+    import sys as _sP
+
+    def _noopP(*a, **k):
+        return None
+
+    _nP = 0
+    for _mP in list(_sP.modules.values()):
+        _dP = getattr(_mP, "__dict__", None)
         try:
-            _tm3.timeout.connect(_mh_cancel_btn_install)
+            if isinstance(_dP, dict) and ("_mh_add_cancel_btns" in _dP
+                                          or "_mh_cancel_btn_install" in _dP):
+                _mP._mh_add_cancel_btns = _noopP
+                _mP._mh_cancel_btn_install = _noopP
+                if "_mh_cancel_btn_install_old" in _dP:
+                    _mP._mh_cancel_btn_install_old = _noopP
+                _nP += 1
         except Exception:
             pass
+    _log("cancel panic: 已停用 %d 个模块的按钮补丁" % _nP)
+    _gpP = _sP.modules.get("gold_panel")
+    _RPP = getattr(_gpP, "RecvPanel", None)
+    if _RPP is not None and hasattr(_RPP, "_mh_rebuild_orig"):
+        try:
+            _RPP._btn_anim_start = _RPP._mh_rebuild_orig
+            _log("cancel panic: _btn_anim_start 已还原")
+        except Exception as _eP1:
+            _log("cancel panic restore err %r" % (_eP1,))
+    try:
+        from PySide6.QtWidgets import QApplication as _QAP
+        _rmP = 0
+        for _wP in _QAP.allWidgets():
+            try:
+                if getattr(_wP, "_is_cancel", False):
+                    _wP.hide()
+                    _wP.deleteLater()
+                    _rmP += 1
+            except Exception:
+                continue
+        _log("cancel panic: 删残留按钮 %d 个" % _rmP)
+    except Exception:
+        pass
+
+
+try:
+    _mh_cancel_panic()
 except Exception as _e_l3:
-    _log("cancel btn err %r" % (_e_l3,))
+    _log("cancel panic err %r" % (_e_l3,))
 
 
 def _mh_abn_silent(text, kind=""):
