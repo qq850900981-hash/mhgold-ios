@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e15"
+FLOW_VER = "2026-12-23e16"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4648,6 +4648,7 @@ def _mh_push_alert(kind, text):
         import threading as _thA
         import json as _jA
         import time as _tA
+        import urllib.parse as _upA
         import urllib.request as _uA
         _nowA = _tA.time()
         if (str(_MH_ALERT_SENT.get("kind") or "") == kind
@@ -4655,16 +4656,14 @@ def _mh_push_alert(kind, text):
             return
         _MH_ALERT_SENT["ts"] = _nowA
         _MH_ALERT_SENT["kind"] = kind
-        _body = _jA.dumps({"who": "胡萝卜🥕", "wxid": "huoluobu1236", "group": "",
-                           "text": "【出货助手异常】%s\n%s\n%s" % (kind, text,
-                                                                _tA.strftime("%m-%d %H:%M"))},
-                          ensure_ascii=False).encode("utf-8")
+        _body = _upA.urlencode({"who": "胡萝卜🥕", "wxid": "huoluobu1236", "group": "",
+                                "text": "【出货助手异常】%s\n%s\n%s" % (
+                                    kind, text, _tA.strftime("%m-%d %H:%M"))}).encode("utf-8")
 
         def _go():
             try:
-                _rq = _uA.Request("http://127.0.0.1:19520/openchat", data=_body,
-                                  headers={"Content-Type": "application/json"})
-                _rsp = _uA.urlopen(_rq, timeout=25).read().decode("utf-8", "ignore")
+                _rq = _uA.Request("http://127.0.0.1:19520/openchat", data=_body)
+                _rsp = _uA.urlopen(_rq, timeout=120).read().decode("utf-8", "ignore")
                 _log("alert wx: %s" % (_rsp or "")[:140])
             except Exception as _eA:
                 _log("alert wx err %r" % (_eA,))
