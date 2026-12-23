@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts10"
+FLOW_VER = "2026-12-24ts11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5901,11 +5901,12 @@ def _ts_open(w):
     fails = {}
     syncs = {}
     pending = {}
+    queued = {}
     loading = {"done": True, "running": False}
     pending_anom = [False]
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
     for num, note, host, port in devs:
-        base = "%s 号  {TIME}  %s  %s" % (num, note or "-", host)
+        base = "%3s 号  {TIME}  %s  %s" % (num, note or "-", host)
         cb = QCheckBox(base.replace("{TIME}", "手机 --"))
         cb.setChecked(False)
         cb.setProperty("mh_host", host)
@@ -5947,6 +5948,9 @@ def _ts_open(w):
             if host in pending:
                 timestr = "手机 读取中…"
                 anom = False
+            elif host in queued:
+                timestr = "手机 排队中…"
+                anom = False
             elif ep is None:
                 timestr = "手机 读取失败" if host in fails else "手机 --"
                 anom = False
@@ -5980,10 +5984,12 @@ def _ts_open(w):
             return
         if host in times or host in fails:
             return
-        pending[host] = True
+        queued[host] = True
 
         def _job():
             try:
+                queued.pop(host, None)
+                pending[host] = True
                 ep = _ts_phone_epoch(host, port, timeout=3.0)
                 if ep is None:
                     fails[host] = True
@@ -6003,11 +6009,13 @@ def _ts_open(w):
                 fails[host] = True
             finally:
                 pending.pop(host, None)
+                queued.pop(host, None)
 
         try:
             pool.submit(_job)
         except Exception:
             pending.pop(host, None)
+            queued.pop(host, None)
 
     def _reload_selected():
         sel = [c for c in boxes if c.isChecked()]
@@ -6016,6 +6024,7 @@ def _ts_open(w):
             times.pop(host, None)
             fails.pop(host, None)
             syncs.pop(host, None)
+            queued.pop(host, None)
         for cb in sel:
             _queue_one(cb.property("mh_num"), cb.property("mh_host"),
                        cb.property("mh_port"))
@@ -6052,6 +6061,7 @@ def _ts_open(w):
             times.pop(host, None)
             fails.pop(host, None)
             syncs.pop(host, None)
+            queued.pop(host, None)
         _update_boxes()
 
     for cb in boxes:
