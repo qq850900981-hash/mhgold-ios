@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e6"
+FLOW_VER = "2026-12-23e7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1990,46 +1990,21 @@ try:
             _gold = getattr(_w, "b_gold", None)
             _ip = getattr(_w, "b_ip", None)
             _lay = _side.layout()
-            # 侧栏布局空间不够，34 高的三个圆按钮被排成 32 的步进互相压叠。
-            # 直接把它们从布局里摘出来自己贴底定位，间距固定 38（34 + 4）。
+            # 侧栏布局只肯给这三个圆按钮 30 的高度，按 34 画就会上下各压 2px 粘在一起。
+            # 所以统一画成 30（比其它按钮小 4px），正好留 2px 间距，且不改动布局本身。
             for _b in (_home, _gold, _ip):
                 if _b is None:
                     continue
                 try:
-                    if _b.minimumWidth() != 34 or _b.minimumHeight() != 34:
-                        _b.setFixedSize(34, 34)
+                    if _b.minimumWidth() != 30 or _b.minimumHeight() != 30:
+                        _b.setFixedSize(30, 30)
                 except Exception:
                     pass
+            if _lay is not None:
                 try:
-                    if _lay is not None and _lay.indexOf(_b) >= 0:
-                        _lay.removeWidget(_b)
+                    _lay.invalidate()
                 except Exception:
                     pass
-                try:
-                    if _b.parentWidget() is not _side:
-                        _b.setParent(_side)
-                    _b.show()
-                    _b.raise_()
-                except Exception:
-                    pass
-            try:
-                _x = max(0, (_side.width() - 34) // 2)
-                _y3 = max(0, _side.height() - 34 - 15)
-                _y2 = max(0, _y3 - 38)
-                _y1 = max(0, _y2 - 38)
-                _moved = False
-                for _b, _yy in ((_home, _y1), (_gold, _y2), (_ip, _y3)):
-                    if _b is None:
-                        continue
-                    if _b.x() != _x or _b.y() != _yy:
-                        _b.move(_x, _yy)
-                        _moved = True
-                if _moved:
-                    with open(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\side_dbg.txt", "a", encoding="utf-8") as _f:
-                        _f.write("stack placed x=%d y=%d,%d,%d side=%dx%d\n" % (
-                            _x, _y1, _y2, _y3, _side.width(), _side.height()))
-            except Exception as _e7:
-                _log("side stack place err %r" % (_e7,))
     _mh_fix_side_stack()
     _T2 = globals().get("_T")
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
