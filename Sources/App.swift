@@ -604,10 +604,14 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
     private let defaults = UserDefaults.standard
     private var seen: Set<String> = []
     private var cfgOn = false
+    private var cfgLinkOn = true
     private var cfgUrls: [String] = []
     private var cfgDev = ""
     private var cfgTk = ""
-    private var cfgVer = "1.1.54"
+    private var cfgVer = "1.1.55"
+    private var linkBadSince: TimeInterval = 0
+    private var linkBadNotified = false
+    private var linkLastNotify: TimeInterval = 0
 
     private var timer: Timer?
     private var inBg = false
@@ -640,14 +644,15 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
                 self.cfgUrls = (d["urls"] as? [String]) ?? []
                 self.cfgDev = (d["dev"] as? String) ?? ""
                 self.cfgTk = (d["tk"] as? String) ?? ""
+                self.cfgLinkOn = (d["linkOn"] as? Bool) ?? true
                 if let v = d["ver"] as? String, !v.isEmpty { self.cfgVer = v }
                 if let sk = d["seen"] as? [String], !sk.isEmpty {
                     for k in sk { self.seen.insert(k) }
                     self.saveSeen()
                     self.defaults.set(true, forKey: "ral_native_baseline")
                 }
-                if self.cfgOn && self.inBg { self.startTimer() }
-                if !self.cfgOn { self.stopTimer() }
+                if (self.cfgOn || self.cfgLinkOn) && self.inBg { self.startTimer() }
+                if !self.cfgOn && !self.cfgLinkOn { self.stopTimer() }
             } else if op == "ask" {
                 self.askPermission()
             } else if op == "test" {
@@ -674,7 +679,7 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
     @objc private func onEnterBackground() {
         inBg = true
         startKeepAlive()
-        if cfgOn { startTimer() }
+        if cfgOn || cfgLinkOn { startTimer() }
     }
 
     @objc private func onEnterForeground() {
@@ -750,7 +755,7 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
     // ---------- 轮询 /rcv ----------
 
     private func poll() {
-        if polling || !cfgOn || cfgUrls.isEmpty { return }
+        if polling || (!cfgOn && !cfgLinkOn) || cfgUrls.isEmpty { return }
         polling = true
         let dev = cfgDev.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
         let ver = cfgVer.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
@@ -819,6 +824,7 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func handle(_ j: [String: Any]) {
+        checkLink(j["link"] as? [String: Any])
         guard let items = j["items"] as? [[String: Any]] else { return }
         if !defaults.bool(forKey: "ral_native_baseline") {
             /* 首次拉取只做基线，历史命中不重复弹 */
@@ -836,6 +842,47 @@ final class RalNotify: NSObject, UNUserNotificationCenterDelegate {
         for it in fresh { seen.insert(itemKey(it)) }
         saveSeen()
         postFresh(fresh)
+    }
+
+    // ---------- 链路断了提醒：读群 / 比对停了、读发服务断了，推一条 ----------
+
+    private func checkLink(_ lk: [String: Any]?) {
+        guard cfgLinkOn, let lk = lk else { return }
+        let now = Date().timeIntervalSince1970
+        let read = (lk["read"] as? NSNumber)?.doubleValue ?? -1
+        let match = (lk["match"] as? NSNumber)?.doubleValue ?? -1
+        let p20 = (lk["p20"] as? NSNumber)?.boolValue ?? true
+        let p30 = (lk["p30"] as? NSNumber)?.boolValue ?? true
+        var bad: [String] = []
+        if read < 0 || read > 120 { bad.append("读群") }
+        if match < 0 || match > 600 { bad.append("比对") }
+        if !p20 { bad.append("读服务") }
+        if !p30 { bad.append("发服务") }
+        if bad.isEmpty {
+            linkBadSince = 0
+            linkBadNotified = false
+            return
+        }
+        if linkBadSince == 0 { linkBadSince = now }
+        /* 连续异常超过 40 秒才报，躲开一次抖动 */
+        if now - linkBadSince < 40 { return }
+        if linkBadNotified && now - linkLastNotify < 900 { return }
+        linkBadNotified = true
+        linkLastNotify = now
+        postLinkAlert(bad)
+    }
+
+    private func postLinkAlert(_ bad: [String]) {
+        let content = UNMutableNotificationContent()
+        content.title = "收货链路断了 · " + bad.joined(separator: " / ")
+        content.body = "电脑那边这一环停了，手机收不到新货，去电脑上看看"
+        content.sound = .default
+        content.threadIdentifier = "ral_link"
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .timeSensitive
+        }
+        let req = UNNotificationRequest(identifier: "ral_link_" + bad.joined(separator: "_"), content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 
     // ---------- 本地通知（状态栏横幅 + 锁屏显示） ----------

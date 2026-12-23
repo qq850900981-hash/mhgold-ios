@@ -1,10 +1,11 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.54';
+var WEB_VER = '1.1.55';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
   on: localStorage.getItem('mg_ralon') !== '0',
+  linkNotify: localStorage.getItem('mg_rallink') !== '0',
   seen: {}, items: [], ts: 0, timer: 0, unread: 0, err: '', first: true, lastOk: 0
 };
 
@@ -1620,6 +1621,7 @@ function viewMe() {
   h += '</div>';
   h += '<div class="group">';
   h += '<div class="row"><span class="k">通知</span><span class="v" style="flex:1;text-align:right;font-size:13px">后台状态栏 + 锁屏提醒</span>' + ralSwHtml(RAL.notify) + '</div>';
+  h += '<div class="row"><span class="k">链路断了提醒</span><span class="v" style="flex:1;text-align:right;font-size:13px">读群/比对停了会推通知</span>' + ralSwHtml(RAL.linkNotify, 'ral-link', 'cfgRalLink', 'data-rallink') + '</div>';
   h += '</div>';
   h += '<button class="btn ghost" id="cfgRalTest">测试提醒</button>';
   h += '<button class="btn ghost" id="cfgSyncRules">立即同步收货规则</button>';
@@ -4355,6 +4357,25 @@ function ralPcAge() {
   if (m < 60) return '电脑' + m + '分钟前拉取';
   return '电脑' + Math.round(m / 60) + '小时前拉取';
 }
+function ralAge(s) {
+  s = Number(s);
+  if (!(s >= 0)) return '无';
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.round(s / 60) + '分';
+  return Math.round(s / 3600) + '时';
+}
+/* 链路四灯：读群 / 读服务 / 发服务 / 比对 */
+function ralLinkHtml() {
+  var d = RAL.link;
+  if (!d) return '';
+  var r = Number(d.read), m = Number(d.match);
+  return '<div class="ral-lk">' +
+    '<b class="' + (r >= 0 && r <= 60 ? 'g' : (r >= 0 && r <= 120 ? 'w' : 'r')) + '">读群 ' + ralAge(r) + '</b>' +
+    '<b class="' + (d.p20 ? 'g' : 'r') + '">读服务 ' + (d.p20 ? '通' : '断') + '</b>' +
+    '<b class="' + (d.p30 ? 'g' : 'r') + '">发服务 ' + (d.p30 ? '通' : '断') + '</b>' +
+    '<b class="' + (m >= 0 && m <= 300 ? 'g' : (m >= 0 && m <= 600 ? 'w' : 'r')) + '">比对 ' + ralAge(m) + '</b>' +
+    '</div>';
+}
 function ralNorm(u) {
   u = String(u || '').trim().replace(/\/+$/, '');
   if (!u) return '';
@@ -4459,6 +4480,7 @@ function ralFetch(manual, idx) {
         RAL.sentMb = _mb;
       }
       RAL.ts = (j && j.ts) || 0;
+      RAL.link = (j && j.link) || null;
       var fresh = [];
       if (RAL.first) {
         items.forEach(function (it) { RAL.seen[ralKey(it)] = 1; });
@@ -4607,7 +4629,7 @@ function ralNativeCfg(force) {
   if (!ralNativeMode()) return;
   var seen = Object.keys(RAL.seen || {});
   var urls = ralCandidates();
-  var sig = [RAL.on ? 1 : 0, RAL.notify ? 1 : 0, urls.join(','), ralDev(), seen.length].join('|');
+  var sig = [RAL.on ? 1 : 0, RAL.notify ? 1 : 0, RAL.linkNotify ? 1 : 0, urls.join(','), ralDev(), seen.length].join('|');
   if (!force && sig === RAL._natSig) return;
   RAL._natSig = sig;
   ralNativeSend('cfg', {
@@ -4617,6 +4639,7 @@ function ralNativeCfg(force) {
     dev: ralDev(),
     tk: RAL_TK,
     ver: WEB_VER,
+    linkOn: !!RAL.linkNotify,
     seen: seen
   });
 }
@@ -4844,6 +4867,7 @@ function ralBlock() {
   var its = _in.slice(0, 200);
   var h = '<div class="ral-card"><div class="ral-hd"><span>实时收货提醒</span>' +
     '<span class="ral-st">' + esc(ralStatus()) + (ralPcAge() ? ' · ' + esc(ralPcAge()) : '') + ' · 共 ' + _in.length + ' 条</span></div>';
+  h += ralLinkHtml();
   if (!its.length) {
     h += '<div class="ral-empty">还没有命中，蹲着就行</div></div>';
     return h;
@@ -5237,9 +5261,21 @@ document.addEventListener('click', function (ev) {
   }
 }, true);
 /* 设置页「通知」开关：后台状态栏通知 + 锁屏通知 */
-function ralSwHtml(on) {
-  return '<button class="mh-sw' + (on ? ' on' : '') + '" id="cfgRalNotify" data-ralnotify="1" type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"><i></i></button>';
+function ralSwHtml(on, cls, id, attr) {
+  return '<button class="mh-sw' + (on ? ' on' : '') + (cls ? ' ' + cls : '') + '" id="' + (id || 'cfgRalNotify') + '" ' + (attr || 'data-ralnotify') + '="1" type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"><i></i></button>';
 }
+document.addEventListener('click', function (ev) {
+  var t = ev.target;
+  var sw = (t && t.closest) ? t.closest('[data-rallink]') : null;
+  if (!sw) return;
+  RAL.linkNotify = !RAL.linkNotify;
+  try { localStorage.setItem('mg_rallink', RAL.linkNotify ? '1' : '0'); } catch (e) {}
+  sw.classList.toggle('on', RAL.linkNotify);
+  sw.setAttribute('aria-checked', RAL.linkNotify ? 'true' : 'false');
+  ralNativeCfg(true);
+  if (RAL.linkNotify) ralNativeAsk();
+  toast(RAL.linkNotify ? '链路断了会推提醒' : '链路断了提醒已关');
+}, true);
 document.addEventListener('click', function (ev) {
   var t = ev.target;
   var sw = (t && t.closest) ? t.closest('[data-ralnotify]') : null;
