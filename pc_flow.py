@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e48"
+FLOW_VER = "2026-12-23e49"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5134,6 +5134,19 @@ def _mh_cancel_btn_install():
         _RP._mh_cxl_ver = _verA
         _gp._mh_cancelver = _verA
         _log("cancel link installed ver=%s" % _verA)
+        # 已显示的结果区立刻按新 HTML 重画一次，让「取消发送」马上出现
+        try:
+            from PySide6.QtWidgets import QApplication as _QAi
+            from PySide6.QtCore import QTimer as _QTi
+            for _wi in _QAi.allWidgets():
+                try:
+                    if isinstance(_wi, _RP) and hasattr(_wi, "_render"):
+                        _QTi.singleShot(80, lambda _w=_wi: _w._render(
+                            getattr(_w, "_blocks_data", []), getattr(_w, "_head_text", "")))
+                except Exception:
+                    continue
+        except Exception:
+            pass
     except Exception as _eA2:
         _log("cancel link install err %r" % (_eA2,))
 
