@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg5"
+FLOW_VER = "2026-12-24tsg6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6572,3 +6572,73 @@ def _mh_test_global_nums():
 
 
 _mh_test_global_nums()
+
+# ==== 大屏画面控件探针（一次性，只为定位画面载体的类型与尺寸）====
+_TSV_DONE = [False]
+
+
+def _mh_probe_live_view():
+    if _TSV_DONE[0]:
+        return
+    try:
+        from PySide6.QtWidgets import QApplication as _QV
+        from PySide6.QtWidgets import QWidget as _QW
+    except Exception:
+        return
+    try:
+        app = _QV.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            if no in ("?", "", None):
+                continue
+            c = w.centralWidget()
+            if c is None:
+                continue
+            parts = []
+
+            def _walk(x, d):
+                try:
+                    kids = x.children()
+                except Exception:
+                    return
+                for ch in kids:
+                    if not isinstance(ch, _QW):
+                        continue
+                    info = ch.__class__.__name__
+                    pm = getattr(ch, "pixmap", None)
+                    if callable(pm):
+                        try:
+                            p = pm()
+                            if p is not None and not p.isNull():
+                                info += "(pm=%dx%d)" % (p.width(), p.height())
+                        except Exception:
+                            pass
+                    parts.append("%d:%s %dx%d" % (d, info, ch.width(), ch.height()))
+                    if d < 2:
+                        _walk(ch, d + 1)
+            _walk(c, 0)
+            rows.append("dev=%s cen=%s | %s" % (no, c.__class__.__name__, " ; ".join(parts[:10])))
+            if len(rows) >= 4:
+                break
+        if rows:
+            _TSV_DONE[0] = True
+            _log("liveview probe >>> " + " ;; ".join(rows))
+    except Exception:
+        pass
+
+
+try:
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        _tm2.timeout.connect(_mh_probe_live_view)
+except Exception:
+    pass
