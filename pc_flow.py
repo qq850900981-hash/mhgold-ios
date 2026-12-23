@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh7"
+FLOW_VER = "2026-12-24tsh8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6385,7 +6385,7 @@ def _mh_side_nav_fix():
             return 0
         done = 0
         first = None
-        for w in app.allWidgets():
+        for w in app.topLevelWidgets():
             if w.__class__.__name__ != "LiveWindow":
                 continue
             lock = getattr(w, "b_lock", None)
@@ -7434,5 +7434,107 @@ try:
         _mh_remove_role_overlay()
     except Exception:
         pass
+except Exception:
+    pass
+
+
+# ============ 恢复侧栏「上一台 / 下一台」箭头（GUI 线程，轻量遍历顶层窗口） ============
+def _mh_nav_arrows_fix():
+    try:
+        import sys as _sna
+        from PySide6.QtCore import QObject as _QOna, Slot as _SLna, Qt as _Qtna, QMetaObject as _QMna, QTimer as _QTna
+        from PySide6.QtWidgets import QApplication as _QAa
+        app = _QAa.instance()
+        if app is None:
+            return
+        _u = _sna.modules.get("ui_tweak")
+
+        class _BN(_QOna):
+            @_SLna()
+            def run(self):
+                try:
+                    _u._log("nav arrows fix in gui thread")
+
+                    def _apply_nav():
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            lock = getattr(w, "b_lock", None)
+                            if lock is None:
+                                continue
+                            prev = getattr(w, "b_prev", None)
+                            nxt = getattr(w, "b_next", None)
+                            if prev is None or nxt is None:
+                                continue
+                            side = getattr(w, "_side", None) or lock.parentWidget()
+                            if side is None:
+                                continue
+                            try:
+                                lay = side.layout()
+                                if lay is not None:
+                                    for b in (prev, nxt):
+                                        if lay.indexOf(b) >= 0:
+                                            lay.removeWidget(b)
+                            except Exception:
+                                pass
+                            g = lock.geometry()
+                            h = g.height() if g.height() > 10 else 28
+                            y = g.y()
+                            wd = 24
+                            for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                                   (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                                try:
+                                    if b.parentWidget() is not side:
+                                        b.setParent(side)
+                                    if b.width() != wd or b.height() != h:
+                                        b.setFixedSize(wd, h)
+                                    if b.text() != txt:
+                                        b.setText(txt)
+                                    if b.toolTip() != tip:
+                                        b.setToolTip(tip)
+                                    cur = b.geometry()
+                                    if cur.x() != x or cur.y() != y:
+                                        b.setGeometry(x, y, wd, h)
+                                    if b.isHidden():
+                                        b.show()
+                                    b.raise_()
+                                except Exception:
+                                    pass
+                            n += 1
+                        return n
+
+                    try:
+                        cnt = _apply_nav()
+                        _u._log("nav arrows applied n=%d" % cnt)
+                    except Exception as _e:
+                        _u._log("nav arrows apply err %r" % (_e,))
+                    if getattr(self, "_nt", None) is None:
+                        nt = _QTna(app)
+                        nt.setInterval(1200)
+                        nt.timeout.connect(lambda: _apply_nav())
+                        nt.start()
+                        self._nt = nt
+                        _u.__dict__["_mh_nav_timer"] = nt
+                except Exception as _e:
+                    try:
+                        _u._log("nav arrows run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bn = _BN()
+        bn.moveToThread(app.thread())
+        _u.__dict__["_mh_nav_bridge"] = bn
+        _QMna.invokeMethod(bn, "run", _Qtna.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s4
+            _s4.modules["ui_tweak"]._log("nav arrows bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_nav_arrows_fix()
 except Exception:
     pass
