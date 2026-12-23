@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsp3"
+FLOW_VER = "2026-12-24tsp4"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6317,56 +6317,42 @@ def _mh_probe_side_nav():
         _log("side nav probe err %r" % (e,))
 
 
-def _mh_probe_side_nav3():
+def _mh_probe_side_nav4():
     try:
-        from PySide6.QtWidgets import QApplication, QPushButton
+        from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
         if app is None:
             return
-        found = None
-        for _w in app.allWidgets():
-            if not isinstance(_w, QPushButton):
-                continue
+        ws = app.allWidgets()
+        hits = []
+        texts = 0
+        for _w in ws:
+            t = None
             try:
-                if _w.text().strip() != "锁":
-                    continue
+                t = _w.text()
             except Exception:
+                try:
+                    t = _w.windowTitle()
+                except Exception:
+                    t = None
+            if not t:
                 continue
-            found = _w
-            break
-        if found is None:
-            _log("probe3: no lock button")
-            return
-        side = found.parentWidget()
-        lay = side.layout() if side is not None else None
-        inlay = []
-        if lay is not None:
-            for i in range(lay.count()):
-                it = lay.itemAt(i)
-                cw = it.widget() if it is not None else None
-                if cw is not None:
-                    inlay.append(cw)
-        _log("probe3 side=%s size=%dx%d lay=%s count=%s lock_geo=%dx%d@(%d,%d)" % (
-            side.__class__.__name__ if side else None,
-            side.width() if side else -1, side.height() if side else -1,
-            lay.__class__.__name__ if lay else None,
-            lay.count() if lay else -1,
-            found.width(), found.height(), found.x(), found.y()))
-        rows = []
-        for _c in (side.children() if side is not None else []):
-            if not isinstance(_c, QPushButton):
-                continue
-            try:
-                t = _c.text()
-            except Exception:
-                t = "-"
-            g = _c.geometry()
-            rows.append("[%r %dx%d@(%d,%d) hid=%s inlay=%s obj=%s]" % (
-                t, g.width(), g.height(), g.x(), g.y(), _c.isHidden(),
-                _c in inlay, _c.objectName()))
-        _log("probe3 buttons n=%d >>> %s" % (len(rows), " ".join(rows)))
+            texts += 1
+            if "锁" in str(t):
+                g = _w.geometry()
+                par = None
+                try:
+                    pw = _w.parentWidget()
+                    par = pw.__class__.__name__ if pw is not None else None
+                except Exception:
+                    par = "?"
+                hits.append("%s text=%r %dx%d@(%d,%d) hid=%s par=%s" % (
+                    _w.__class__.__name__, str(t)[:12], g.width(), g.height(),
+                    g.x(), g.y(), _w.isHidden(), par))
+        _log("probe4 all=%d withtext=%d hits=%d >>> %s" % (
+            len(ws), texts, len(hits), " ;; ".join(hits[:8])))
     except Exception as e:
-        _log("probe3 err %r" % (e,))
+        _log("probe4 err %r" % (e,))
 
 
-_mh_probe_side_nav3()
+_mh_probe_side_nav4()
