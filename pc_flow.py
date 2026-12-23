@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e1"
+FLOW_VER = "2026-12-23e2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1959,6 +1959,11 @@ try:
                         _parts.append("attr %s %dx%d@(%d,%d)" % (
                             _o, _g2.width(), _g2.height(), _g2.x(), _g2.y()))
             _log("side dbg %s | %s" % (_w.windowTitle(), " ; ".join(_parts)))
+            try:
+                with open(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\side_dbg.txt", "a", encoding="utf-8") as _f:
+                    _f.write("%s | %s\n" % (_w.windowTitle(), " ; ".join(_parts)))
+            except Exception:
+                pass
     _mh_dbg_side()
 except Exception as _e5:
     _log("side dbg err %r" % (_e5,))
