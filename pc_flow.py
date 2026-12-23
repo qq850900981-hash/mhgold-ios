@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsp5"
+FLOW_VER = "2026-12-24tsn1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6317,51 +6317,84 @@ def _mh_probe_side_nav():
         _log("side nav probe err %r" % (e,))
 
 
-def _mh_probe_side_nav5():
+def _mh_side_nav_fix():
+    """「锁」左右两侧各放一个 上一台/下一台（复用程序自带的 b_prev / b_next）。幂等。"""
     try:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
         if app is None:
-            return
-        ws = app.allWidgets()
-        rows = []
-        for _w in ws:
-            bk = getattr(_w, "b_lock", None)
-            if bk is None:
+            return 0
+        done = 0
+        first = None
+        for w in app.topLevelWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lock = getattr(w, "b_lock", None)
+            if lock is None:
+                continue
+            prev = getattr(w, "b_prev", None)
+            nxt = getattr(w, "b_next", None)
+            if prev is None or nxt is None:
+                continue
+            side = getattr(w, "_side", None) or lock.parentWidget()
+            if side is None:
                 continue
             try:
-                title = _w.windowTitle()
+                lay = side.layout()
+                if lay is not None:
+                    for b in (prev, nxt):
+                        if lay.indexOf(b) >= 0:
+                            lay.removeWidget(b)
             except Exception:
-                title = "?"
-            info = ["%s title=%r" % (_w.__class__.__name__, title)]
-            for attr in ("b_prev", "b_next", "b_lock"):
-                b = getattr(_w, attr, None)
-                if b is None:
-                    info.append("%s=None" % attr)
-                    continue
+                pass
+            g = lock.geometry()
+            h = g.height() if g.height() > 10 else 28
+            y = g.y()
+            wd = 24
+            for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                   (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
                 try:
-                    t = b.text()
-                except Exception:
-                    t = "-"
-                g = b.geometry()
-                info.append("%s[txt=%r %dx%d@(%d,%d) hid=%s]" % (
-                    attr, t, g.width(), g.height(), g.x(), g.y(), b.isHidden()))
-            side = getattr(_w, "_side", None)
-            if side is None and bk is not None:
-                side = bk.parentWidget()
-            if side is not None:
-                info.append("side=%dx%d" % (side.width(), side.height()))
-                try:
-                    pws = [c for c in side.children() if c.__class__.__name__ in ("QPushButton", "QToolButton")]
-                    info.append("sib_n=%d" % len(pws))
+                    if b.parentWidget() is not side:
+                        b.setParent(side)
+                    if b.width() != wd or b.height() != h:
+                        b.setFixedSize(wd, h)
+                    if b.text() != txt:
+                        b.setText(txt)
+                    if b.toolTip() != tip:
+                        b.setToolTip(tip)
+                    cur = b.geometry()
+                    if cur.x() != x or cur.y() != y:
+                        b.setGeometry(x, y, wd, h)
+                    if b.isHidden():
+                        b.show()
                 except Exception:
                     pass
-            rows.append(" | ".join(info))
-            if len(rows) >= 3:
-                break
-        _log("probe5 hits=%d >>> %s" % (len(rows), " ;; ".join(rows)))
+            if not getattr(w, "_mh_nav_done", False):
+                w._mh_nav_done = True
+                try:
+                    _log("side nav done dev=%s y=%d side_w=%d" % (_live_dev_no(w), y, side.width()))
+                except Exception:
+                    first = y
+            done += 1
+        return done
     except Exception as e:
-        _log("probe5 err %r" % (e,))
+        _log("side nav fix err %r" % (e,))
+        return 0
 
 
-_mh_probe_side_nav5()
+def _mh_side_nav_tick():
+    try:
+        _mh_side_nav_fix()
+    except Exception:
+        pass
+
+
+try:
+    _mh_side_nav_fix()
+    _T0 = globals().get("_T")
+    _tm0 = _T0.get("timer") if isinstance(_T0, dict) else None
+    if _tm0 is not None:
+        _tm0.timeout.connect(_mh_side_nav_tick)
+        _log("side nav hooked timer")
+except Exception as _e9:
+    _log("side nav hook err %r" % (_e9,))
