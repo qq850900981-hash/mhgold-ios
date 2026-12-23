@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh1"
+FLOW_VER = "2026-12-24tsh2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6770,6 +6770,7 @@ def _mh_probe_live2():
             except Exception:
                 no = "?"
             parts = []
+            c = None
             # 1) python 属性
             try:
                 for k, v in list(w.__dict__.items()):
