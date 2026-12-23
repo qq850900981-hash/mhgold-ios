@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg1"
+FLOW_VER = "2026-12-24tsg2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5872,6 +5872,39 @@ def _ts_btn_patch(w):
     _ts_log("patched")
 
 
+def _ts_global_checked_nums():
+    """读投屏主界面（设备行 DeviceRow）里已经勾上的窗口号集合。"""
+    import re as _re
+    try:
+        from PySide6.QtWidgets import QApplication, QCheckBox
+        app = QApplication.instance()
+        if app is None:
+            return set()
+        nums = set()
+        for w in app.allWidgets():
+            if not isinstance(w, QCheckBox):
+                continue
+            try:
+                if not w.isChecked():
+                    continue
+                t = w.text() or ""
+            except Exception:
+                continue
+            m = _re.match(r"^\s*(\d{1,3})\s*号", t)
+            if not m:
+                continue
+            # 对时窗口自己的行也长这样，用它自带属性排除掉
+            try:
+                if w.property("mh_host") is not None:
+                    continue
+            except Exception:
+                pass
+            nums.add(int(m.group(1)))
+        return nums
+    except Exception:
+        return set()
+
+
 def _ts_open(w):
     """勾选窗口 → 批量对时；显示手机系统时间，支持筛选时间异常窗口。"""
     import time as _time
@@ -6201,6 +6234,24 @@ def _ts_open(w):
     _TS_STATE["busy"] = False
     _TS_STATE["done"] = True
     _TS_STATE["msg"] = "共 %d 台；勾选后自动读取该台手机时间并对时" % len(devs)
+    # 默认勾选与投屏全局勾选保持一致，省得勾两遍
+    try:
+        _gl = _ts_global_checked_nums()
+        if _gl:
+            _hit = 0
+            for _cb in boxes:
+                try:
+                    if int(_cb.property("mh_num")) in _gl and not _cb.isChecked():
+                        _cb.setChecked(True)
+                        _hit += 1
+                except Exception:
+                    pass
+            try:
+                _ts_log("ts preset from global checked=%d hit=%d" % (len(_gl), _hit))
+            except Exception:
+                pass
+    except Exception:
+        pass
     dlg.exec()
     try:
         pool.shutdown(wait=False)
