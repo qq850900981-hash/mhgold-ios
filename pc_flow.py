@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e53"
+FLOW_VER = "2026-12-23e54"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5073,10 +5073,34 @@ def _mh_cancel_btn_install():
     except Exception:
         pass
     try:
-        from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB
+        from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB, QLayout as _QLy
         from PySide6.QtCore import Qt as _QtC, QTimer as _QTi
     except Exception:
         return
+
+    def _findhl(node, live, depth=0):
+        if depth > 6:
+            return None
+        _ch = []
+        try:
+            _ch = list(node.children())
+        except Exception:
+            return None
+        for _c in _ch:
+            try:
+                if isinstance(_c, _QLy) and _c.indexOf(live) >= 0:
+                    return _c
+            except Exception:
+                pass
+        for _c in _ch:
+            try:
+                _r = _findhl(_c, live, depth + 1)
+                if _r is not None:
+                    return _r
+            except Exception:
+                continue
+        return None
+
     _nA = 0
     _nSee = 0
     _nNoLive = 0
@@ -5093,15 +5117,50 @@ def _mh_cancel_btn_install():
             if _live is None or _vl is None:
                 _nNoLive += 1
                 continue
-            _lay = None
-            for _i in range(_vl.count()):
-                _it = _vl.itemAt(_i)
-                _l2 = _it.layout() if _it is not None else None
-                if _l2 is not None and _l2.indexOf(_live) >= 0:
-                    _lay = _l2
-                    break
-            if _lay is None:
+            _lay = _findhl(_w, _live)
+            _idx = -1
+            if _lay is not None:
+                try:
+                    _idx = _lay.indexOf(_live)
+                except Exception:
+                    _idx = -1
+            if _lay is None or _idx < 0:
                 _nNoLay += 1
+                if _nNoLay <= 2:
+                    try:
+                        _desc = []
+                        for _i in range(min(_vl.count(), 12)):
+                            _it = _vl.itemAt(_i)
+                            _l2 = _it.layout() if _it is not None else None
+                            _wd = _it.widget() if _it is not None else None
+                            if _l2 is not None:
+                                _desc.append("%d:lay(%d)" % (_i, _l2.count()))
+                            elif _wd is not None:
+                                _desc.append("%d:%s" % (_i, type(_wd).__name__))
+                            else:
+                                _desc.append("%d:?" % _i)
+                        _log("cancel bar 结构: live=%s vcount=%d %s" % (
+                            type(_live).__name__, _vl.count(), ",".join(_desc)))
+                    except Exception:
+                        pass
+                # 兜底：直接贴在标题栏下面一行（面板顶部的垂直布局第 0 位之后）
+                try:
+                    _row = __import__("PySide6.QtWidgets", fromlist=["QHBoxLayout"]).QHBoxLayout()
+                    _b0 = _QPB("取消发送", _w)
+                    _b0.setCursor(_QtC.PointingHandCursor)
+                    _b0.setFixedHeight(26)
+                    _b0.setStyleSheet(
+                        "QPushButton{background:#07c160;color:#ffffff;border:0;border-radius:8px;"
+                        "font-family:\"Microsoft YaHei\";font-size:12.5px;font-weight:800;padding:0 12px;}"
+                        "QPushButton:hover{background:#05a851;}")
+                    _b0.clicked.connect(lambda _=False, _p=_w: _mh_do_cancel2(_p))
+                    _row.addWidget(_b0)
+                    _row.addStretch(1)
+                    _vl.insertLayout(1 if _vl.count() > 1 else 0, _row)
+                    _w._mh_cxl_btn = _b0
+                    _nA += 1
+                except Exception:
+                    pass
                 continue
             _b = _QPB("取消发送", _w)
             _b.setCursor(_QtC.PointingHandCursor)
@@ -5126,7 +5185,7 @@ def _mh_cancel_btn_install():
             continue
     if _nA:
         _log("cancel bar btn 装上 %d 个 ver=%s" % (_nA, _verA))
-    else:
+    elif _nSee and getattr(_mh_cancel_btn_install, "_n", 0) <= 3:
         _log("cancel bar btn 没装: 面板%d 无live/layout%d 无bar%d" % (_nSee, _nNoLive, _nNoLay))
     _RP._mh_cxl_ver = _verA
     try:
