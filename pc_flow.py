@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e28"
+FLOW_VER = "2026-12-23e29"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4498,10 +4498,10 @@ def _mh_pull_lamp_install():
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None:
         return
-    # 版本守卫：旧版本模块的定时器再来就挡掉，避免多个版本互相覆盖把面板刷坏
+    # 版本守卫：挡掉更旧的版本；同版本允许重跑，好让新开的面板实例也能装上灯
     _ver5 = str(globals().get("FLOW_VER", ""))
     _cur5 = str(getattr(_gp, "_mh_pullver", "") or "")
-    if _cur5 and _ver5 <= _cur5:
+    if _cur5 and _ver5 < _cur5:
         return
     if not getattr(_RP, "_mh_lamp2_hooked", False):
         try:
@@ -4769,8 +4769,7 @@ def _mh_abn_popup(text, kind=""):
 
 
 try:
-    if False:
-        _mh_pull_lamp_install()
+    _mh_pull_lamp_install()
     _T2 = globals().get("_T")
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
     if _tm2 is not None:
