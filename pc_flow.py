@@ -1965,6 +1965,8 @@ try:
             except Exception:
                 pass
     _mh_dbg_side()
+except Exception as _e5:
+    _log("side dbg err %r" % (_e5,))
 # 侧栏底部「🏠 / 号 / IP」三个 34x34 按钮原先互相压叠 2px（布局还按旧的 30 高排位置），这里修正
 try:
     def _mh_fix_side_stack():
