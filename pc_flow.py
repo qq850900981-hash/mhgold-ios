@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e2"
+FLOW_VER = "2026-12-23e3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1965,8 +1965,73 @@ try:
             except Exception:
                 pass
     _mh_dbg_side()
-except Exception as _e5:
-    _log("side dbg err %r" % (_e5,))
+# 侧栏底部「🏠 / 号 / IP」三个 34x34 按钮原先互相压叠 2px（布局还按旧的 30 高排位置），这里修正
+try:
+    def _mh_fix_side_stack():
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        for _w in app.topLevelWidgets():
+            if _w.__class__.__name__ != "LiveWindow":
+                continue
+            _lk = getattr(_w, "b_lock", None)
+            _side = getattr(_w, "_side", None)
+            if _side is None and _lk is not None:
+                try:
+                    _side = _lk.parentWidget()
+                except Exception:
+                    _side = None
+            if _side is None:
+                continue
+            _home = getattr(_w, "b_home", None)
+            _gold = getattr(_w, "b_gold", None)
+            _ip = getattr(_w, "b_ip", None)
+            _bad = False
+            try:
+                if _home is not None and _gold is not None:
+                    _bad = (_gold.y() - _home.y()) < _gold.height()
+                if not _bad and _gold is not None and _ip is not None:
+                    _bad = (_ip.y() - _gold.y()) < _ip.height()
+            except Exception:
+                _bad = False
+            if not _bad:
+                continue
+            for _b in (_home, _gold, _ip):
+                if _b is None:
+                    continue
+                try:
+                    if _b.minimumWidth() != 34 or _b.minimumHeight() != 34:
+                        _b.setFixedSize(34, 34)
+                    _b.updateGeometry()
+                except Exception:
+                    pass
+            _lay = _side.layout()
+            if _lay is not None:
+                try:
+                    _lay.invalidate()
+                    _lay.activate()
+                except Exception:
+                    pass
+                try:
+                    with open(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\side_dbg.txt", "a", encoding="utf-8") as _f:
+                        _f.write("fix stack: home y=%d gold y=%d ip y=%d spacing=%s\n" % (
+                            _home.y() if _home is not None else -1,
+                            _gold.y() if _gold is not None else -1,
+                            _ip.y() if _ip is not None else -1,
+                            _lay.spacing()))
+                except Exception:
+                    pass
+    _mh_fix_side_stack()
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        try:
+            _tm2.timeout.connect(_mh_fix_side_stack)
+        except Exception:
+            pass
+except Exception as _e4:
+    _log("side stack fix err %r" % (_e4,))
 
 
 
