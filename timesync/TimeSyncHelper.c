@@ -275,28 +275,16 @@ int main(int argc, char **argv)
     writeMobileBoolAnyHost(".GlobalPreferences", "AppleICUForce24HourTime", 1);
     writeMobileBoolAnyHost(".GlobalPreferences", "AppleICUForce12HourTime", 0);
     writeMobileBool("com.apple.springboard", "SB24HourTime", 1);
+    // 只写 plist，不向系统发任何通知：发 settingschanged / language.changed 会让
+    // SpringBoard 重绘界面，屏幕上会闪回锁屏页，所以全部去掉。
     if (!langOK) writeMobileLanguagesChinese();
     if (!localeOK) {
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", false);
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", true);
     }
-    if (!langOK || !localeOK) {
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.apple.language.changed"), NULL, NULL, true);
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFSTR("com.apple.locale.changed"), NULL, NULL, true);
-    }
 
-    int resp = 0;
-    if (!was24 || !langOK || !localeOK || do_24h) {
-        // 不重启、不杀 SpringBoard：只让它自己重读设置，避免黑屏转圈。
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFSTR("com.apple.springboard.settingschanged"),
-                                             NULL, NULL, true);
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                             CFSTR("com.apple.UIKit.SettingsDidChangeNotification"),
-                                             NULL, NULL, true);
-        resp = -2;
-    }
-    printf("24h=1 lang=%s locale=%s respring=%d (no-restart)\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN", resp);
+    int resp = -3;   // 3 = 不发任何通知、不注销
+    printf("24h=1 lang=%s locale=%s notify=none\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN");
     fflush(stdout);
     return time_ok ? 0 : 1;
 }
