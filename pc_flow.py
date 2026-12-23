@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e22"
+FLOW_VER = "2026-12-23e23"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4800,9 +4800,11 @@ def _mh_suppress_legacy_popups():
             try:
                 if not isinstance(_o9, dict):
                     continue
-                if "_mh_abn_popup" not in _o9 or "RecvPanel" not in _o9:
+                if "_mh_abn_popup" not in _o9:
                     continue
                 if _o9.get("_mh_abn_popup") is _mh_abn_silent:
+                    continue
+                if _o9.get("_mh_abn_popup") is _mh_abn_popup:
                     continue
                 _o9["_mh_abn_popup"] = _mh_abn_silent
                 _n9 += 1
@@ -4851,10 +4853,28 @@ def _mh_cleanup_legacy_cards():
         return 0
 
 
+_MH_GUARD = {"timer": None, "n": 0}
+
+
+def _mh_guard_tick():
+    """每 3 秒扫一遍：关掉没按钮的旧卡；每分钟再把旧模块的弹窗函数静音一次"""
+    try:
+        _MH_GUARD["n"] = int(_MH_GUARD.get("n") or 0) + 1
+        _mh_cleanup_legacy_cards()
+        if _MH_GUARD["n"] % 20 == 1:
+            _mh_suppress_legacy_popups()
+    except Exception as _g9:
+        _log("guard tick err %r" % (_g9,))
+
+
 try:
-    from PySide6.QtCore import QTimer as _QT8
-    for _ms8 in (200, 1500, 5000, 15000):
-        _QT8.singleShot(_ms8, _mh_cleanup_legacy_cards)
-        _QT8.singleShot(_ms8, _mh_suppress_legacy_popups)
-except Exception as _e_c8:
-    _log("legacy card schedule err %r" % (_e_c8,))
+    from PySide6.QtCore import QTimer as _QTg
+    from PySide6.QtWidgets import QApplication as _QAg
+    if _QAg.instance() is not None:
+        _tg9 = _QTg()
+        _tg9.timeout.connect(_mh_guard_tick)
+        _tg9.start(3000)
+        _MH_GUARD["timer"] = _tg9
+        _log("guard timer started")
+except Exception as _eg:
+    _log("guard timer err %r" % (_eg,))
