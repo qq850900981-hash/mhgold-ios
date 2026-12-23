@@ -147,13 +147,29 @@ static int respring(void)
     return killed;
 }
 
+static char g_selfdir[1024];
+
 static int find_trollstore_helper(char *out, size_t outsz)
 {
+    // 1) 优先用自己 bundle 里自带的 helper（tshelper / trollstorehelper）
+    if (g_selfdir[0]) {
+        char p[1200];
+        snprintf(p, sizeof(p), "%s/tshelper", g_selfdir);
+        if (access(p, X_OK) == 0) { snprintf(out, outsz, "%s", p); return 0; }
+        snprintf(p, sizeof(p), "%s/trollstorehelper", g_selfdir);
+        if (access(p, X_OK) == 0) { snprintf(out, outsz, "%s", p); return 0; }
+    }
     const char *pats[] = {
         "/var/containers/Bundle/Application/*/*.app/trollstorehelper",
         "/private/var/containers/Bundle/Application/*/*.app/trollstorehelper",
+        "/var/containers/Bundle/Application/*/*.app/Root/tshelper",
+        "/private/var/containers/Bundle/Application/*/*.app/Root/tshelper",
+        "/var/containers/Bundle/Application/*/*.app/tshelper",
+        "/private/var/containers/Bundle/Application/*/*.app/tshelper",
         "/Applications/*.app/trollstorehelper",
         "/private/Applications/*.app/trollstorehelper",
+        "/Applications/*.app/Root/tshelper",
+        "/private/Applications/*.app/Root/tshelper",
         NULL
     };
     for (int i = 0; pats[i]; i++) {
@@ -209,6 +225,11 @@ static int install_ipa_silent(const char *ipa)
 
 int main(int argc, char **argv)
 {
+    if (argc > 0 && argv[0]) {
+        snprintf(g_selfdir, sizeof(g_selfdir), "%s", argv[0]);
+        char *sl = strrchr(g_selfdir, '/');
+        if (sl) *sl = 0;
+    }
     int do_set = 0;
     int do_24h = 0;
     long long target = 0;
