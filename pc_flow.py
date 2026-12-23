@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh6"
+FLOW_VER = "2026-12-24tsh7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7325,5 +7325,114 @@ def _mh_ui_mainthread_fix():
 
 try:
     _mh_ui_mainthread_fix()
+except Exception:
+    pass
+
+
+# ============ 强制恢复侧栏按钮并在 GUI 线程重启巡检 ============
+def _mh_sidebar_restore():
+    try:
+        import sys as _ssr, threading as _thsr
+        from PySide6.QtCore import QObject as _QOsr, Slot as _SLsr, Qt as _Qtsr, QMetaObject as _QMsr
+        from PySide6.QtWidgets import QApplication as _QAsr
+        app = _QAsr.instance()
+        if app is None:
+            return
+        _u = _ssr.modules.get("ui_tweak")
+
+        class _B(_QOsr):
+            @_SLsr()
+            def run(self):
+                try:
+                    _u._log("sidebar restore in gui thread=%s" % _thsr.get_ident())
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            b = getattr(w, "b_rot", None)
+                            if b is not None:
+                                _u._patch_rot_button(w)
+                                w._mh_side_ready = True
+                                w._mh_side_dirty = False
+                                n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar restored n=%d" % n)
+                    _T = _u.__dict__.get("_T") or {}
+                    t = _T.get("timer")
+                    if t is not None:
+                        try:
+                            t.timeout.disconnect()
+                        except Exception:
+                            pass
+                        cnt = [0]
+
+                        def _tick():
+                            try:
+                                cnt[0] += 1
+                                try:
+                                    _u._scan()
+                                except Exception:
+                                    pass
+                                if cnt[0] % 2 == 1:
+                                    for w in app.topLevelWidgets():
+                                        if w.__class__.__name__ != "LiveWindow":
+                                            continue
+                                        try:
+                                            if getattr(w, "_mh_side_dirty", False) or not getattr(w, "_mh_side_ready", False):
+                                                bb = getattr(w, "b_rot", None)
+                                                if bb is not None:
+                                                    _u._patch_rot_button(w)
+                                                    w._mh_side_ready = True
+                                                    w._mh_side_dirty = False
+                                        except Exception:
+                                            pass
+                                if cnt[0] % 10 == 1:
+                                    for fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                                        try:
+                                            f = getattr(_u, fn, None)
+                                            if callable(f):
+                                                f()
+                                        except Exception:
+                                            pass
+                            except Exception:
+                                pass
+
+                        t.setInterval(700)
+                        t.timeout.connect(_tick)
+                        t.start()
+                        t._mh_gui_fixed = True
+                        t._mh_perf_fixed = True
+                        _u._log("timer running in gui thread=%s active=%s" % (_thsr.get_ident(), t.isActive()))
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar restore err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _B()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_bridge"] = b
+        _QMsr.invokeMethod(b, "run", _Qtsr.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s3
+            _s3.modules["ui_tweak"]._log("sidebar bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_restore()
+    try:
+        _mh_remove_role_overlay()
+    except Exception:
+        pass
 except Exception:
     pass
