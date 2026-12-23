@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg7"
+FLOW_VER = "2026-12-24tsg8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6679,10 +6679,20 @@ def _mh_limit_live_view():
                 if lab is not None and not getattr(lab, "_mh_limw", False):
                     _orig_sp = lab.setPixmap
 
-                    def _sp(pm, _o=_orig_sp):
+                    def _sp(pm, _o=_orig_sp, _lab=lab):
                         try:
                             if pm is not None and not pm.isNull() and pm.width() > _MH_LIVE_MAXW:
+                                w0 = pm.width()
+                                h0 = pm.height()
                                 pm = pm.scaledToWidth(_MH_LIVE_MAXW, _Qtl.SmoothTransformation)
+                                try:
+                                    n = getattr(_lab, "_mh_limn", 0) + 1
+                                    _lab._mh_limn = n
+                                    if n <= 3:
+                                        _log("live scale >>> %dx%d -> %dx%d (n=%d)"
+                                             % (w0, h0, pm.width(), pm.height(), n))
+                                except Exception:
+                                    pass
                         except Exception:
                             pass
                         return _o(pm)
