@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsn2"
+FLOW_VER = "2026-12-24tsn3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6398,3 +6398,55 @@ try:
         _log("side nav hooked timer")
 except Exception as _e9:
     _log("side nav hook err %r" % (_e9,))
+
+
+def _mh_nav_verify():
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lock = getattr(w, "b_lock", None)
+            if lock is None:
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            parts = ["dev=%s" % no]
+            for attr in ("b_prev", "b_lock", "b_next"):
+                b = getattr(w, attr, None)
+                if b is None:
+                    parts.append("%s=None" % attr)
+                    continue
+                g = b.geometry()
+                recv = -1
+                for sig in ("2clicked()", "clicked()"):
+                    try:
+                        recv = b.receivers(sig)
+                        break
+                    except Exception:
+                        recv = -2
+                parts.append("%s[%r %dx%d@(%d,%d) hid=%s recv=%s]" % (
+                    attr, b.text(), g.width(), g.height(), g.x(), g.y(), b.isHidden(), recv))
+            lay = None
+            try:
+                side = getattr(w, "_side", None) or lock.parentWidget()
+                lay = side.layout() if side is not None else None
+            except Exception:
+                lay = None
+            if lay is not None:
+                parts.append("lay_locked=%s" % (lay.indexOf(lock) >= 0))
+            rows.append(" | ".join(parts))
+            if len(rows) >= 3:
+                break
+        _log("nav verify >>> " + " ;; ".join(rows))
+    except Exception as e:
+        _log("nav verify err %r" % (e,))
+
+
+_mh_nav_verify()
