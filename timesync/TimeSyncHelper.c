@@ -27,15 +27,4 @@ int main(int argc, char **argv)
     int e = errno;
     printf("uid=%d euid=%d settimeofday=%d errno=%d (%s)\n", getuid(), geteuid(), r, e, strerror(e));
     fflush(stdout);
-    if (r != 0) {
-        struct timespec ts;
-        ts.tv_sec = (time_t)target;
-        ts.tv_nsec = 0;
-        errno = 0;
-        int r2 = clock_settime(CLOCK_REALTIME, &ts);
-        printf("clock_settime=%d errno=%d (%s)\n", r2, errno, strerror(errno));
-        fflush(stdout);
-        return r2 == 0 ? 0 : 1;
-    }
-    return 0;
-}
+    return r == 0 ? 0 : 1;`n}
