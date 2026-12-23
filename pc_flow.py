@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsn4"
+FLOW_VER = "2026-12-24tsn5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5654,24 +5654,49 @@ def _ts_sync_direct(host, timeout=3):
         return (False, repr(e))
 
 
-def _ts_sync_any(host, timeout=3):
-    """先试 RootService 的 8766 /sync，不通再试对时 App 的 8767 /sync。
-
-    两条都不打开任何界面；是否真的对上，由调用方重读手机时间判定。
-    """
+def _ts_sync_8767(host, timeout=3):
+    """投屏对时 App 自己的 8767 /sync。"""
     import time as _t
     import urllib.request
-    ok, _info = _ts_sync_direct(host, timeout=timeout)
-    if ok:
-        return True, "8766"
     try:
         url = "http://%s:8767/sync?t=%d" % (host, int(_t.time()))
         req = urllib.request.Request(url, headers={"User-Agent": "mhgold-timesync"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
-        return True, "8767"
+        return True
     except Exception:
+        return False
+
+
+def _ts_sync_any(host, port=5589, wake=True, timeout=3):
+    """先试 8766（RootService），再试 8767（对时 App）。
+
+    两条都不通且 wake=True 时，用投屏命令 runapp 把「投屏对时」拉起来再试一次，
+    对完 stopapp 退回原来的界面。是否真的对上仍由调用方重读手机时间判定。
+    """
+    import time as _t
+    ok, _info = _ts_sync_direct(host, timeout=timeout)
+    if ok:
+        return True, "8766"
+    if _ts_sync_8767(host, timeout=timeout):
+        return True, "8767"
+    if not wake:
         return False, "8766/8767都不通"
+    try:
+        _ts_cmd(host, port, "runapp", timeout=5)
+    except Exception:
+        return False, "拉起失败(投屏命令不通)"
+    try:
+        for _i in range(6):
+            _t.sleep(1.5)
+            if _ts_sync_8767(host, timeout=2):
+                return True, "拉起App后8767"
+    finally:
+        try:
+            _ts_cmd(host, port, "stopapp", timeout=4)
+        except Exception:
+            pass
+    return False, "拉起App后仍不通"
 
 
 def _ts_timeserver_ensure():
@@ -6002,7 +6027,7 @@ def _ts_open(w):
                     fails[host] = True
                     return
                 times[host] = ep
-                ok, why = _ts_sync_any(host)
+                ok, why = _ts_sync_any(host, port)
                 ep2 = _ts_phone_epoch(host, port, timeout=2.0)
                 if ep2 is not None:
                     times[host] = ep2
