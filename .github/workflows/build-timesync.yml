@@ -24,6 +24,7 @@ jobs:
             -framework CoreFoundation \
             timesync/TimeSyncHelper.c -o "$APP/TimeSyncHelper"
           cp timesync/Info.plist "$APP/Info.plist"
+          cp timesync/AppIcon*.png "$APP/"
           chmod +x "$APP/TimeSync" "$APP/TimeSyncHelper"
           ldid -Stimesync/entitlements.plist "$APP/TimeSync"
           ldid -Stimesync/entitlements.plist "$APP/TimeSyncHelper"
