@@ -119,7 +119,9 @@ static void writeMobileLanguagesChinese(void)
     CFRelease(arr);
 }
 
-// 找到 SpringBoard 进程并结束，触发重新加载（桌面状态栏刷新 24 小时制）
+// 旧实现：找到 SpringBoard 进程并结束，触发重新加载。
+// 现在不再调用（用户明确要求不许重启），保留代码仅作参考。
+__attribute__((unused))
 static int respring(void)
 {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
@@ -285,9 +287,16 @@ int main(int argc, char **argv)
 
     int resp = 0;
     if (!was24 || !langOK || !localeOK || do_24h) {
-        resp = respring();
+        // 不重启、不杀 SpringBoard：只让它自己重读设置，避免黑屏转圈。
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.apple.springboard.settingschanged"),
+                                             NULL, NULL, true);
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                             CFSTR("com.apple.UIKit.SettingsDidChangeNotification"),
+                                             NULL, NULL, true);
+        resp = -2;
     }
-    printf("24h=1 lang=%s locale=%s respring=%d\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN", resp);
+    printf("24h=1 lang=%s locale=%s respring=%d (no-restart)\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN", resp);
     fflush(stdout);
     return time_ok ? 0 : 1;
 }
