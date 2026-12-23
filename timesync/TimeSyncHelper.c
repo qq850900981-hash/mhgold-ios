@@ -8,6 +8,8 @@
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <time.h>
+#include <glob.h>
+#include <sys/wait.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 // 读取 mobile 用户的布尔偏好
@@ -145,12 +147,75 @@ static int respring(void)
     return killed;
 }
 
+static int find_trollstore_helper(char *out, size_t outsz)
+{
+    const char *pats[] = {
+        "/var/containers/Bundle/Application/*/*.app/trollstorehelper",
+        "/private/var/containers/Bundle/Application/*/*.app/trollstorehelper",
+        "/Applications/*.app/trollstorehelper",
+        "/private/Applications/*.app/trollstorehelper",
+        NULL
+    };
+    for (int i = 0; pats[i]; i++) {
+        glob_t g;
+        if (glob(pats[i], 0, NULL, &g) == 0) {
+            for (size_t j = 0; j < g.gl_pathc; j++) {
+                if (access(g.gl_pathv[j], X_OK) == 0) {
+                    snprintf(out, outsz, "%s", g.gl_pathv[j]);
+                    globfree(&g);
+                    return 0;
+                }
+            }
+            globfree(&g);
+        }
+    }
+    return -1;
+}
+
+static int install_ipa_silent(const char *ipa)
+{
+    if (!ipa || !*ipa) return 166;
+    if (access(ipa, R_OK) != 0) {
+        printf("ipa not accessible: %s errno=%d (%s)\n", ipa, errno, strerror(errno));
+        fflush(stdout);
+        return 166;
+    }
+    char helper[1024];
+    if (find_trollstore_helper(helper, sizeof(helper)) != 0) {
+        printf("trollstorehelper not found\n");
+        fflush(stdout);
+        return 127;
+    }
+    printf("install via %s\n", helper);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *args[] = { helper, "install", "force", "custom", (char *)ipa, NULL };
+        execv(helper, args);
+        perror("execv trollstorehelper");
+        _exit(127);
+    } else if (pid < 0) {
+        perror("fork");
+        return 1;
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    int ret = 1;
+    if (WIFEXITED(st)) ret = WEXITSTATUS(st);
+    printf("trollstorehelper install ret=%d\n", ret);
+    fflush(stdout);
+    return ret;
+}
+
 int main(int argc, char **argv)
 {
     int do_set = 0;
     int do_24h = 0;
     long long target = 0;
 
+    if (argc >= 2 && strcmp(argv[1], "install") == 0 && argc >= 3) {
+        return install_ipa_silent(argv[2]);
+    }
     if (argc >= 2 && strcmp(argv[1], "set") == 0 && argc >= 3) {
         do_set = 1;
         target = atoll(argv[2]);
@@ -161,7 +226,7 @@ int main(int argc, char **argv)
     } else if (argc >= 2 && strcmp(argv[1], "24h") == 0) {
         do_24h = 1;
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper install <ipa_path>\n");
         return 2;
     }
 
