@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh8"
+FLOW_VER = "2026-12-24tsh9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7536,5 +7536,121 @@ def _mh_nav_arrows_fix():
 
 try:
     _mh_nav_arrows_fix()
+except Exception:
+    pass
+
+
+# ============ 去掉大屏「已上传并安装」成功弹窗 + 缩略图刷新提速 + 端口检测不卡主线程 ============
+def _mh_popup_and_perf():
+    try:
+        import sys as _spp, json as _jpp, threading as _tjpp, socket as _skpp, time as _tpp
+        # 1) 大屏上传成功弹窗静默
+        for _mn, _mod in list(_spp.modules.items()):
+            try:
+                _cls = getattr(_mod, "LiveWindow", None)
+                if _cls is None or not hasattr(_cls, "_up_ok"):
+                    continue
+                if getattr(_cls, "_mh_up_quiet", False):
+                    continue
+                _orig_up = _cls._up_ok
+
+                def _up_quiet(self, txt, _o=_orig_up):
+                    try:
+                        j = _jpp.loads(txt)
+                        if isinstance(j, dict) and j.get("open_ok"):
+                            b = getattr(self, "b_up", None)
+                            if b is not None:
+                                b.setEnabled(True)
+                                b.setText("⤒")
+                            return
+                    except Exception:
+                        pass
+                    return _o(self, txt)
+
+                _cls._up_ok = _up_quiet
+                _cls._mh_up_quiet = True
+            except Exception:
+                continue
+        # 2) 小屏缩略图刷新率提高
+        for _mn, _mod in list(_spp.modules.items()):
+            try:
+                _mw = getattr(_mod, "MainWindow", None)
+                if _mw is None or not hasattr(_mw, "RATE"):
+                    continue
+                try:
+                    _mw.RATE = max(int(getattr(_mw, "RATE", 0) or 0), 260)
+                except Exception:
+                    pass
+                try:
+                    _mw.MAX_PAR = max(int(getattr(_mw, "MAX_PAR", 0) or 0), 14)
+                except Exception:
+                    pass
+                _pool = getattr(_mod, "POOL", None)
+                if _pool is not None:
+                    try:
+                        _pool.setMaxThreadCount(14)
+                    except Exception:
+                        pass
+            except Exception:
+                continue
+        # 3) 19520/19530 端口检测改后台缓存，不在 GUI 线程阻塞 connect
+        try:
+            if not getattr(_skpp, "_mh_port_cache_patch", False):
+                _real_cc = _skpp.create_connection
+                _cache = {19520: True, 19530: True}
+                _lockp = _tjpp.Lock()
+
+                class _Dummy:
+                    def close(self):
+                        pass
+
+                def _bg_ports():
+                    while True:
+                        for _p in (19520, 19530):
+                            try:
+                                _s = _real_cc(("127.0.0.1", _p), 0.3)
+                                _s.close()
+                                _ok = True
+                            except Exception:
+                                _ok = False
+                            with _lockp:
+                                _cache[_p] = _ok
+                        _tpp.sleep(3.0)
+
+                _tjpp.Thread(target=_bg_ports, daemon=True, name="mh_port_cache").start()
+
+                def _cc_fast(addr, timeout=None, source_address=None, *a, **k):
+                    try:
+                        if isinstance(addr, tuple) and len(addr) >= 2 and str(addr[0]) == "127.0.0.1" and int(addr[1]) in (19520, 19530) and timeout == 0.5:
+                            with _lockp:
+                                _ok = _cache.get(int(addr[1]), False)
+                            if _ok:
+                                return _Dummy()
+                            raise ConnectionRefusedError("port closed (cached)")
+                    except ConnectionRefusedError:
+                        raise
+                    except Exception:
+                        pass
+                    return _real_cc(addr, timeout, source_address, *a, **k)
+
+                _skpp.create_connection = _cc_fast
+                _skpp._mh_port_cache_patch = True
+        except Exception:
+            pass
+        try:
+            import sys as _s5
+            _s5.modules["ui_tweak"]._log("popup quiet + tile rate raised + port check cached")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s6
+            _s6.modules["ui_tweak"]._log("popup/perf fix err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_popup_and_perf()
 except Exception:
     pass
