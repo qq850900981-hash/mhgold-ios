@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg2"
+FLOW_VER = "2026-12-24tsg3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6573,3 +6573,19 @@ def _mh_probe_sel():
 
 
 _mh_probe_sel()
+
+
+def _mh_test_global_nums():
+    try:
+        from PySide6.QtWidgets import QCheckBox
+        cb = QCheckBox("  123 \u53f7  \u624b\u673a --  sk-TEST")
+        cb.setChecked(True)
+        got = _ts_global_checked_nums()
+        cb.setChecked(False)
+        cb.deleteLater()
+        _log("ts global selftest >>> got=%s has123=%s" % (sorted(got), 123 in got))
+    except Exception as e:
+        _log("ts global selftest err %r" % (e,))
+
+
+_mh_test_global_nums()
