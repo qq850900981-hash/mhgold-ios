@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e50"
+FLOW_VER = "2026-12-23e51"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5044,42 +5044,8 @@ _MH_CXL_LINK = ('<a href="cancel:%d" style="text-decoration:none">'
 
 
 def _mh_cxl_inject(html):
-    """在每张卡片尾部插一个微信绿的「取消发送」链接（纯富文本，不建控件）"""
-    try:
-        _h = str(html or "")
-    except Exception:
-        return html
-    try:
-        if not getattr(_mh_cxl_inject, "_n", 0):
-            _mh_cxl_inject._n = 1
-            _log("cancel inject 首次: len=%d hasKey=%s hasKey2=%s hasCopy=%s" % (
-                len(_h), _MH_CXL_KEY in _h, _MH_CXL_KEY2 in _h, "复制" in _h))
-    except Exception:
-        pass
-    try:
-        if not _h or "cancel:" in _h:
-            return html
-        _key = _MH_CXL_KEY if _MH_CXL_KEY in _h else _MH_CXL_KEY2
-        _parts = _h.split(_key)
-        if len(_parts) < 2:
-            try:
-                _log("cancel inject: 没找到锚点 len=%d head=%s" % (len(_h), _h[:80]))
-            except Exception:
-                pass
-            return html
-        _out = [_parts[0]]
-        for _i, _seg in enumerate(_parts[1:]):
-            _out.append(_key)
-            _out.append('<div style="text-align:right;margin:4px 2px 2px 2px">'
-                        + (_MH_CXL_LINK % _i) + "</div>")
-            _out.append(_seg)
-        try:
-            _log("cancel inject: 插了 %d 个取消链接 key=%s" % (len(_parts) - 1, _key[:12]))
-        except Exception:
-            pass
-        return "".join(_out)
-    except Exception:
-        return html
+    """已按用户要求撤掉卡片上的取消链接（改成标题栏一个总按钮）"""
+    return html
 
 
 def _mh_do_cancel2(panel, sec=90):
@@ -5091,7 +5057,7 @@ def _mh_do_cancel2(panel, sec=90):
 
 
 def _mh_cancel_btn_install():
-    """出货助手卡片「取消发送」：包 _blocks_html 注入绿色链接（不建任何控件）"""
+    """出货助手标题栏一个「取消发送」（微信绿），控制所有发送：一次只发一条，点它就停手"""
     import sys as _sA
     _gp = _sA.modules.get("gold_panel")
     if _gp is None:
@@ -5100,65 +5066,68 @@ def _mh_cancel_btn_install():
     if _RP is None:
         return
     _verA = str(globals().get("FLOW_VER", ""))
-    if getattr(_RP, "_mh_cxl_ver", "") == _verA:
-        return
-    _curA = str(getattr(_gp, "_mh_cancelver", "") or "")
-    if _curA and _verA < _curA:
-        return
+    # 3 秒一次就够（遍历控件不便宜），面板重建/重开也能补装上
     try:
-        if not hasattr(_RP, "_mh_blocks_html_orig"):
-            _RP._mh_blocks_html_orig = _RP._blocks_html
-        _obh = _RP._mh_blocks_html_orig
-
-        def _blocks_html(self, blocks, head=""):
-            _h = _obh(self, blocks, head)
-            try:
-                return _mh_cxl_inject(_h)
-            except Exception:
-                return _h
-
-        _RP._blocks_html = _blocks_html
-
-        if not hasattr(_RP, "_mh_anchor_orig2"):
-            _RP._mh_anchor_orig2 = _RP._on_anchor
-        _oan2 = _RP._mh_anchor_orig2
-
-        def _on_anchor2(self, url, *a, **k):
-            _s2 = url.toString() if hasattr(url, "toString") else str(url)
-            if _s2.startswith("cancel:"):
-                _mh_do_cancel2(self)
-                return
-            return _oan2(self, url, *a, **k)
-
-        _RP._on_anchor = _on_anchor2
-
-        if not hasattr(_RP, "_mh_wxpush_orig2"):
-            _RP._mh_wxpush_orig2 = _RP._wx_open_push
-        _owp2 = _RP._mh_wxpush_orig2
-
-        def _wx_open_push2(self, nick, txt, wxid="", group=""):
-            _mh_cancel_resume()
-            return _owp2(self, nick, txt, wxid, group)
-
-        _RP._wx_open_push = _wx_open_push2
-        _RP._mh_cxl_ver = _verA
-        _gp._mh_cancelver = _verA
-        _log("cancel link installed ver=%s" % _verA)
-        # 已显示的结果区立刻按新 HTML 重画一次，让「取消发送」马上出现
+        import time as _tD
+        _nowD = _tD.time()
+        if _nowD - float(getattr(_RP, "_mh_cxl_t", 0) or 0) < 3.0:
+            return
+        _RP._mh_cxl_t = _nowD
+    except Exception:
+        pass
+    try:
+        from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB
+        from PySide6.QtCore import Qt as _QtC, QTimer as _QTi
+    except Exception:
+        return
+    _nA = 0
+    for _w in _QAi.allWidgets():
         try:
-            from PySide6.QtWidgets import QApplication as _QAi
-            from PySide6.QtCore import QTimer as _QTi
-            for _wi in _QAi.allWidgets():
-                try:
-                    if isinstance(_wi, _RP) and hasattr(_wi, "_render"):
-                        _QTi.singleShot(80, lambda _w=_wi: _w._render(
-                            getattr(_w, "_blocks_data", []), getattr(_w, "_head_text", "")))
-                except Exception:
-                    continue
+            if not isinstance(_w, _RP):
+                continue
+            if getattr(_w, "_mh_cxl_btn", None) is not None:
+                continue
+            _live = getattr(_w, "lb_live", None)
+            _vl = _w.layout()
+            if _live is None or _vl is None:
+                continue
+            _lay = None
+            for _i in range(_vl.count()):
+                _it = _vl.itemAt(_i)
+                _l2 = _it.layout() if _it is not None else None
+                if _l2 is not None and _l2.indexOf(_live) >= 0:
+                    _lay = _l2
+                    break
+            if _lay is None:
+                continue
+            _b = _QPB("取消发送", _w)
+            _b.setCursor(_QtC.PointingHandCursor)
+            _b.setFixedHeight(26)
+            _b.setStyleSheet(
+                "QPushButton{background:#07c160;color:#ffffff;border:0;border-radius:8px;"
+                "font-family:\"Microsoft YaHei\";font-size:12.5px;font-weight:800;padding:0 12px;}"
+                "QPushButton:hover{background:#05a851;}"
+                "QPushButton:pressed{background:#049447;}")
+            _b.setToolTip("这一条不发了：立刻让发送停手，把微信窗口还给你（点了之后 90 秒内不再自动抢窗口）")
+            _b.clicked.connect(lambda _=False, _p=_w: _mh_do_cancel2(_p))
+            _lay.insertWidget(_lay.indexOf(_live) + 1, _b)
+            _w._mh_cxl_btn = _b
+            _nA += 1
+            # 把卡片上之前注入的取消链接重画掉
+            try:
+                _QTi.singleShot(60, lambda _ww=_w: _ww._render(
+                    getattr(_ww, "_blocks_data", []), getattr(_ww, "_head_text", "")))
+            except Exception:
+                pass
         except Exception:
-            pass
-    except Exception as _eA2:
-        _log("cancel link install err %r" % (_eA2,))
+            continue
+    if _nA:
+        _log("cancel bar btn 装上 %d 个 ver=%s" % (_nA, _verA))
+    _RP._mh_cxl_ver = _verA
+    try:
+        _gp._mh_cancelver = _verA
+    except Exception:
+        pass
 
 
 def _mh_cancel_btn_install_old():
