@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e58"
+FLOW_VER = "2026-12-23e59"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5058,6 +5058,9 @@ def _mh_do_cancel2(panel, sec=90):
         pass
 
 
+_MH_CXL_TRIES = {"n": 0}
+
+
 def _mh_cancel_btn_install():
     """出货助手标题栏「取消发送」：每个面板只插一次，插完打标永不再碰。
     （曾因每秒重插导致控件堆积把主线程拖死，必须一次收工）"""
@@ -5067,6 +5070,8 @@ def _mh_cancel_btn_install():
         return
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is None:
+        return
+    if _MH_CXL_TRIES.get("n", 0) >= 4:
         return
     try:
         from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB, QLayout as _QLy
@@ -5102,7 +5107,28 @@ def _mh_cancel_btn_install():
             if not isinstance(_w, _RP):
                 continue
             if getattr(_w, "_mh_cxl_btn", None) is not None:
-                continue
+                _old = getattr(_w, "_mh_cxl_btn", None)
+                _ok = False
+                try:
+                    _ok = bool(_old.isVisible()) and _old.parent() is _w
+                except Exception:
+                    _ok = False
+                if _ok:
+                    continue
+                try:
+                    _log("cancel bar 旧按钮不可用(vis=%s) 删掉重建" % (
+                        bool(_old.isVisible()) if _old is not None else None,))
+                except Exception:
+                    pass
+                try:
+                    _old.hide()
+                    _old.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    _w._mh_cxl_btn = None
+                except Exception:
+                    pass
             _live = getattr(_w, "lb_live", None)
             if _live is None:
                 continue
@@ -5133,6 +5159,9 @@ def _mh_cancel_btn_install():
             continue
     if _nA:
         _log("cancel bar 插上 %d 个" % _nA)
+    else:
+        _log("cancel bar 本轮没插上（面板已在/找不到标题栏）")
+    _MH_CXL_TRIES["n"] = int(_MH_CXL_TRIES.get("n", 0)) + 1
 
 
 def _mh_cancel_btn_install_old():
