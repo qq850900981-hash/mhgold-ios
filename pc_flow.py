@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e12"
+FLOW_VER = "2026-12-23e13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4333,21 +4333,47 @@ def _mh_plamp_install():
                     self._mh_busy_since = 0
             except Exception:
                 pass
-            try:
-                _age = _gp._ago_txt(_gp._live_age())
-            except Exception:
-                _age = "?"
+            _taila = _mh_tail_age(_gp)
+            if _taila < 0:
+                _tailtxt = "末?"
+            elif _taila < 90:
+                _tailtxt = "末%.0fs" % _taila
+            elif _taila < 3600:
+                _tailtxt = "末%.0f分" % (_taila / 60.0)
+            else:
+                _tailtxt = "末%.0f时" % (_taila / 3600.0)
             _rd = _port_open(19520)
             _wr = _port_open(19530)
-            _s = "读 %s  发 %s · %s" % ("●" if _rd else "✕", "●" if _wr else "✕", _age)
+            _s = "读 %s %s 发 %s" % ("●" if _rd else "✕", _tailtxt, "●" if _wr else "✕")
+            _k2 = ""
             if _rd and _wr:
                 self._live_style("ok", _s)
+                if _taila > 300:
+                    _k2 = "群消息 %.0f 分钟没新的" % (_taila / 60.0)
             elif _rd:
-                self._live_style("slow", _s + "  发断")
+                self._live_style("slow", _s + " 发断")
+                _k2 = "发服务 19530 断了"
             elif _wr:
-                self._live_style("slow", _s + "  读断")
+                self._live_style("slow", _s + " 读断")
+                _k2 = "读服务 19520 断了"
             else:
-                self._live_style("dead", _s + "  全断")
+                self._live_style("dead", _s + " 全断")
+                _k2 = "读服务 19520、发服务 19530 都断了"
+            # 这盏灯出问题，同样弹命中弹窗那种提醒卡（同类 10 分钟只弹一次）
+            try:
+                import time as _t3
+                _n3 = _t3.time()
+                if _k2:
+                    if (getattr(self, "_mh_abn2_kind", "") != _k2
+                            or (_n3 - float(getattr(self, "_mh_abn2_ts", 0) or 0)) > 600):
+                        self._mh_abn2_kind = _k2
+                        self._mh_abn2_ts = _n3
+                        _mh_abn_popup("出货助手异常：%s\n%s" % (_k2, _s))
+                        _log("abn2 popup: %s | %s" % (_k2, _s))
+                elif getattr(self, "_mh_abn2_kind", ""):
+                    self._mh_abn2_kind = ""
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -4512,19 +4538,27 @@ def _mh_pull_lamp_install():
             pass
         _now5 = _t5.time()
         _pts = float(getattr(_w, "_mh_pull_ts", 0) or 0)
-        _page = _now5 - _pts if _pts else -1.0
+        _mts = float(getattr(_w, "_mh_match_ts", 0) or 0)
+        _last5 = _mts or _pts
+        _page = (_now5 - _last5) if _last5 else -1.0
+        _ncnt = len(getattr(_w, "_raw_groups", []) or [])
         _busy5 = bool(getattr(_w, "_auto_busy", False))
         _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
+        _taila = _mh_tail_age(_gp)
         if _busy5 and _bs5 and (_now5 - _bs5) > 60:
-            _txt5, _st5 = "面板 ● 比对卡住", "slow"
+            _txt5, _st5, _kind = "面板 比对卡住", "slow", "比对卡住"
         elif _page < 0:
-            _txt5, _st5 = "面板 ● 未拉取", "wait"
-        elif _page <= 180:
-            _txt5, _st5 = "面板 ● %.0fs" % _page, "ok"
-        elif _page <= 600:
-            _txt5, _st5 = "面板 ● 停 %.0f分" % (_page / 60.0), "slow"
+            _txt5, _st5, _kind = "面板 ● 未拉取", "wait", ""
+        elif _ncnt <= 0:
+            _txt5, _st5, _kind = "面板 0条 · 拉空", "slow", "拉取到 0 条"
+        elif _page > 600:
+            _txt5, _st5, _kind = "面板 %d条 · 停%.0f分" % (_ncnt, _page / 60.0), "dead", "面板比对彻底停了"
+        elif _page > 180:
+            _txt5, _st5, _kind = "面板 %d条 · 停%.0f分" % (_ncnt, _page / 60.0), "slow", "面板比对停了"
+        elif _taila > 300:
+            _txt5, _st5, _kind = "面板 %d条 · %.0fs" % (_ncnt, _page), "slow", "群消息 5 分钟没新的"
         else:
-            _txt5, _st5 = "面板 ● 停了 %.0f分" % (_page / 60.0), "dead"
+            _txt5, _st5, _kind = "面板 %d条 · %.0fs" % (_ncnt, _page), "ok", ""
         try:
             if getattr(_w, "_mh_lamp2_st", "") != _st5:
                 _w._mh_lamp2_st = _st5
@@ -4550,6 +4584,36 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         return
+
+
+def _mh_tail_age(_gp):
+    """最新一条群消息距今多少秒。按 mtime 变化才重新解析，20 秒最多解析一次，不拖慢界面"""
+    try:
+        import os as _o9
+        import json as _j9
+        import time as _t9
+        _p9 = getattr(_gp, "RAW_PATH", "")
+        if not _p9 or not _o9.path.exists(_p9):
+            return -1.0
+        _now9 = _t9.time()
+        _c9 = getattr(_gp, "_mh_tail_cache", None)
+        _mt9 = _o9.path.getmtime(_p9)
+        if _c9 and _c9[0] == _mt9 and _c9[1]:
+            return _now9 - _c9[1]
+        if _c9 and _c9[1] and (_now9 - float(getattr(_gp, "_mh_tail_try", 0) or 0)) < 20:
+            return _now9 - _c9[1]
+        _gp._mh_tail_try = _now9
+        _ts9 = 0.0
+        try:
+            _its9 = (_j9.load(open(_p9, encoding="utf-8")).get("items") or [])
+            if _its9:
+                _ts9 = float(_its9[0].get("ts") or 0)
+        except Exception:
+            _ts9 = 0.0
+        _gp._mh_tail_cache = (_mt9, _ts9)
+        return (_now9 - _ts9) if _ts9 else -1.0
+    except Exception:
+        return -1.0
 
 
 def _mh_abn_popup(text):
