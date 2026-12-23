@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e42"
+FLOW_VER = "2026-12-23e43"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5048,10 +5048,10 @@ def _mh_cancel_btn_install():
             _RP._on_anchor = _on_anchor
 
             if not hasattr(_RP, "_mh_rebuild_orig"):
-                _RP._mh_rebuild_orig = _RP._rebuild_copy_btns
+                _RP._mh_rebuild_orig = _RP._btn_anim_start
             _orbA = _RP._mh_rebuild_orig
 
-            def _rebuild_copy_btns(self, *a, **k):
+            def _btn_anim_start(self, *a, **k):
                 r = _orbA(self, *a, **k)
                 try:
                     _mh_add_cancel_btns(self)
@@ -5059,7 +5059,7 @@ def _mh_cancel_btn_install():
                     pass
                 return r
 
-            _RP._rebuild_copy_btns = _rebuild_copy_btns
+            _RP._btn_anim_start = _btn_anim_start
 
             # 正常点发送前把取消闸门复位（取消之后自己又主动发的，要能发出去）
             if not hasattr(_RP, "_mh_wxpush_orig"):
