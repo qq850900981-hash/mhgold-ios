@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts5"
+FLOW_VER = "2026-12-24ts6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5815,6 +5815,10 @@ def _ts_open(w):
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
                                    QPushButton, QLabel, QScrollArea, QWidget, QMessageBox)
     devs = _ts_devices()
+    try:
+        _ts_log("ts open enter ver=%s devs=%d" % (FLOW_VER, len(devs)))
+    except Exception:
+        pass
     if not devs:
         try:
             QMessageBox.warning(w, "一键对时", "读不到设备列表（config_gold.json）")
@@ -5925,6 +5929,10 @@ def _ts_open(w):
         loading["running"] = True
         loading["t0"] = _time.time()
         times.clear()
+        try:
+            _ts_log("ts time start n=%d" % len(devs))
+        except Exception:
+            pass
         for cb in boxes:
             cb._mh_txt = None
         _update_boxes()
@@ -5943,6 +5951,10 @@ def _ts_open(w):
             finally:
                 loading["done"] = True
                 loading["running"] = False
+                try:
+                    _ts_log("ts time done ok=%d fail=%d" % (len(times), len(devs) - len(times)))
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, daemon=True, name="ts_time").start()
 
