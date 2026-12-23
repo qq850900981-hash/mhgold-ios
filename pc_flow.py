@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts6"
+FLOW_VER = "2026-12-24ts7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5955,6 +5955,12 @@ def _ts_open(w):
                     _ts_log("ts time done ok=%d fail=%d" % (len(times), len(devs) - len(times)))
                 except Exception:
                     pass
+                try:
+                    if not _TS_STATE.get("busy"):
+                        _TS_STATE["msg"] = ("共 %d 台：读到手机时间 %d 台，离线/失败 %d 台"
+                                            % (len(devs), len(times), len(devs) - len(times)))
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, daemon=True, name="ts_time").start()
 
@@ -6004,8 +6010,6 @@ def _ts_open(w):
             _update_boxes()
             if pending_anom[0] and loading["done"]:
                 _apply_anomaly()
-            if loading["done"] and str(_TS_STATE.get("msg") or "").startswith("共 "):
-                _TS_STATE["msg"] = "共 %d 台，手机时间已读取" % len(devs)
             st.setText(_TS_STATE.get("msg") or "")
             b_run.setEnabled(bool(_TS_STATE.get("done")))
             if _TS_STATE.pop("refresh_time", False):
