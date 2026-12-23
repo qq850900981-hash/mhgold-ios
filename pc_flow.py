@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsg8"
+FLOW_VER = "2026-12-24tsg9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6667,6 +6667,30 @@ def _mh_limit_live_view():
             if lab is None and tm is None:
                 continue
             hit += 1
+            try:
+                if not getattr(w, "_mh_limdbg", False):
+                    w._mh_limdbg = True
+                    _pm = "-"
+                    _lbt = "None"
+                    try:
+                        _lb = getattr(w, "lab", None)
+                        if _lb is not None:
+                            _lbt = _lb.__class__.__name__
+                            _p = _lb.pixmap() if hasattr(_lb, "pixmap") else None
+                            if _p is not None and not _p.isNull():
+                                _pm = "%dx%d" % (_p.width(), _p.height())
+                    except Exception:
+                        _lbt = "err"
+                    _it = -1
+                    try:
+                        _t0 = getattr(w, "timer", None)
+                        if _t0 is not None and hasattr(_t0, "interval"):
+                            _it = _t0.interval()
+                    except Exception:
+                        pass
+                    _log("live dbg >>> lab=%s pm=%s timer_ms=%d" % (_lbt, _pm, _it))
+            except Exception:
+                pass
             # 1) 帧率上限
             try:
                 if tm is not None and hasattr(tm, "interval"):
