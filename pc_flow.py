@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e34"
+FLOW_VER = "2026-12-23e35"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4350,20 +4350,28 @@ def _mh_plamp_install():
             # 灯走这个 tick（它一定是当前版本在跑），在上灯左边挂一条「比对」灯条
             try:
                 import time as _t2
+                from PySide6.QtWidgets import QLabel as _QLc
+                from PySide6.QtCore import QPoint as _QPc
+                _W5 = self.window()
                 _lu = getattr(self, "_mh_lb_pull", None)
                 _lbc = getattr(self, "_mh_lb_cmp", None)
-                if _lbc is None:
-                    from PySide6.QtWidgets import QLabel as _QLc
-                    _lbc = _QLc(self)
+                if _lbc is None or _lbc.parent() is not _W5:
+                    try:
+                        if _lbc is not None:
+                            _lbc.hide()
+                            _lbc.deleteLater()
+                    except Exception:
+                        pass
+                    _lbc = _QLc(_W5)
                     _lbc.setAlignment(132)
                     _lbc.setText("比对 未跑")
                     _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
                     self._mh_lb_cmp = _lbc
                     _lbc.show()
-                    _log("cmp lamp created")
+                    _log("cmp lamp created(parent=window)")
                 if _lu is not None and _lu.isVisible():
-                    _gu = _lu.geometry()
-                    _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_gu.height()))
+                    _gu = _lu.mapTo(_W5, _QPc(0, 0))
+                    _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_lu.height()))
                     if not _lbc.isVisible():
                         _lbc.show()
                     _lbc.raise_()
