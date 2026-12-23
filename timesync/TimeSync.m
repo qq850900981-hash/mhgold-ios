@@ -285,6 +285,17 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     return YES;
 }
 
+// 外部调用接口：梦幻投屏/投屏服务可用 openUrl("mhgoldtimesync://sync") 或直接 runApp("com.mhgold.timesync")
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options
+{
+    if (!self.syncing) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self syncNow:nil];
+        });
+    }
+    return YES;
+}
+
 - (void)applicationDidBecomeActive:(UIApplication *)application
 {
     [self startBootAutoRefresh];
