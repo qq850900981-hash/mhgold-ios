@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e29"
+FLOW_VER = "2026-12-23e30"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4503,9 +4503,14 @@ def _mh_pull_lamp_install():
     _cur5 = str(getattr(_gp, "_mh_pullver", "") or "")
     if _cur5 and _ver5 < _cur5:
         return
-    if not getattr(_RP, "_mh_lamp2_hooked", False):
+    if getattr(_RP, "_mh_lamp2_hooked_ver", "") != _ver5:
         try:
-            _opull = _RP.pull_wx
+            if not hasattr(_RP, "_mh_pullwx_orig"):
+                _RP._mh_pullwx_orig = _RP.pull_wx
+            if not hasattr(_RP, "_mh_omat_orig"):
+                _RP._mh_omat_orig = _RP._on_matched
+            _opull = _RP._mh_pullwx_orig
+            _omat = _RP._mh_omat_orig
 
             def _pull_wx(self, *a, **k):
                 r = _opull(self, *a, **k)
@@ -4515,21 +4520,30 @@ def _mh_pull_lamp_install():
                     pass
                 return r
 
-            _RP.pull_wx = _pull_wx
-
-            _omat = _RP._on_matched
-
             def _on_matched(self, res):
                 r = _omat(self, res)
                 try:
                     self._mh_match_ts = _t5.time()
+                    _n5 = -1
+                    if isinstance(res, dict):
+                        for _k5 in ("n_hits", "hits", "n", "count", "total"):
+                            _v5c = res.get(_k5)
+                            if isinstance(_v5c, (list, tuple)):
+                                _n5 = len(_v5c)
+                                break
+                            if isinstance(_v5c, int):
+                                _n5 = _v5c
+                                break
+                    self._mh_match_n = _n5
                 except Exception:
                     pass
                 return r
 
+            _RP.pull_wx = _pull_wx
             _RP._on_matched = _on_matched
             _RP._mh_lamp2_hooked = True
-            _log("pull lamp hooked")
+            _RP._mh_lamp2_hooked_ver = _ver5
+            _log("pull lamp hooked ver=%s" % _ver5)
         except Exception as _e5:
             _log("pull lamp hook err %r" % (_e5,))
             return
@@ -4579,6 +4593,43 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         _now5 = _t5.time()
+        # 上灯左边的比对灯条：上一次比对完成多久前 + 这一轮比对了多少条
+        try:
+            _lbc = getattr(_w, "_mh_lb_cmp", None)
+            if _lbc is None:
+                _lbc = _QL5(_w)
+                _lbc.setAlignment(_Qt5.AlignCenter)
+                _lbc.setText("比对 未跑")
+                _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
+                _w._mh_lb_cmp = _lbc
+                _lbc.show()
+            _p6 = _live.mapTo(_w, _QP5(0, 0))
+            _w6b = 132
+            _lbc.setGeometry(max(0, int(_p6.x()) - _w6b - 6),
+                             max(0, int(_p6.y()) - 23), _w6b, 21)
+            _lbc.raise_()
+            _mts6 = float(getattr(_w, "_mh_match_ts", 0) or 0)
+            _mn6 = getattr(_w, "_mh_match_n", None)
+            if _mts6 <= 0:
+                _t6, _st6 = "比对 未跑", "dead"
+            else:
+                _age6 = _now5 - _mts6
+                if _age6 < 90:
+                    _ags6 = "%.0fs前" % _age6
+                elif _age6 < 3600:
+                    _ags6 = "%.0f分前" % (_age6 / 60.0)
+                else:
+                    _ags6 = "%.0f时前" % (_age6 / 3600.0)
+                _ns6 = ("%d条" % _mn6) if isinstance(_mn6, int) and _mn6 >= 0 else "—"
+                _t6 = "比对 %s · %s" % (_ags6, _ns6)
+                _st6 = "ok" if _age6 < 180 else ("slow" if _age6 < 600 else "dead")
+            if _lbc.text() != _t6:
+                _lbc.setText(_t6)
+            if getattr(_w, "_mh_cmp_st", "") != _st6:
+                _w._mh_cmp_st = _st6
+                _lbc.setStyleSheet(_MH_LAMP_QSS.get(_st6, _MH_LAMP_QSS["wait"]))
+        except Exception as _e6b:
+            pass
         _ncnt = len(getattr(_w, "_raw_groups", []) or [])
         _busy5 = bool(getattr(_w, "_auto_busy", False))
         _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
