@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24ts11"
+FLOW_VER = "2026-12-24ts12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5663,15 +5663,15 @@ def _ts_sync_any(host, timeout=15):
     import urllib.request
     ok, _info = _ts_sync_direct(host, timeout=timeout)
     if ok:
-        return True
+        return True, "8766"
     try:
         url = "http://%s:8767/sync?t=%d" % (host, int(_t.time()))
         req = urllib.request.Request(url, headers={"User-Agent": "mhgold-timesync"})
         with urllib.request.urlopen(req, timeout=timeout) as r:
             r.read()
-        return True
+        return True, "8767"
     except Exception:
-        return False
+        return False, "8766/8767都不通"
 
 
 def _ts_timeserver_ensure():
@@ -5902,6 +5902,7 @@ def _ts_open(w):
     syncs = {}
     pending = {}
     queued = {}
+    reasons = {}
     loading = {"done": True, "running": False}
     pending_anom = [False]
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
@@ -5958,7 +5959,10 @@ def _ts_open(w):
                 timestr = "手机 " + _fmt_epoch(ep)
                 anom = abs(ep - now) > _TS_ANOM_SEC
                 if host in syncs:
-                    tag = "  ✓已对时" if syncs.get(host) else "  ⚠对时失败"
+                    if syncs.get(host):
+                        tag = "  ✓已对时"
+                    else:
+                        tag = "  ⚠对时失败·%s" % (reasons.get(host) or "")
             txt = (cb._mh_base.replace("{TIME}", timestr)
                    + ("  ⚠时间异常" if anom else "") + tag)
             if txt != getattr(cb, "_mh_txt", None):
@@ -5995,12 +5999,13 @@ def _ts_open(w):
                     fails[host] = True
                     return
                 times[host] = ep
-                ok = _ts_sync_any(host)
+                ok, why = _ts_sync_any(host)
                 ep2 = _ts_phone_epoch(host, port, timeout=3.0)
                 if ep2 is not None:
                     times[host] = ep2
                     ok = abs(ep2 - _time.time()) <= _TS_ANOM_SEC
                 syncs[host] = bool(ok)
+                reasons[host] = "" if ok else (why or "未对上")
                 try:
                     _ts_log("ts auto dev=%s host=%s ok=%s" % (num, host, ok))
                 except Exception:
@@ -6025,6 +6030,7 @@ def _ts_open(w):
             fails.pop(host, None)
             syncs.pop(host, None)
             queued.pop(host, None)
+            reasons.pop(host, None)
         for cb in sel:
             _queue_one(cb.property("mh_num"), cb.property("mh_host"),
                        cb.property("mh_port"))
@@ -6062,6 +6068,7 @@ def _ts_open(w):
             fails.pop(host, None)
             syncs.pop(host, None)
             queued.pop(host, None)
+            reasons.pop(host, None)
         _update_boxes()
 
     for cb in boxes:
