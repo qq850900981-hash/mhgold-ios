@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-23e10"
+FLOW_VER = "2026-12-23e11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4417,3 +4417,127 @@ try:
             pass
 except Exception as _e_rd:
     _log("rawdir err %r" % (_e_rd,))
+
+
+# ============ 收货助手：在 读/发 灯正上方再加一个「面板」灯 ============
+# 读/发 灯只能证明两个服务端口活着，面板自己拉取/比对卡死时它照样绿。这盏灯盯的是面板本体：
+# 最近一次成功拉取多久前、比对线程是否卡住。绝对定位叠在 lb_live 上方，不动原布局、不挤任何控件。
+_MH_LAMP_QSS = {
+    "ok": "color:#0f9d58;background:#e9f9f0;border:1px solid #b5e8c9;border-radius:10px;font-size:12px;",
+    "slow": "color:#ad6800;background:#fffbe6;border:1px solid #ffe58f;border-radius:10px;font-size:12px;",
+    "dead": "color:#cf1322;background:#fff1f0;border:1px solid #ffa39e;border-radius:10px;font-size:12px;",
+    "wait": "color:#8c8c8c;background:#f5f5f5;border:1px solid #e0e0e0;border-radius:10px;font-size:12px;",
+}
+
+
+def _mh_pull_lamp_install():
+    import sys as _s5
+    import time as _t5
+    _gp = _s5.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None:
+        return
+    if not getattr(_RP, "_mh_lamp2_hooked", False):
+        try:
+            _opull = _RP.pull_wx
+
+            def _pull_wx(self, *a, **k):
+                r = _opull(self, *a, **k)
+                try:
+                    self._mh_pull_ts = _t5.time()
+                except Exception:
+                    pass
+                return r
+
+            _RP.pull_wx = _pull_wx
+
+            _omat = _RP._on_matched
+
+            def _on_matched(self, res):
+                r = _omat(self, res)
+                try:
+                    self._mh_match_ts = _t5.time()
+                except Exception:
+                    pass
+                return r
+
+            _RP._on_matched = _on_matched
+            _RP._mh_lamp2_hooked = True
+            _log("pull lamp hooked")
+        except Exception as _e5:
+            _log("pull lamp hook err %r" % (_e5,))
+            return
+    try:
+        from PySide6.QtWidgets import QApplication as _QA5, QLabel as _QL5
+        from PySide6.QtCore import QPoint as _QP5, Qt as _Qt5
+    except Exception:
+        return
+    for _w in _QA5.allWidgets():
+        try:
+            if not isinstance(_w, _RP):
+                continue
+        except Exception:
+            continue
+        _live = getattr(_w, "lb_live", None)
+        if _live is None:
+            continue
+        _lb = getattr(_w, "_mh_lb_pull", None)
+        if _lb is None:
+            try:
+                _lb = _QL5(_w)
+                _lb.setCursor(_Qt5.PointingHandCursor)
+                _lb.setAlignment(_Qt5.AlignCenter)
+                _lb.setText("面板 ● 检测中")
+                _lb.setStyleSheet(_MH_LAMP_QSS["wait"])
+                _w._mh_lb_pull = _lb
+                _w._mh_lamp2_st = "wait"
+                _lb.show()
+                _log("pull lamp created")
+            except Exception as _e6:
+                _log("pull lamp create err %r" % (_e6,))
+                return
+        try:
+            _p5 = _live.mapTo(_w, _QP5(0, 0))
+            _wid = max(96, int(_live.width()) + 8)
+            _lb.setGeometry(int(_p5.x()), max(0, int(_p5.y()) - 23), _wid, 21)
+        except Exception:
+            pass
+        _now5 = _t5.time()
+        _pts = float(getattr(_w, "_mh_pull_ts", 0) or 0)
+        _page = _now5 - _pts if _pts else -1.0
+        _busy5 = bool(getattr(_w, "_auto_busy", False))
+        _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
+        if _busy5 and _bs5 and (_now5 - _bs5) > 60:
+            _txt5, _st5 = "面板 ● 比对卡住", "slow"
+        elif _page < 0:
+            _txt5, _st5 = "面板 ● 未拉取", "wait"
+        elif _page <= 180:
+            _txt5, _st5 = "面板 ● %.0fs" % _page, "ok"
+        elif _page <= 600:
+            _txt5, _st5 = "面板 ● 停 %.0f分" % (_page / 60.0), "slow"
+        else:
+            _txt5, _st5 = "面板 ● 停了 %.0f分" % (_page / 60.0), "dead"
+        try:
+            if getattr(_w, "_mh_lamp2_st", "") != _st5:
+                _w._mh_lamp2_st = _st5
+                _lb.setStyleSheet(_MH_LAMP_QSS.get(_st5, _MH_LAMP_QSS["wait"]))
+            if _lb.text() != _txt5:
+                _lb.setText(_txt5)
+        except Exception:
+            pass
+        return
+
+
+try:
+    _mh_pull_lamp_install()
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        try:
+            _tm2.timeout.connect(_mh_pull_lamp_install)
+        except Exception:
+            pass
+except Exception as _e_l2:
+    _log("pull lamp err %r" % (_e_l2,))
