@@ -2,6 +2,7 @@
 // 自动从 NTP / HTTP Date / 电脑投屏授时服务取时间，并通过 root helper 设置系统时间
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <CoreLocation/CoreLocation.h>
 #import <sys/time.h>
 #import <sys/socket.h>
 #import <netdb.h>
@@ -217,28 +218,68 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@interface AppDelegate : UIResponder <UIApplicationDelegate, CLLocationManagerDelegate>
 @property (strong, nonatomic) UIWindow *window;
 @property (strong, nonatomic) UILabel *nowLabel;
 @property (strong, nonatomic) UILabel *statusLabel;
 @property (strong, nonatomic) UITextField *serverField;
 @property (strong, nonatomic) UIButton *syncButton;
 @property (strong, nonatomic) NSTimer *timer;
+@property (strong, nonatomic) CLLocationManager *locationManager;
 @property (assign, nonatomic) BOOL syncing;
 @end
 
 @implementation AppDelegate
 
+- (void)startBootAutoRefresh
+{
+    if (![CLLocationManager locationServicesEnabled]) return;
+    if (!self.locationManager) {
+        self.locationManager = [[CLLocationManager alloc] init];
+        self.locationManager.delegate = self;
+        self.locationManager.desiredAccuracy = kCLLocationAccuracyThreeKilometers;
+        self.locationManager.pausesLocationUpdatesAutomatically = NO;
+        if (@available(iOS 9.0, *)) {
+            self.locationManager.allowsBackgroundLocationUpdates = YES;
+        }
+    }
+    CLAuthorizationStatus st = [CLLocationManager authorizationStatus];
+    if (st == kCLAuthorizationStatusNotDetermined) {
+        [self.locationManager requestAlwaysAuthorization];
+    }
+    [self.locationManager startMonitoringSignificantLocationChanges];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didChangeAuthorizationStatus:(CLAuthorizationStatus)status
+{
+    if (status == kCLAuthorizationStatusAuthorizedAlways || status == kCLAuthorizationStatusAuthorizedWhenInUse) {
+        [manager startMonitoringSignificantLocationChanges];
+    }
+}
+
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations
+{
+    if (!self.syncing) {
+        [self syncNow:nil];
+    }
+}
+
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error
+{
+}
+
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
+    BOOL fromLocation = (launchOptions[UIApplicationLaunchOptionsLocationKey] != nil);
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     UIViewController *vc = [UIViewController new];
     vc.view.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:1.0];
     self.window.rootViewController = vc;
     [self.window makeKeyAndVisible];
     [self buildUIInView:vc.view];
+    [self startBootAutoRefresh];
     [self refreshNow];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(fromLocation ? 0.1 : 0.5) * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         [self syncNow:nil];
     });
     return YES;
@@ -246,6 +287,7 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
 
 - (void)applicationDidBecomeActive:(UIApplication *)application
 {
+    [self startBootAutoRefresh];
     [self refreshNow];
     if (!self.syncing) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -318,7 +360,7 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     y += 74;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 NTP / HTTP 授时\n连不上外网时使用下方投屏电脑地址";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 已开启后台刷新";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -396,7 +438,7 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
         usleep(300000);
         time_t after = time(NULL);
         BOOL ok = (labs((long)(after - (time_t)epoch)) < 5);
-        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n已自动设置 24 小时制",
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n24 小时制 · 简体中文 · 中国地区",
                                 ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
                                 formatTime((time_t)epoch), formatTime(after)];
         if (!ok) {
