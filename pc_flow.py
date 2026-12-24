@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh54"
+FLOW_VER = "2026-12-24tsh60"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4821,7 +4821,8 @@ _MH_ALERT_SENT = {"ts": 0.0, "kind": ""}
 
 
 def _mh_push_alert(kind, text):
-    """拉取/灯异常时发微信给「胡萝卜」。同类 30 分钟最多一条，失败不重试，避免重复刷屏"""
+    """已按用户要求停用：不再向微信发送【出货助手异常】播报（2026-12-24）"""
+    return
     try:
         import threading as _thA
         import json as _jA
