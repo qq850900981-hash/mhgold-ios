@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop7"
+FLOW_VER = "2026-12-25cleanloop8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -14484,3 +14484,91 @@ def _lian_on_go(w, btn):
             w._mh_lian_status = "启动失败"
         except Exception:
             pass
+
+
+# ==================== 远程指令：lian_task.json 触发一键连（无需人点面板） ====================
+def _mh_remote_task_path():
+    import os
+    return os.path.join(r"C:\wxsniff", "lian_task.json")
+
+
+def _mh_remote_task_run():
+    """读 C:\\wxsniff\\lian_task.json（dev/count/nonce），按 nonce 去重后自动对指定设备起一键连。"""
+    import os, json
+    p = _mh_remote_task_path()
+    try:
+        if not os.path.exists(p):
+            return
+        with open(p, "r", encoding="utf-8") as f:
+            t = json.load(f)
+    except Exception as e:
+        _log("remote task read err %r" % (e,))
+        return
+    nonce = str(t.get("nonce") or "")
+    try:
+        dev = int(t.get("dev") or 0)
+        cnt = max(1, min(999, int(t.get("count") or 1)))
+    except Exception:
+        return
+    if (not nonce) or (not dev):
+        return
+    done_p = os.path.join(r"C:\wxsniff", "lian_task_done.txt")
+    try:
+        if os.path.exists(done_p):
+            with open(done_p, "r", encoding="utf-8") as f:
+                if f.read().strip() == nonce:
+                    return
+    except Exception:
+        pass
+
+    def _go():
+        try:
+            from PySide6.QtWidgets import QApplication
+            target = None
+            for w in QApplication.allWidgets():
+                try:
+                    if not hasattr(w, "b_lian_go"):
+                        continue
+                    if int(_live_dev_no(w) or 0) != dev:
+                        continue
+                    target = w
+                    break
+                except Exception:
+                    continue
+            _log("remote task dev=%s found=%s nonce=%s" % (dev, bool(target), nonce))
+            if target is None:
+                return False
+            if getattr(target, "_mh_lian_running", False):
+                _log("remote task dev=%s already running" % dev)
+                return True
+            try:
+                target.b_lian_count.setText(str(cnt))
+            except Exception:
+                pass
+            _lian_on_go(target, getattr(target, "b_lian_go", None))
+            try:
+                with open(done_p, "w", encoding="utf-8") as f:
+                    f.write(nonce)
+            except Exception:
+                pass
+            return True
+        except Exception as e:
+            _log("remote task go err %r" % (e,))
+            return False
+
+    try:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(1200, _go)
+    except Exception:
+        _go()
+
+
+try:
+    _log("remote task hook ver=%s" % FLOW_VER)
+    _mh_remote_task_run()
+except Exception as _e_rt:
+    try:
+        _log("remote task boot err %r" % (_e_rt,))
+    except Exception:
+        pass
+
