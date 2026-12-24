@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh35"
+FLOW_VER = "2026-12-24tsh36"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10043,5 +10043,98 @@ def _mh_live_direct_preload():
 
 try:
     _mh_live_direct_preload()
+except Exception:
+    pass
+
+
+# ============ 回退大屏“等首帧/缓存预载”包装，恢复原始打开逻辑 ============
+def _mh_live_direct_preload_revert():
+    try:
+        import sys as _sn, inspect as _insn
+        from PySide6.QtCore import QObject as _QOn3, Slot as _SLn3, Qt as _Qtn3, QMetaObject as _QMn3
+        from PySide6.QtWidgets import QApplication as _QAn3
+        mods = [m for n, m in _sn.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            fn = LW.__init__
+            orig = None
+            seen = set()
+            cur = fn
+            # 顺着闭包找最底层原始 __init__
+            for _ in range(8):
+                if cur is None or id(cur) in seen:
+                    break
+                seen.add(id(cur))
+                if getattr(cur, "__name__", "") == "__init__":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is None:
+                # 备用：从 closure 里找最深的函数
+                cur = fn; cands = []
+                for _ in range(8):
+                    found = None
+                    try:
+                        for c in (cur.__closure__ or ()):
+                            v = c.cell_contents
+                            if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                                found = v; break
+                    except Exception:
+                        pass
+                    if found is None: break
+                    cands.append(found); cur = found
+                orig = cands[-1] if cands else None
+            if orig is not None:
+                LW.__init__ = orig
+            for attr in ("_mh_wait_frame", "_mh_direct_preload"):
+                try:
+                    delattr(LW, attr)
+                except Exception:
+                    pass
+
+        app = _QAn3.instance()
+        if app is not None:
+            class _BR(_QOn3):
+                @_SLn3()
+                def run(self):
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ == "LiveWindow":
+                            try:
+                                t = getattr(w, "_mh_reveal_timer", None)
+                                if t is not None:
+                                    t.stop()
+                            except Exception:
+                                pass
+                            try:
+                                w.setWindowOpacity(1.0)
+                            except Exception:
+                                pass
+                    try:
+                        _sn.modules["ui_tweak"]._log("live direct preload reverted, orig=%s" % (orig.__qualname__ if orig else None))
+                    except Exception:
+                        pass
+            br = _BR()
+            br.moveToThread(app.thread())
+            _sn.modules["ui_tweak"].__dict__["_mh_revert_live_bridge"] = br
+            _QMn3.invokeMethod(br, "run", _Qtn3.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s30
+            _s30.modules["ui_tweak"]._log("live revert err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_direct_preload_revert()
 except Exception:
     pass
