@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh48"
+FLOW_VER = "2026-12-24tsh49"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10572,5 +10572,41 @@ try:
 except Exception as _e:
     try:
         _u48._log("TSH48 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh49: 停掉诊断轮询定时器，避免 700ms 一次的界面卡顿
+try:
+    import sys as _s49
+    _u49 = _s49.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO49, Slot as _SL49, Qt as _Qt49, QMetaObject as _QM49
+    from PySide6.QtWidgets import QApplication as _QA49
+    _app49 = _QA49.instance()
+    class _STOP49(_QO49):
+        @_SL49()
+        def run(self):
+            for _k in ("_mh_diag45", "_mh_livedbg3", "_mh_livedbg2", "_mh_livedbg_timer", "_mh_livedbg2_timer"):
+                _o = _u49.__dict__.get(_k)
+                if _o is None:
+                    continue
+                try:
+                    _t = getattr(_o, "t", None) or _o
+                    if _t is not None and hasattr(_t, "stop"):
+                        _t.stop()
+                    if hasattr(_o, "stop"):
+                        _o.stop()
+                except Exception:
+                    pass
+            try:
+                _u49._log("TSH49 diag timers stopped")
+            except Exception:
+                pass
+    st49 = _STOP49(); st49.moveToThread(_app49.thread())
+    _u49.__dict__["_mh_stop49"] = st49
+    _QM49.invokeMethod(st49, "run", _Qt49.QueuedConnection)
+except Exception as _e:
+    try:
+        _u49._log("TSH49 err %r" % (_e,))
     except Exception:
         pass
