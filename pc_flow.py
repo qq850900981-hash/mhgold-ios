@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop6"
+FLOW_VER = "2026-12-25cleanloop7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -561,6 +561,27 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                         _st("确认登出：点登出")
                         _tapf(0.583, 0.574)
                 _time.sleep(0.6)
+                continue
+            # 安全验证/滑块拼图弹窗：屏幕上有它就不是标题页。原来会被当成标题页，
+            # 一直点右上角「用户」空转（点的是弹窗外，永远不动），这里先按验证流程关掉。
+            try:
+                _vw = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(qimg, 0.0, 0.0, 1.0, 1.0) or []))
+                _vw = _vw.replace(" ", "").replace("\u3000", "")
+            except Exception:
+                _vw = ""
+            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw):
+                _vn = int(last_tap.get("_verify_n", 0) or 0) + 1
+                last_tap["_verify_n"] = _vn
+                if _vn >= 3:
+                    _st("安全验证连续 3 次关不掉，按异常账号处理")
+                    return False
+                if _can_tap("verify_puzzle_close", 2.6):
+                    _st("识别到安全验证滑块弹窗，按验证流程关掉（第%d次）" % _vn)
+                    try:
+                        _safe_verify_invalid_flow(w, stop_fn=stop_fn, status_fn=_st, acct="")
+                    except Exception as _ev:
+                        _log("verify close err %r" % (_ev,))
+                _time.sleep(0.8)
                 continue
             if state == "title":
                 # 标题页：一律点「用户」→切换账号，不点「登录游戏」
@@ -12799,6 +12820,27 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                         _st("确认登出：点登出")
                         _tapf(0.583, 0.574)
                 _time.sleep(0.6)
+                continue
+            # 安全验证/滑块拼图弹窗：屏幕上有它就不是标题页。原来会被当成标题页，
+            # 一直点右上角「用户」空转（点的是弹窗外，永远不动），这里先按验证流程关掉。
+            try:
+                _vw = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(qimg, 0.0, 0.0, 1.0, 1.0) or []))
+                _vw = _vw.replace(" ", "").replace("\u3000", "")
+            except Exception:
+                _vw = ""
+            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw):
+                _vn = int(last_tap.get("_verify_n", 0) or 0) + 1
+                last_tap["_verify_n"] = _vn
+                if _vn >= 3:
+                    _st("安全验证连续 3 次关不掉，按异常账号处理")
+                    return False
+                if _can_tap("verify_puzzle_close", 2.6):
+                    _st("识别到安全验证滑块弹窗，按验证流程关掉（第%d次）" % _vn)
+                    try:
+                        _safe_verify_invalid_flow(w, stop_fn=stop_fn, status_fn=_st, acct="")
+                    except Exception as _ev:
+                        _log("verify close err %r" % (_ev,))
+                _time.sleep(0.8)
                 continue
             if state == "title":
                 # 标题页：一律点「用户」→切换账号，不点「登录游戏」
