@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh62"
+FLOW_VER = "2026-12-24tsh63"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2320,6 +2320,7 @@ def _lian_worker(w, btn, count):
             def _handle_invalid(_kind):
                 """异常账号处理：按当前界面走安全验证/人脸温馨提示清理流程 → 移入 WPS「盒子无效」。"""
                 nonlocal invalid_count
+                _t_inv0 = _time.time()
                 if _lian_stopped(w):
                     set_status("已停止")
                     return False
@@ -2349,7 +2350,15 @@ def _lian_worker(w, btn, count):
                         set_status("第%d/%d号：异常账号清理/切换账号失败，跳过清理，继续下一号" % (step, count))
                         _log("lian invalid skip-clean dev=%s" % _live_dev_no(w))
                     _tag = ""
-                if _take_uc_moved(acct):
+                _uc_face_moved = False
+                try:
+                    if "人脸" in str(_flow_inv_reason_get() or ""):
+                        _d_uc = getattr(w, "_mh_uc_invalid_done", None)
+                        if isinstance(_d_uc, dict) and float(_d_uc.get("ts") or 0) >= (_t_inv0 - 2):
+                            _uc_face_moved = True
+                except Exception:
+                    _uc_face_moved = False
+                if _uc_face_moved or _take_uc_moved(acct):
                     moved, mmsg = True, ""
                     set_status("第%d/%d号：账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动" % (step, count, acct))
                 else:
