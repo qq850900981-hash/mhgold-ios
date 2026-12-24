@@ -1,1 +1,10676 @@
-FLOW_VER = "2026-12-24boot2"
+# -*- coding: utf-8 -*-
+"""梦幻投屏金币版 · 一键连流程远程脚本（云端热载入，改完推送几秒内生效，不用打包）
+
+机制：本文件在 ui_tweak 模块命名空间里 exec。定义/覆盖同名函数即可接管一键连流程的识别与操作。
+推送：把本文件更新到 github qq850900981-hash/mhgold-ios main 分支的 pc_flow.py
+（或大屏面板日志框上方点「流程同步」立刻拉取）。
+必须保留 FLOW_VER；载入只覆盖变化的函数，脚本出错自动保留旧版。
+"""
+import re as _flow_re
+
+FLOW_VER = "2026-12-24tsh54"
+
+if not callable(globals().get("_flow_orig_quick_login_page")):
+    _flow_orig_quick_login_page = _ocr_is_quick_login_page
+if not callable(globals().get("_flow_orig_login_state_q")):
+    _flow_orig_login_state_q = _ocr_login_state_q
+
+
+def _flow_ocr_text(img, full=False):
+    """OCR 文字：full=False 只读 clean OCR（裁切区）；full=True 再并上全屏 OCR。"""
+    out = []
+    fns = ("_clean_ocr_q", "_aux_ocr_q") if full else ("_clean_ocr_q",)
+    for fn in fns:
+        try:
+            for it in (globals()[fn](img) or []):
+                out.append(str(it.get("text") or ""))
+        except Exception:
+            pass
+    return "".join(out).replace(" ", "").replace("\u3000", "")
+
+
+def _flow_saved_account_login(img):
+    """已记账号的「账号登录页」：梦幻西游 logo + 上次登录 + 红色「登录」+ 底部「其他账号登录」。
+    与带红色易头像的快速登录页不同：头像是青绿色图标、账号是掩码（167****3858）。"""
+    try:
+        txt = _flow_ocr_text(img, False)
+    except Exception:
+        return False
+    if ("其他账号登录" in txt) and (
+            ("上次登录" in txt) or bool(_flow_re.search(r"\d{3}\*+\d{3,4}", txt))):
+        return True
+    # clean OCR 裁切区（y 0.20~0.86）可能裁掉底部按钮：页面像登录页时再用全屏 OCR 看一次
+    if ("登录" not in txt) and ("账号" not in txt):
+        return False
+    try:
+        txt2 = _flow_ocr_text(img, True)
+    except Exception:
+        return False
+    return ("其他账号登录" in txt2) and (
+        ("上次登录" in txt2) or bool(_flow_re.search(r"\d{3}\*+\d{3,4}", txt2)))
+
+
+def _ocr_is_quick_login_page(img):
+    """快速登录页：原红色易头像判定，外加已记账号的账号登录页（同样点「其他账号登录」进下一步）。"""
+    try:
+        if _flow_orig_quick_login_page(img):
+            return True
+    except Exception:
+        pass
+    try:
+        return _flow_saved_account_login(img)
+    except Exception:
+        return False
+
+
+# ==================== 登录安全验证页（要发送6位验证码） ====================
+def _flow_is_verify_code_page(img):
+    """「登录安全验证」页：账号存在安全风险…发送 909174 至 1069…（立即发送 / 已发送）。
+    注意它不是「当前设备有风险」页（那种页面文字是“当前设备有风险/其他设备登录”，没有“安全风险”+“发送”）。"""
+    def _hit(t):
+        return ("登录安全验证" in t) or (("安全风险" in t) and ("发送" in t))
+    try:
+        t = _flow_ocr_text(img, False)
+    except Exception:
+        t = ""
+    if _hit(t):
+        return True
+    # clean OCR 裁切区没框到正文时，页面像登录/验证页才用全屏 OCR 再确认一次
+    if ("验证" in t) or ("发送" in t) or ("安全" in t) or ("客服" in t):
+        try:
+            if _hit(_flow_ocr_text(img, True)):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _flow_verify_code_step(w, stop_fn=None, status_fn=None, attempts=3):
+    """登录安全验证（6位验证码）页：识别投屏上的6位验证码 → 填侧栏六位框 → 发送 → 等发送成功 → 点投屏「已发送」。"""
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+        _log("flow verify %s" % s)
+
+    for i in range(max(1, int(attempts or 1))):
+        try:
+            if stop_fn is not None and stop_fn():
+                return False
+        except Exception:
+            pass
+        info = None
+        try:
+            info = _ocr_verify_screen(w)
+        except Exception:
+            info = None
+        code = str((info or {}).get("code") or "")
+        _st("验证码页：识别到%s，自动发送（第%d次）" % (code or "?", i + 1))
+        ok = False
+        try:
+            ok = bool(_verify_auto_worker(w, stop_fn, status_fn, True))
+        except Exception as e:
+            _log("flow verify worker err %r" % (e,))
+        try:
+            _time.sleep(0.8)
+        except Exception:
+            pass
+        if ok:
+            info2 = None
+            try:
+                info2 = _ocr_verify_screen(w)
+            except Exception:
+                info2 = None
+            if not (info2 or {}).get("code"):
+                _st("验证码页：已发送并离开该页")
+                return True
+            try:
+                _verify_tap_sent_retry(w, status_fn, 2)
+            except Exception:
+                pass
+            try:
+                _time.sleep(0.8)
+            except Exception:
+                pass
+            try:
+                info3 = _ocr_verify_screen(w)
+            except Exception:
+                info3 = None
+            if not (info3 or {}).get("code"):
+                _st("验证码页：补点已发送后已离开该页")
+                return True
+        try:
+            _time.sleep(0.6)
+        except Exception:
+            pass
+    return False
+
+
+def _ocr_login_state_q(img):
+    """登录流程界面识别：先走原判定；把「登录安全验证（发6位验证码）页」单独认成 verify_code，
+    避免被“设备有风险”误判成 device_risk 直接停掉。"""
+    st = _flow_orig_login_state_q(img)
+    if st in ("device_risk", "unknown", "safe_verify", "tips", "in_game", "menu"):
+        try:
+            if _flow_is_verify_code_page(img):
+                return "verify_code"
+        except Exception:
+            pass
+    return st
+
+
+try:
+    _LOGIN_STATE_CN = dict(_LOGIN_STATE_CN)
+    _LOGIN_STATE_CN["verify_code"] = "登录安全验证页（发6位验证码）"
+except Exception:
+    pass
+
+
+# ==================== 覆盖后的流程（原函数拷贝 + verify_code 分支） ====================
+# ==================== 异常账号安全验证：左上角关闭按钮 ====================
+try:
+    _TOPL_OCR
+except NameError:
+    _TOPL_OCR = {'obj': None, 'err': ''}
+
+
+def _ocr_region_q(qimg, x0, y0, x1, y1):
+    """只对指定区域做 OCR（归一化坐标），返回 [{text,score,fx,fy,x0,x1,y0,y1}]。"""
+    try:
+        from PySide6.QtGui import QImage
+        import numpy as _np
+        if qimg is None or qimg.isNull():
+            return []
+        W, H = qimg.width(), qimg.height()
+        ax0 = max(0, int(W * float(x0))); ax1 = min(W, int(W * float(x1)))
+        ay0 = max(0, int(H * float(y0))); ay1 = min(H, int(H * float(y1)))
+        if ax1 - ax0 < 12 or ay1 - ay0 < 12:
+            return []
+        sub = qimg.copy(ax0, ay0, ax1 - ax0, ay1 - ay0).convertToFormat(QImage.Format_RGB888)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        arr = _np.frombuffer(bytes(sub.constBits()), dtype=_np.uint8,
+                             count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        arr = _np.ascontiguousarray(arr[:, :, ::-1])
+        if _TOPL_OCR["obj"] is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                _TOPL_OCR["obj"] = RapidOCR()
+            except Exception as e:
+                if _TOPL_OCR["err"] != str(e):
+                    _TOPL_OCR["err"] = str(e)
+                    _log("topl ocr init err %r" % (e,))
+                return []
+        res, _el = _TOPL_OCR["obj"](arr)
+        out = []
+        for it in (res or []):
+            try:
+                box = it[0]; txt = str(it[1] or "").strip(); sc = float(it[2] or 0)
+                xs = [float(p[0]) + ax0 for p in box]
+                ys = [float(p[1]) + ay0 for p in box]
+                out.append({"text": txt, "score": sc,
+                            "fx": (min(xs) + max(xs)) / 2.0 / W,
+                            "fy": (min(ys) + max(ys)) / 2.0 / H,
+                            "x0": min(xs) / W, "x1": max(xs) / W,
+                            "y0": min(ys) / H, "y1": max(ys) / H})
+            except Exception:
+                continue
+        return out
+    except Exception as e:
+        _log("ocr region err %r" % (e,))
+        return []
+
+
+def _find_x_icon(qimg, rx1=0.11, ry1=0.13):
+    """左上角按像素找 ✕ 图标：返回归一化中心 (fx, fy) 或 None。"""
+    try:
+        from PySide6.QtGui import QImage
+        import numpy as _np
+        if qimg is None or qimg.isNull():
+            return None
+        W, H = qimg.width(), qimg.height()
+        x1 = max(18, int(W * float(rx1))); y1 = max(18, int(H * float(ry1)))
+        sub = qimg.copy(0, 0, x1, y1).convertToFormat(QImage.Format_RGB888)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        arr = _np.frombuffer(bytes(sub.constBits()), dtype=_np.uint8,
+                             count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        r = arr[:, :, 0].astype(_np.float32)
+        g = arr[:, :, 1].astype(_np.float32)
+        b = arr[:, :, 2].astype(_np.float32)
+        gray = 0.299 * r + 0.587 * g + 0.114 * b
+        mask = gray < 120
+        ys, xs = _np.nonzero(mask)
+        if len(xs) < 20:
+            return None
+        bx0, bx1, by0, by1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+        bw = bx1 - bx0 + 1
+        bh = by1 - by0 + 1
+        if bw < 8 or bh < 8 or bw > 34 or bh > 34:
+            return None
+        if not (0.65 <= float(bw) / float(bh) <= 1.55):
+            return None
+        fill = float(len(xs)) / float(bw * bh)
+        if fill < 0.12 or fill > 0.62:
+            return None
+        n = max(6, min(bw, bh))
+        d1 = d2 = 0
+        for i in range(n):
+            px = bx0 + int(i * (bw - 1) / float(n - 1))
+            py = by0 + int(i * (bh - 1) / float(n - 1))
+            if mask[py, px]:
+                d1 += 1
+            qx = bx0 + (bw - 1) - int(i * (bw - 1) / float(n - 1))
+            if mask[py, qx]:
+                d2 += 1
+        if d1 / float(n) < 0.55 or d2 / float(n) < 0.55:
+            return None
+        return ((bx0 + bx1) / 2.0 / float(W), (by0 + by1) / 2.0 / float(H))
+    except Exception as e:
+        _log("find x icon err %r" % (e,))
+        return None
+
+
+def _topleft_close_pos(qimg):
+    """左上角关闭按钮：先认「关闭 / ✕」文字，再按像素认 ✕ 图标，返回 (fx, fy) 或 None。"""
+    try:
+        for it in _ocr_region_q(qimg, 0.0, 0.0, 0.34, 0.16):
+            t = str(it.get("text") or "")
+            if ("关闭" in t) or (t in ("✕", "×", "╳", "X", "x")):
+                return (it.get("fx"), it.get("fy"))
+    except Exception:
+        pass
+    return _find_x_icon(qimg)
+
+
+def _safe_verify_invalid_flow(w, stop_fn=None, status_fn=None, acct=""):
+    """登录后遇到「安全验证」网页或「账号使用存在安全风险」网页，都视为异常账号：
+    点左上角返回箭头 → 如仍在验证网页则点「关闭」→ 点邮箱登录框左上角返回箭头，
+    回到其他账号登录页/快速登录页即结束。调用方随后先移入 WPS「盒子无效」，再登录下一账号。"""
+    def _st(s):
+        _log("safe[%s] %s" % (acct, s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    def _shot_q():
+        from PySide6.QtGui import QImage
+        img = _dev_shot_image(w)
+        if img is None:
+            return None
+        return img.convertToFormat(QImage.Format_RGB888)
+
+    def _tapf(fx, fy):
+        img = _dev_shot_image(w)
+        sw, sh = (img.width(), img.height()) if img is not None else (736, 414)
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.15)
+
+    def _is_on_verify(q):
+        return q is not None and (_is_safe_verify_page(q) or _is_account_risk_page(q))
+
+    def _is_account_login(q):
+        return q is not None and (_ocr_is_other_login_page(q) or _ocr_is_quick_login_page(q)
+                                  or _ocr_is_quick_login_dialog_q(q))
+
+    def _wait_account_login(timeout=4.0):
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < timeout:
+            if _stop():
+                return None
+            q = _shot_q()
+            if _is_account_login(q):
+                return q
+            _time.sleep(0.3)
+        return None
+
+    try:
+        # 0) 「安全验证」滑块拼图弹窗（请完成安全验证 + 向右拖动滑块填充拼图）：异常登录页，
+        #    先点弹窗右上角 ✕ 关掉弹窗；关掉后是「安全验证/输入账号」页，再按下面的安全验证流程走
+        for _pcap in range(3):
+            if _stop():
+                return False
+            _qcap = _shot_q()
+            if _qcap is None:
+                break
+            try:
+                _cap_kind = _safe_verify_text_kind(_clean_ocr_q(_qcap))
+            except Exception:
+                _cap_kind = ""
+            if _cap_kind != "captcha":
+                break
+            _st("安全验证：点弹窗右上角 ✕ 关掉滑块拼图%s" % ("（补点）" if _pcap else ""))
+            _tapf(0.703, 0.274)
+            _time.sleep(1.2)
+
+        # 1) 安全验证/账号风险页：只点最上面那条导航栏的箭头/「关闭」，
+        #    不要点网页内容里的「< 返回」（那层退不出去，会一直在页面里打转）
+        q0 = _shot_q()
+        fx, fy = 0.050, 0.068
+        _cpos = None
+        try:
+            _cpos = _topleft_close_pos(q0)
+        except Exception:
+            _cpos = None
+        if _cpos is not None:
+            _st("安全验证：识别到左上角关闭按钮，点击关闭")
+            _time.sleep(0.3)
+            _tapf(_cpos[0], _cpos[1])
+        else:
+            _st("安全验证：点最上面的返回箭头")
+            _time.sleep(0.5)
+            _tapf(fx, fy)
+        _time.sleep(1.4)
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None or not _is_on_verify(q):
+                break
+            _cp2 = None
+            try:
+                _cp2 = _topleft_close_pos(q)
+            except Exception:
+                _cp2 = None
+            if _cp2 is not None:
+                _st("安全验证：识别到左上角关闭按钮，点击关闭%s" % ("（补点）" if attempt else ""))
+                _tapf(_cp2[0], _cp2[1])
+                _time.sleep(1.4)
+                continue
+            has_close = False
+            try:
+                for it in (_clean_ocr_q(q) or []):
+                    if "关闭" in str(it.get("text") or ""):
+                        has_close = True
+                        break
+            except Exception:
+                pass
+            if has_close:
+                _st("安全验证：点左上角「关闭」")
+                _tapf(0.085, 0.068)
+            else:
+                _st("安全验证：再点一次返回箭头")
+                _tapf(fx, fy)
+            _time.sleep(1.4)
+
+        # 2) 关闭后会回到邮箱账号密码登录框：点登录框右上角 ✕ 把登录框叉掉
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None:
+                break
+            if _is_account_login(q):
+                _st("已回到账号登录页")
+                return True
+            if _ocr_is_email_login_page(q):
+                _st("邮箱登录框：点右上角 ✕ 叉掉登录框" if attempt == 0 else "邮箱登录框：补点 ✕")
+                _time.sleep(0.4)
+                _tapf(0.724, 0.274)
+                _time.sleep(1.3)
+                continue
+            break
+
+        # 3) 叉掉后回到标题页：点右上角「用户」，继续后面的登录流程
+        #    走到「用户中心」页：识别「易」图标后面的账号 → 直接移入 WPS「盒子无效」→ 再继续后面流程
+        def _uc_mark(qq_):
+            try:
+                if qq_ is None or not _ocr_is_user_center_q(qq_):
+                    return False
+                _uc_acct_ = _user_center_ocr_account(qq_)
+                if not _uc_acct_:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                    return True
+                _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct_)
+                _uc_ok_, _uc_msg_ = _wps_move_account_invalid(_uc_acct_)
+                if _uc_ok_:
+                    _uc_invalid_remember(w, _uc_acct_)
+                    _st("用户中心：账号 %s 已直接移入「盒子无效」%s" % (
+                        _uc_acct_, ("（%s）" % _uc_msg_) if _uc_msg_ else ""))
+                else:
+                    _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct_, _uc_msg_))
+                return True
+            except Exception as _e_uc_:
+                _log("safe verify user center step err %r" % (_e_uc_,))
+                return False
+
+        for attempt in range(3):
+            if _stop():
+                return False
+            q = _shot_q()
+            if q is None:
+                break
+            st = _ocr_login_state_q(q)
+            if st == "user_center":
+                _uc_mark(q)
+                break
+            if st in ("title", "settings") or _ocr_find_login_game_btn_rgb(q) is not None:
+                _st("回标题页：点右上角「用户」继续登录流程")
+                _tapf(0.943, 0.082)
+                _time.sleep(1.3)
+                # 等用户中心弹出来，识别「易」图标后面的账号直接移入「盒子无效」
+                _t_uc = _time.monotonic()
+                while _time.monotonic() - _t_uc < 4.0:
+                    if _stop():
+                        return False
+                    _q_uc = _shot_q()
+                    if _q_uc is not None and _uc_mark(_q_uc):
+                        break
+                    _time.sleep(0.35)
+                break
+            _time.sleep(0.5)
+        _st("安全验证处理完成")
+        return True
+    except Exception as e:
+        _log("safe verify flow err %r" % (e,))
+        _st("安全验证关闭流程出错：%s" % str(e)[:40])
+        return False
+
+
+# ==================== 账号清理入口：从当前界面开始操作 ====================
+
+def _clean_nav_to_list(w, stop_fn=None, status_fn=None, timeout=85.0):
+    """账号清理入口：识别当前停在哪个界面，就从哪个界面开始操作（标题页/用户中心/登录页/
+    已记账号登录页…点登录框右侧箭头展开账号列表），一路走到账号列表展开。"""
+    return _flow_clean_nav_inner(w, stop_fn=stop_fn, status_fn=status_fn, timeout=timeout)
+
+
+def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
+    """识别当前界面并继续走到邮箱账号密码页：
+    标题页→右上角用户→用户中心→切换账号→快速登录页点「其他账号登录」→
+    其他账号页勾选协议→点「网易邮箱」→（协议弹窗同意并登录）→邮箱账号密码页；
+    若当前已经在其中任一后续界面，就从该界面开始继续。"""
+    def _st(s):
+        _log("prep[login] %s" % s)
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    def _tapf(fx, fy):
+        img = _dev_shot_image(w)
+        sw, sh = (img.width(), img.height()) if img is not None else (736, 414)
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.12)
+
+    try:
+        from PySide6.QtGui import QImage
+        t0 = _time.monotonic()
+        last_tap = {}
+        agree_checked = False
+        _last_state = [None]
+        _none_n = 0
+        def _can_tap(key, gap=2.2):
+            now = _time.monotonic()
+            if now - last_tap.get(key, 0.0) < gap:
+                return False
+            last_tap[key] = now
+            return True
+        while _time.monotonic() - t0 < max(4.0, float(timeout or 28.0)):
+            if _stop():
+                return False
+            img = _dev_shot_image(w)
+            if img is None:
+                _none_n += 1
+                if _none_n == 5:
+                    _st("取设备截图失败，重试中…")
+                _time.sleep(0.35)
+                continue
+            _none_n = 0
+            qimg = img.convertToFormat(QImage.Format_RGB888)
+            state = _ocr_login_state_q(qimg)
+            if state != _last_state[0]:
+                _last_state[0] = state
+                _st("当前界面：%s" % _login_state_cn(state))
+            if state == "email_pw":
+                return True
+            if state == "verify_code":
+                _st("当前停在登录安全验证页（要发6位验证码），自动识别→发送→已发送")
+                _flow_verify_code_step(w, stop_fn, status_fn)
+                _time.sleep(0.9)
+                continue
+            # 异常/设备类界面：不在这里硬等，立刻交回调用方按当前界面转异常账号流程（识别到哪就从哪续做）
+            if state == "device_risk":
+                _st("出现「当前设备有风险」页面＝设备问题，已停止")
+                return False
+            if state in ("face", "safe_verify"):
+                _st("当前停在%s（异常账号界面），转异常账号处理" % _login_state_cn(state))
+                return False
+            if state == "tips" and _ocr_tips_is_abnormal_q(qimg):
+                _st("当前停在温馨提示弹窗（异常账号界面），转异常账号处理")
+                return False
+            if state in ("settings", "logout_confirm"):
+                # 设置页/确认登出弹窗：按登出流程点下去（这里只负责把账号切出，之后识别到哪个界面再从哪继续）
+                if state == "settings":
+                    if _can_tap("prep_settings_switch", 2.2):
+                        _st("系统设置页：点切换账号")
+                        _tapf(0.290, 0.860)
+                else:
+                    if _can_tap("prep_logout_yes", 2.2):
+                        _st("确认登出：点登出")
+                        _tapf(0.583, 0.574)
+                _time.sleep(0.6)
+                continue
+            if state == "title":
+                # 标题页：一律点「用户」→切换账号，不点「登录游戏」
+                cnt = int(last_tap.get("_title_n", 0) or 0) + 1
+                last_tap["_title_n"] = cnt
+                if _can_tap("title_act", 2.0):
+                    if _title_page_action(w, qimg) == "user":
+                        _st("标题页：点「用户」→切换账号")
+                    elif cnt > 3:
+                        _tapf(0.943, 0.082)
+                _time.sleep(0.55)
+                continue
+            if state == "user_center":
+                # 用户中心（截图2）：点右上角「切换账号」
+                if _can_tap("uc_switch", 2.2):
+                    _st("用户中心：点切换账号")
+                    _tapf(0.764, 0.316)
+                _time.sleep(0.55)
+                continue
+            if state == "phone_login":
+                # 手机号登录页（+86/下一步）：就停在这个界面，直接从本页的「网易邮箱」进邮箱账号密码页，
+                # 不回退到快速登录页/其他账号登录页
+                now = _time.monotonic()
+                if not agree_checked:
+                    agree_checked = True
+                    last_tap["other_netease"] = now
+                    if _ocr_agree_box_checked_q(qimg):
+                        _st("用户协议已勾选，跳过")
+                    else:
+                        _st("勾选用户协议")
+                        _tapf(0.361, 0.737)
+                        _time.sleep(0.35)
+                    _st("点网易邮箱")
+                    _tapf(0.478, 0.671)
+                    _time.sleep(0.7)
+                    continue
+                if _can_tap("other_netease", 2.2):
+                    _st("点网易邮箱")
+                    _tapf(0.478, 0.671)
+                _time.sleep(0.7)
+                continue
+            if state == "quick_login":
+                agree_checked = False
+                if _can_tap("quick_other", 2.2):
+                    _st("点其他账号登录")
+                    _tp = _ocr_find_text_center(qimg, "其他账号登录")
+                    if _tp is not None:
+                        _tap_screen_xy(w, _tp[0] * qimg.width(), _tp[1] * qimg.height(),
+                                       qimg.width(), qimg.height())
+                        _time.sleep(0.12)
+                    else:
+                        _tapf(0.501, 0.732)
+                _time.sleep(0.6)
+                continue
+            if state == "other_login":
+                now = _time.monotonic()
+                if not agree_checked:
+                    agree_checked = True
+                    last_tap["other_netease"] = now
+                    if _ocr_agree_box_checked_q(qimg):
+                        _st("用户协议已勾选，跳过")
+                    else:
+                        # 截图2：未勾选时才点「我已详细阅读并同意」，已勾选不能再点否则会取消
+                        _st("勾选用户协议")
+                        _tapf(0.361, 0.737)
+                        _time.sleep(0.35)
+                    _st("点网易邮箱")
+                    _tapf(0.478, 0.671)
+                    _time.sleep(0.7)
+                    continue
+                if _can_tap("other_netease", 2.2):
+                    _st("点网易邮箱")
+                    _tapf(0.478, 0.671)
+                _time.sleep(0.7)
+                continue
+            if state in ("tips", "unknown"):
+                # 用户协议弹窗：底部红色「同意并登录」按钮
+                try:
+                    res = _ocr_find_send_btn_rgb(qimg)
+                except Exception:
+                    res = None
+                if res is not None:
+                    (bx, by), _box = res
+                    if (float(by) / qimg.height()) >= 0.62 and not _ocr_is_email_login_page(qimg):
+                        _st("点同意并登录")
+                        _tap_screen_xy(w, bx, by, qimg.width(), qimg.height())
+                        _time.sleep(1.1)
+                        continue
+            _time.sleep(0.35)
+        _st("等待邮箱账号登录页超时（最后界面：%s）" % _login_state_cn(_last_state[0]))
+        return False
+    except Exception as e:
+        _log("prepare login err %r" % (e,))
+        return False
+
+
+def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
+    """从当前游戏界面走到账号列表展开状态（标题页/用户中心/切换账号/登录页/游戏内均可）。"""
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    last_tap = {}
+    tries = {}
+
+    def _tapf(fx, fy, q):
+        now = _time.monotonic()
+        if now - float(last_tap.get("any", 0.0) or 0.0) < 0.55:
+            _time.sleep(0.2)
+            return False
+        last_tap["any"] = now
+        return _clean_tap_norm(w, fx, fy, q)
+
+    t0 = _time.monotonic()
+    while _time.monotonic() - t0 < max(12.0, float(timeout or 85.0)):
+        if _stop():
+            return None
+        q = _clean_q(w)
+        if q is None:
+            _time.sleep(0.35)
+            continue
+        try:
+            if _clean_list_open_q(q):
+                return q
+        except Exception:
+            pass
+        state = _ocr_login_state_q(q)
+        key = state
+        if state == "phone_login" and _is_phone_login_page(w, q):
+            # 停在手机号登录页＝账号列表本来就干净，无需清理，直接跳过
+            _st("清理：识别到手机号登录页，无需清理，跳过清理流程")
+            return "__phone_login__"
+        if state == "verify_code":
+            _st("清理：当前停在登录安全验证页（要发6位验证码），自动发送验证码…")
+            _flow_verify_code_step(w, stop_fn, status_fn)
+            _time.sleep(0.8)
+            continue
+        if state == "device_risk":
+            _st("清理：「当前设备有风险」页面＝设备问题，已停止")
+            return "__device_risk__"
+        if state == "quick_login":
+            tries[key] = tries.get(key, 0) + 1
+            if tries[key] <= 1:
+                _st("清理：点击账号右侧箭头，展开账号列表")
+            _tapf(0.668, 0.459, q)
+            _time.sleep(0.75)
+            q2 = _clean_q(w)
+            if q2 is not None:
+                if _clean_list_open_q(q2):
+                    return q2
+                items2 = _clean_ocr_q(q2)
+                if _clean_find_word(items2, ("添加新账号", "删除记录", "除记录", "完成"), fy0=0.44, fy1=0.90) is not None:
+                    return q2
+            continue
+        if state == "title":
+            tries[key] = tries.get(key, 0) + 1
+            if tries[key] == 1:
+                _st("清理：标题页点「用户」→切换账号")
+            if _title_page_action(w, q) != "user":
+                _tapf(0.943, 0.082, q)
+            _time.sleep(0.85)
+            continue
+        if state == "user_center":
+            _tapf(0.764, 0.316, q)
+            _time.sleep(0.65)
+            continue
+        if state == "settings":
+            _tapf(0.290, 0.860, q)
+            _time.sleep(0.65)
+            continue
+        if state == "logout_confirm":
+            _tapf(0.583, 0.574, q)
+            _time.sleep(0.65)
+            continue
+        if state in ("in_game", "menu"):
+            _st("清理：当前在游戏内，先切出账号…")
+            _logout_to_email_login(w, stop_fn=stop_fn, status_fn=status_fn, acct="", timeout=32.0)
+            continue
+        if state == "email_pw":
+            _st("清理：返回账号登录页")
+            _tapf(0.298, 0.252, q)
+            _time.sleep(0.7)
+            continue
+        if state == "other_login":
+            tries[key] = tries.get(key, 0) + 1
+            if tries[key] <= 2:
+                _st("清理：返回快速登录页")
+                _tapf(0.298, 0.252, q)
+                _time.sleep(0.7)
+            else:
+                _st("清理：关闭其他登录页")
+                _tapf(0.702, 0.264, q)
+                _time.sleep(0.7)
+            continue
+        # 未知界面：若停在确认删除弹窗则先取消；否则稍等
+        items = _clean_ocr_q(q)
+        if _clean_find_word(items, ("确认删除",)) is not None:
+            _tapf(0.396, 0.612, q)
+            _time.sleep(0.5)
+            continue
+        tries["unknown"] = tries.get("unknown", 0) + 1
+        if tries["unknown"] % 8 == 0:
+            _st("清理：识别当前画面中…")
+        _time.sleep(0.45)
+    return None
+
+
+# ==================== 流程同步：暂停→同步→等5秒→继续 ====================
+def _flow_sync_now_inner(w=None):
+    """手动「流程同步」：立刻拉云端流程并热载入。返回 (ok, 中文提示)。"""
+    import hashlib as _hl
+    old_ver = _FLOW_RT.get("ver") or ""
+    src = _flow_rt_fetch(timeout=30)
+    if not src:
+        return False, "流程同步失败：拉不到云端流程（网络或仓库异常），继续用当前版本 v%s" % (old_ver or "-")
+    h = _hl.md5(src.encode("utf-8", "ignore")).hexdigest()
+    if h == _FLOW_RT.get("hash"):
+        return True, "流程已是最新：v%s" % (old_ver or "?")
+    if not _flow_rt_apply(src, "manual"):
+        return False, "流程同步失败：云端脚本执行出错，已保留旧版 v%s" % (old_ver or "-")
+    try:
+        with open(_flow_rt_cache_path(), "w", encoding="utf-8") as f:
+            f.write(src)
+    except Exception as e:
+        _log("flow rt cache write err %r" % (e,))
+    return True, "流程已更新：v%s → v%s" % (old_ver or "-", _FLOW_RT.get("ver") or "?")
+
+
+
+SYNC_WAIT_SEC = 5.0
+
+
+def _flow_rt_sync_now(w=None):
+    """「流程同步」：先把正在跑的连登流程暂停 → 拉云端热载入 → 等 5 秒确认同步成功 → 继续流程。"""
+    active = False
+    was_paused = False
+    try:
+        active = bool(getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False))
+        was_paused = bool(getattr(w, "_mh_lian_paused", False))
+        if active and not was_paused:
+            w._mh_lian_paused = True
+            _log("flow sync: 流程已暂停，等同步完成")
+    except Exception:
+        pass
+    ok, msg = False, ""
+    try:
+        ok, msg = _flow_sync_now_inner(w)
+    except Exception as e:
+        ok, msg = False, "流程同步失败：%r" % (e,)
+    _log("flow sync: %s" % str(msg))
+    t0 = _time.time()
+    while _time.time() - t0 < SYNC_WAIT_SEC:
+        _time.sleep(0.2)
+    try:
+        if active and not was_paused:
+            w._mh_lian_paused = False
+            if ok:
+                msg = "%s｜已等 %d 秒，流程继续" % (msg, int(SYNC_WAIT_SEC))
+            else:
+                msg = "%s｜已等 %d 秒，用当前版本继续流程" % (msg, int(SYNC_WAIT_SEC))
+            _log("flow sync: %s" % ("继续流程" if ok else "同步失败，继续流程（旧版）"))
+    except Exception:
+        pass
+    return ok, msg
+
+
+
+# ==================== 异常清理：安全验证界面点关闭后继续 ====================
+def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
+    """账号未成功进入游戏（人脸识别/温馨提示/超时等）后的异常清理流程（放慢节奏，每步先确认画面）：
+    人脸弹窗点「暂不」→ 耐心等温馨提示出现并点「我知道了」→ 回标题页点右上角「用户」→
+    点「切换账号」到账号登录界面后立即结束。
+    注意：这里只切换到账号登录界面，禁止继续执行登录下一账号的流程；
+    由调用方先把当前账号移入 WPS「盒子无效」，再开始下一账号的登录。"""
+    def _st(s):
+        _log("invalid[%s] %s" % (acct, s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    _stop_logged = [False]
+
+    def _stop():
+        if stop_fn is not None and stop_fn():
+            if not _stop_logged[0]:
+                _stop_logged[0] = True
+                _st("已停止")
+            return True
+        return False
+
+    def _shot():
+        return _dev_shot_image(w)
+
+    def _q(img):
+        from PySide6.QtGui import QImage
+        if img.format() != QImage.Format_RGB888:
+            img = img.convertToFormat(QImage.Format_RGB888)
+        return img
+
+    def _tapf(fx, fy):
+        img = _shot()
+        if img is not None:
+            sw, sh = img.width(), img.height()
+        else:
+            sw, sh = 736, 414
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.15)
+
+    def _wait_state(pred, timeout=3.0):
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < timeout:
+            if _stop():
+                return None
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                try:
+                    if pred(q):
+                        return q
+                except Exception:
+                    pass
+            _time.sleep(0.3)
+        return None
+
+    def _is_title(q):
+        return _ocr_find_login_game_btn_rgb(q) is not None
+
+    def _is_tips(q):
+        return _ocr_is_tips_q(q)
+
+    def _tips_btn(q):
+        img = None
+        res = _ocr_find_modal_red_btn_rgb(q)
+        if res is None:
+            res = _ocr_wide_red_btn(_ocr_find_send_btn_rgb(q))
+        if res is None:
+            return None
+        (cx, cy), _box = res
+        return (float(cx) / max(1, q.width()), float(cy) / max(1, q.height()))
+
+    try:
+        # 1) 耐心等人脸识别验证弹窗 / 温馨提示 / 标题页出现（最多 10 秒）
+        first_kind = None
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 10.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                # 「当前设备有风险」：设备问题，第一步就停，别进后续清理
+                if _is_device_risk_page(q):
+                    _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                    return False
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    first_kind = "face"
+                    break
+                if _is_tips(q):
+                    first_kind = "tips"
+                    break
+                if _is_safe_verify_page(q):
+                    first_kind = "safe_verify"
+                    break
+                if _is_title(q):
+                    first_kind = "title"
+                    break
+                # 识别到已在账号登录页/用户中心：前面的步骤已做过，直接从当前界面往下续做
+                if _ocr_is_switched_login(q) or _ocr_is_user_center_q(q):
+                    first_kind = "login"
+                    break
+            _time.sleep(0.3)
+        if first_kind is None:
+            _st("未识别人脸验证弹窗或温馨提示画面，已停止")
+            return False
+
+        # 1.5) 停在「安全验证」（请输入任意手机进行安全验证）：点左上角关闭，然后继续流程
+        if first_kind == "safe_verify":
+            _st("识别到「安全验证」界面，点击左上角关闭，继续流程")
+            ok_sv = False
+            try:
+                ok_sv = _safe_verify_invalid_flow(w, stop_fn=_stop, status_fn=_st, acct=acct)
+            except Exception as e:
+                _st("安全验证关闭出错：%s" % str(e)[:40])
+            if _stop():
+                return False
+            if ok_sv:
+                _st("安全验证已关闭，继续流程")
+                return True
+            for _i in range(3):
+                img = _shot()
+                if img is None:
+                    break
+                q = _q(img)
+                if not (_is_safe_verify_page(q) or _is_account_risk_page(q)):
+                    _st("安全验证已关闭，继续流程")
+                    return True
+                pos = None
+                try:
+                    pos = _topleft_close_pos(q)
+                except Exception:
+                    pos = None
+                if pos is None:
+                    pos = (0.085, 0.058)
+                _st("安全验证：点左上角关闭%s" % ("" if _i == 0 else "（补点）"))
+                _tapf(pos[0], pos[1])
+                _time.sleep(1.4)
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                if not (_is_safe_verify_page(q) or _is_account_risk_page(q)):
+                    _st("安全验证已关闭，继续流程")
+                    return True
+            _st("安全验证界面关不掉，已停止")
+            return False
+
+        # 2) 人脸识别验证弹窗：慢一点，先等弹窗稳定，再点右侧灰色「暂不」
+        if first_kind == "face":
+            _st("人脸验证：等待弹窗稳定…")
+            _time.sleep(0.9)
+            if _stop():
+                return False
+            for attempt in range(3):
+                if _stop():
+                    return False
+                img = _shot()
+                if img is None:
+                    _time.sleep(0.5)
+                    continue
+                q = _q(img)
+                gi = _ocr_find_green_btn_rgb(q)
+                if gi is None:
+                    break
+                gx, gy = gi[0]
+                fy = max(0.50, min(0.90, float(gy) / max(1, img.height())))
+                _st("人脸验证：点暂不" if attempt == 0 else "人脸验证：暂不未点中，重试")
+                _time.sleep(0.6)
+                _tapf(0.674, fy)
+                _st("人脸验证：已点暂不，慢慢等待温馨提示出现…")
+                # 温馨提示可能延迟几秒才弹出：这里给足 12 秒，绝不急着判失败
+                q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq) or _ocr_is_user_center_q(qq),
+                                 12.0)
+                if q2 is not None:
+                    break
+                img2 = _shot()
+                if img2 is not None and _ocr_find_green_btn_rgb(_q(img2)) is not None:
+                    _st("人脸验证：暂不未生效，等 1.5 秒后重试")
+                    _time.sleep(1.5)
+                    continue
+                break
+            # 点完暂不后若人脸弹窗还在，先给一次额外慢等，仍不消失才停止
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    _st("人脸验证：弹窗仍在，继续慢等温馨提示…")
+                    q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq)
+                                     or _ocr_is_user_center_q(qq), 6.0)
+                    if q2 is None:
+                        _st("人脸验证弹窗未关闭，已停止")
+                        return False
+        if _stop():
+            return False
+
+        # 3) 温馨提示弹窗：可能连续弹多个（普通温馨提示 + 防沉迷温馨提示），逐个点「我知道了」，
+        #    每次点完重新识别，直到真正稳定停在标题页/用户中心/账号登录页
+        if first_kind == "face":
+            _st("等待温馨提示弹窗…")
+        tips_clicked = 0
+        arrived_title = False
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 60.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is None:
+                _time.sleep(0.35)
+                continue
+            q = _q(img)
+            # 先认「当前设备有风险」：这是设备问题，直接停，绝不走温馨提示/异常账号那套
+            if _is_device_risk_page(q):
+                _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                return False
+            if _is_tips(q):
+                tips_btn = _tips_btn(q)
+                if tips_btn is not None:
+                    tips_clicked += 1
+                    _st("温馨提示：点我知道了" if tips_clicked == 1
+                        else "又弹出一个温馨提示（第%d个）：点我知道了" % tips_clicked)
+                    _time.sleep(0.8 if tips_clicked == 1 else 0.5)  # 放慢：看清弹窗再点
+                    _tapf(tips_btn[0], tips_btn[1])
+                    _st("温馨提示：已点我知道了，等待弹窗关闭/下一个提示…")
+                    _time.sleep(1.0)
+                    continue
+            if _ocr_is_user_center_q(q) or _ocr_is_switched_login(q):
+                arrived_title = True
+                break
+            if _is_title(q):
+                # 标题页要稳定：刚点完温馨提示，等 0.9 秒看会不会又弹一个提示
+                _time.sleep(0.9)
+                img2 = _shot()
+                q2 = _q(img2) if img2 is not None else None
+                if q2 is not None and (_is_tips(q2) or _is_device_risk_page(q2)):
+                    continue
+                arrived_title = True
+                break
+            _time.sleep(0.3)
+        if not arrived_title:
+            _st("温馨提示未关闭，已停止" if tips_clicked else "未识别到温馨提示，已停止")
+            return False
+        if tips_clicked:
+            _st("温馨提示已关闭（共点了%d个）" % tips_clicked)
+        if _stop():
+            return False
+
+        # 4) 回标题页后，慢一点：点右上角「用户」→ 打开用户中心（或直接弹出账号登录框）
+        _time.sleep(0.9)
+        img = _shot()
+        q = _q(img) if img is not None else None
+        if q is None:
+            _st("读取画面失败，已停止")
+            return False
+        if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+            if not _is_title(q):
+                q = _wait_state(lambda qq: _is_title(qq) or _ocr_is_user_center_q(qq)
+                                or _ocr_is_switched_login(qq), 5.0)
+                if q is None:
+                    _st("未回到标题页，无法打开用户中心，已停止")
+                    return False
+            if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+                opened = None
+                for attempt in range(3):
+                    if _stop():
+                        return False
+                    _st("标题页：点右上角用户" if attempt == 0 else "用户中心/登录框：未打开，重试点用户")
+                    _time.sleep(0.6)
+                    _tapf(0.943, 0.082)
+                    opened = _wait_state(lambda qq: _ocr_is_user_center_q(qq)
+                                         or _ocr_is_switched_login(qq), 4.0)
+                    if opened is not None:
+                        break
+                if opened is None:
+                    _st("未打开用户中心或账号登录框，已停止")
+                    return False
+                q = opened
+        if _stop():
+            return False
+
+        # 4.5) 用户中心页：先识别红色「易」图标后面显示的账号，识别完直接移入 WPS「盒子无效」，再继续后面的切换账号流程
+        try:
+            if _ocr_is_user_center_q(q):
+                _uc_acct = _user_center_ocr_account(q)
+                if _uc_acct:
+                    _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct)
+                    _uc_ok, _uc_msg = _wps_move_account_invalid(_uc_acct)
+                    if _uc_ok:
+                        _uc_invalid_remember(w, _uc_acct)
+                        _st("用户中心：账号 %s 已直接移入「盒子无效」%s" % (
+                            _uc_acct, ("（%s）" % _uc_msg) if _uc_msg else ""))
+                    else:
+                        _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct, _uc_msg))
+                else:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+        except Exception as _e_uc:
+            _log("invalid flow user center step err %r" % (_e_uc,))
+        if _stop():
+            return False
+
+        # 5) 用户中心：慢一点，点「切换账号」，确认进入账号登录界面后立即停止本流程
+        if not _ocr_is_switched_login(q):
+            _st("用户中心：点切换账号")
+            _time.sleep(0.7)
+            switched = None
+            for attempt in range(3):
+                if _stop():
+                    return False
+                if attempt > 0:
+                    _st("用户中心：切换账号未进入登录界面，重试")
+                    _time.sleep(0.9)
+                _tapf(0.764, 0.316)
+                switched = _wait_state(_ocr_is_switched_login, 5.0)
+                if switched is not None:
+                    break
+            if switched is None:
+                _st("未进入账号登录界面，已停止")
+                return False
+        _st("已切换到账号登录界面（等待移入盒子无效，再登录下一账号）")
+        _time.sleep(0.5)
+        return not _stop()
+    except Exception as e:
+        _log("invalid flow err %r" % (e,))
+        _st("异常清号流程出错：%s" % str(e)[:40])
+        return False
+
+
+def _clean_email_in_targets(el, targets):
+    """是否是后台换号数据里的账号：宁可多留（判 True 就不删），绝不因 OCR 误读把正确账号当无效删掉。"""
+    el = str(el or "").strip().lower()
+    if not el:
+        return True
+    if el in targets:
+        return True
+    try:
+        import difflib
+        a1, _s1, _d1 = el.partition("@")
+        for t in (targets or ()):
+            tt = str(t or "").strip().lower()
+            if not tt:
+                continue
+            if len(el) >= 8 and (tt.startswith(el) or el.startswith(tt)):
+                return True
+            if abs(len(el) - len(tt)) <= 3 and difflib.SequenceMatcher(None, el, tt).ratio() >= 0.86:
+                return True
+            a2, _s2, _d2 = tt.partition("@")
+            if len(a1) >= 5 and a1 == a2:
+                return True
+            # OCR 截断兜底：同域名且识别出的本地部分是后台账号本地部分的片段
+            # （如后台 757578882@qq.com 在列表里被读成 8882@qq.com）→ 当同一账号保留，不删
+            if _d1 and _d2 and _d1 == _d2 and len(a1) >= 4 and a2 and (
+                    a2.startswith(a1) or a2.endswith(a1) or a1 in a2):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _clean_img_sig(q):
+    """轻量画面指纹：不 OCR，只采样账号弹窗列表区域，避免背景动画/时间变化干扰。"""
+    try:
+        w_, h_ = q.width(), q.height()
+        pts = []
+        for gy in range(12):
+            for gx in range(10):
+                x = int(w_ * (0.33 + 0.35 * gx / 9.0))
+                y = int(h_ * (0.34 + 0.50 * gy / 11.0))
+                pts.append(int(q.pixel(x, y)) & 0xFFFFFF)
+        return tuple(pts)
+    except Exception:
+        return None
+
+
+def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
+    """账号列表展开后，一直上滑滑到列表最下方：画面不再动（到底）就停，不瞎划；
+    到底后再 OCR 一次找「删除记录」并点击进入删除模式。"""
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and bool(stop_fn())
+
+    def _try_click_delete(q, items):
+        if _clean_dmode(q, items):
+            return q, items
+        allit = list(items or [])
+        _cands = []
+        for _it in allit:
+            _t = str(_it.get("text") or "")
+            if ("删除" in _t) or ("添加" in _t):
+                _cands.append((_t, round(float(_it.get("fx") or 0), 3), round(float(_it.get("fy") or 0), 3)))
+        _log("clean del cands=%r" % (_cands,))
+        c = _clean_find_word(allit, ("删除记录", "除记录", "删除"), fy0=0.35, fy1=0.98)
+        if c is None:
+            c2 = _clean_find_word(allit, ("添加新账号",), fy0=0.35, fy1=0.98)
+            if c2 is not None:
+                c = (min(0.72, c2[0] + 0.18), c2[1])
+        if c is None:
+            return None
+        _st("清理：点击「删除记录」进入删除模式")
+        try:
+            q.save(r"C:\wxsniff\clean_pre_del.png")
+        except Exception:
+            pass
+        _log("clean tap del at (%.3f,%.3f)" % (c[0], c[1]))
+        _clean_tap_norm(w, c[0], c[1], q)
+        _time.sleep(1.10)
+        for _wi, _wait in enumerate((0, 0.9)):
+            if _wait:
+                _time.sleep(_wait)
+            q2 = _clean_q(w)
+            if q2 is None:
+                return None
+            try:
+                q2.save(r"C:\wxsniff\clean_post_del_%d.png" % _wi)
+            except Exception:
+                pass
+            items2 = list(_clean_ocr_wide(q2) or [])
+            if _clean_dmode(q2, items2):
+                return q2, items2
+        return None
+
+    try:
+        _st("清理：滚到列表最下方")
+        t0 = _time.monotonic()
+        _cv = getattr(w, "canvas", None)
+        for _i in range(12):
+            if _stop():
+                return None, []
+            q = _clean_q(w)
+            if q is None:
+                _time.sleep(0.20)
+                continue
+            items = list(_clean_ocr_wide(q) or [])
+            if _clean_dmode(q, items):
+                return q, items
+            if (_clean_find_word(items, ("删除记录", "除记录"), fy0=0.35, fy1=0.98) is not None
+                    or _clean_find_word(items, ("添加新账号",), fy0=0.35, fy1=0.98) is not None):
+                # 到底了，看到底部按钮就立刻点「删除记录」，不再继续滑
+                got = _try_click_delete(q, items)
+                if got is not None:
+                    return got
+                q9 = _clean_q(w)
+                if q9 is not None:
+                    try:
+                        q9.save(r"C:\wxsniff\clean_del_fail.png")
+                    except Exception:
+                        pass
+                    _log("clean del fail items=%r" % (
+                        [str(x.get("text"))[:24] for x in (_clean_ocr_wide(q9) or [])],))
+                _st("清理：已到底没找到「删除记录」，跳过账号清理")
+                return None, []
+            if _time.monotonic() - t0 > 20.0:
+                break
+            try:
+                if _cv is not None:
+                    _start_wheel(_cv, -120)
+            except Exception as e:
+                _log("clean enter wheel err %r" % (e,))
+            _time.sleep(0.40)
+        _st("清理：没找到「删除记录」，跳过账号清理")
+        return None, []
+    except Exception as e:
+        _log("clean enter delete mode err %r" % (e,))
+        return None, []
+
+
+_CLEAN_WIDE = {"obj": None}
+
+
+def _clean_ocr_wide(qimg):
+    """一次 OCR 覆盖整个账号弹窗（x 0.12~0.84 / y 0.14~0.97），替代"裁剪 + 全屏"两遍 OCR，省一半时间。"""
+    try:
+        import numpy as _np
+        from PySide6.QtGui import QImage
+        if qimg is None or qimg.isNull():
+            return []
+        if qimg.format() != QImage.Format_RGB888:
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+        try:
+            _ck = int(qimg.cacheKey())
+        except Exception:
+            _ck = id(qimg)
+        if _CLEAN_WIDE.get("key") == _ck and _CLEAN_WIDE.get("val") is not None:
+            return _CLEAN_WIDE["val"]
+        obj = _CLEAN_WIDE.get("obj")
+        if obj is None:
+            try:
+                obj = _CLEAN_OCR.get("obj")
+            except Exception:
+                obj = None
+            if obj is None:
+                try:
+                    _clean_ocr_q(qimg)
+                except Exception:
+                    pass
+                obj = _CLEAN_OCR.get("obj")
+            _CLEAN_WIDE["obj"] = obj
+        if obj is None:
+            return []
+        W, H = qimg.width(), qimg.height()
+        x0 = max(0, int(W * 0.12)); x1 = min(W, int(W * 0.84))
+        y0 = max(0, int(H * 0.14)); y1 = min(H, int(H * 0.97))
+        sub = qimg.copy(x0, y0, x1 - x0, y1 - y0)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        raw = bytes(sub.constBits())
+        arr = _np.frombuffer(raw, dtype=_np.uint8, count=sh * bpl).reshape(sh, bpl)[:, :sw * 3].reshape(sh, sw, 3)
+        arr = _np.ascontiguousarray(arr[:, :, ::-1])
+        res, _el = obj(arr)
+        out = []
+        fw, fh = float(W), float(H)
+        for it in (res or []):
+            try:
+                box = it[0]; txt = str(it[1] or "").strip(); sc = float(it[2] or 0)
+                xs = [float(p[0]) + x0 for p in box]
+                ys = [float(p[1]) + y0 for p in box]
+                if not xs or not ys:
+                    continue
+                out.append({"text": txt, "score": sc,
+                            "fx": (min(xs) + max(xs)) / 2.0 / fw, "fy": (min(ys) + max(ys)) / 2.0 / fh,
+                            "x0": min(xs) / fw, "x1": max(xs) / fw,
+                            "y0": min(ys) / fh, "y1": max(ys) / fh})
+            except Exception:
+                continue
+        _CLEAN_WIDE["key"] = _ck
+        _CLEAN_WIDE["val"] = out
+        return out
+    except Exception as e:
+        _log("clean ocr wide err %r" % (e,))
+        return []
+
+
+def _clean_entries_w(items):
+    """从宽区 OCR 结果里取账号行（含底部 fy 0.9 的行，旧版 0.84 上限会漏）。"""
+    out = []
+    seen = set()
+    for it in (items or []):
+        try:
+            if float(it.get("score") or 0) < 0.45:
+                continue
+            fx = float(it.get("fx") or 0); fy = float(it.get("fy") or 0)
+            if not (0.10 <= fx <= 0.86 and 0.10 <= fy <= 0.98):
+                continue
+            txt = str(it.get("text") or "").replace(" ", "").replace("　", "")
+            for em in _EMAIL_ANY_RE.findall(txt):
+                el = em.strip().lower()
+                if not el or "@" not in el:
+                    continue
+                key = (el, int(round(fy * 100)))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((el, fx, fy, float(it.get("score") or 0)))
+        except Exception:
+            continue
+    out.sort(key=lambda x: x[2])
+    return out
+
+
+def _clean_dmode(qimg, items=None):
+    """是否已在「删除记录」模式：官方判定 + 宽松兜底（"完成"的 OCR 分数常只有 0.66，红减号更可靠）。"""
+    try:
+        if _clean_is_delete_mode(qimg, items):
+            return True
+    except Exception:
+        pass
+    try:
+        for it in (items or []):
+            t = str(it.get("text") or "")
+            if ("完成" in t) and 0.55 <= float(it.get("fy") or 0) <= 0.95:
+                return True
+    except Exception:
+        pass
+    try:
+        if _ocr_find_delete_minus_all(qimg):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _clean_account_list(w, stop_fn=None, status_fn=None):
+    _CLEAN_DIAG = False
+    """清理账号列表：删除不在当前设备后台「换号数据」中的登录记录。
+    从当前界面开始（已记账号登录页→点账号右侧箭头展开列表）→ 上滑到列表底部点「删除记录」
+    → 上滑逐屏识别，后台换号数据里没有的账号点红色减号→确认删除 → 删完点「完成」→ 点右上角 ✕ 关闭。"""
+    try:
+        import ctypes as _ct
+        _ct.windll.kernel32.SetThreadPriority(_ct.windll.kernel32.GetCurrentThreadId(), -2)
+    except Exception:
+        pass
+
+    def _st(s):
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    try:
+        targets, err = _clean_get_bind_emails(w)
+        if err == "后台换号数据为空":
+            targets = set()
+            _st("清理账号：后台换号数据为空，清除账号列表全部账号")
+        elif err or not targets:
+            _st("清理失败：%s" % (err or "后台换号数据为空"))
+            return False
+        else:
+            _st("清理账号：后台换号数据共 %d 个账号" % len(targets))
+        q = _clean_nav_to_list(w, stop_fn=stop_fn, status_fn=status_fn, timeout=90.0)
+        if q == "__phone_login__":
+            _st("账号清理完成：停在手机号登录页，无需清理（已跳过清理流程）")
+            return True
+        if q == "__device_risk__":
+            _st("账号清理中止：当前设备有风险＝设备问题，需换设备处理")
+            return False
+        if q is None:
+            if not _stop():
+                _st("清理失败：未进入账号列表")
+            return False
+        items0 = _clean_ocr_wide(q)
+        if (not _clean_entries_w(items0)
+                and _clean_find_word(items0, ("添加新账号",), fy0=0.60, fy1=0.97) is not None
+                and _clean_find_word(items0, ("删除记录", "除记录"), fy0=0.60, fy1=0.97) is None):
+            try:
+                if _ocr_login_state_q(q) != "title":
+                    _clean_tap_norm(w, 0.702, 0.264, q)
+                    _time.sleep(0.55)
+            except Exception:
+                pass
+            if targets:
+                _st("账号清理完成：账号列表为空，已对应后台换号数据")
+            else:
+                _st("账号清理完成：后台换号数据为空，已清除全部账号（0 个）")
+            return True
+        ent_all = _clean_entries_w(items0)
+        if len(ent_all) == 1 and targets and _clean_email_in_targets(ent_all[0][0], targets):
+            _st("账号清理完成：账号列表只有 1 个账号（%s），无需清理" % ent_all[0][0])
+            return True
+        q, items = _clean_enter_delete_mode(w, stop_fn=stop_fn, status_fn=status_fn)
+        if q is None:
+            if not _stop():
+                _st("清理失败：未进入删除记录模式")
+            return False
+
+        if _CLEAN_DIAG:
+            def _dbg(tag, img):
+                if img is None:
+                    _log("cdbg %s img=None" % tag)
+                    return
+                try:
+                    img.save(r"C:\wxsniff\clean_dbg_%s.png" % tag)
+                except Exception:
+                    pass
+                try:
+                    rows = _aux_ocr_q(img) or []
+                    for _d in sorted(rows, key=lambda z: float(z.get("fy") or 0)):
+                        _log("cdbg %s txt=%r fx=%.2f fy=%.2f sc=%.2f" % (
+                            tag, str(_d.get("text"))[:44], float(_d.get("fx") or 0),
+                            float(_d.get("fy") or 0), float(_d.get("score") or 0)))
+                except Exception as e:
+                    _log("cdbg err %r" % (e,))
+            _st("清理诊断：抓取删除模式画面（本轮不删）")
+            _dbg("a", q)
+            _swipe_screen_frac(w, 0.50, 0.25, 0.50, 0.85, dur=0.10)
+            _time.sleep(0.9)
+            _dbg("b", _clean_q(w))
+            _swipe_screen_frac(w, 0.50, 0.85, 0.50, 0.25, dur=0.10)
+            _time.sleep(0.9)
+            _dbg("c", _clean_q(w))
+            _swipe_screen_frac(w, 0.30, 0.30, 0.30, 0.80, dur=0.90, hold=0.25)
+            _time.sleep(0.7)
+            _dbg("d", _clean_q(w))
+            _swipe_screen_frac(w, 0.42, 0.86, 0.42, 0.26, dur=0.10)
+            _time.sleep(0.8)
+            _dbg("e", _clean_q(w))
+            _st("清理诊断完成，退出")
+            q9 = _clean_q(w)
+            if q9 is not None:
+                try:
+                    _clean_tap_norm(w, 0.500, 0.765, q9)
+                    _time.sleep(0.9)
+                    q8 = _clean_q(w)
+                    if q8 is not None and _ocr_login_state_q(q8) != "title":
+                        _clean_tap_norm(w, 0.702, 0.264, q8)
+                except Exception:
+                    pass
+            return True
+
+        deleted = [0, []]
+        fails = {}
+
+        def _frame():
+            qq = _clean_q(w)
+            if qq is None:
+                return None, None, None
+            it = _clean_ocr_wide(qq)
+            return qq, it, _clean_entries_w(it)
+
+        def _delete_one(ent):
+            """删除一个确认无效的账号：删前重新截屏 OCR 二次确认（同一邮箱仍在原位、仍不在后台数据里）。"""
+            qc, ic, ec = _frame()
+            if qc is None:
+                return False
+            hit = None
+            for e in (ec or []):
+                if e[0] == ent[0] and abs(float(e[2]) - float(ent[2])) <= 0.05:
+                    hit = e
+                    break
+            if hit is None:
+                return False
+            if _clean_email_in_targets(hit[0], targets):
+                return False
+            mins = _ocr_find_delete_minus_all(qc)
+            if not mins:
+                return False
+            cands = sorted(mins, key=lambda m: abs(float(m[1]) - float(hit[2])))
+            if not cands or abs(float(cands[0][1]) - float(hit[2])) > 0.055:
+                return False
+            _st("清理：删除 %s" % hit[0])
+            _clean_tap_norm(w, cands[0][0], cands[0][1], qc)
+            _time.sleep(0.75)
+            qm = _clean_q(w)
+            if qm is None:
+                return False
+            c = None
+            try:
+                res = _ocr_find_modal_red_btn_rgb(qm)
+                if res is not None:
+                    (cx, cy), _box = res
+                    c = (float(cx) / max(1, qm.width()), float(cy) / max(1, qm.height()))
+            except Exception:
+                c = None
+            if c is None:
+                c = _clean_find_word(_clean_ocr_q(qm), ("确认删除",))
+            if c is None:
+                return False
+            _clean_tap_norm(w, c[0], c[1], qm)
+            _time.sleep(1.0)
+            q2 = _clean_q(w)
+            if q2 is None:
+                return False
+            still = any(e[0] == hit[0] for e in _clean_entries_w(_clean_ocr_wide(q2)))
+            if still:
+                _st("清理：%s 仍在列表，稍后重试" % hit[0])
+                return False
+            deleted[0] += 1
+            deleted[1].append(hit[0])
+            _st("清理：已删除 %s（累计 %d）" % (hit[0], deleted[0]))
+            return True
+
+        # 点击「删除记录」后当前位置不动，直接从这里往上逐屏对比识别。
+        # 一屏只露 2~3 行，步子一大中间行就永远看不到（之前 tujsrfw@163.com 就是这么漏的）：
+        # 步长压到约 0.2 屏高，并要求相邻两屏至少有一个共同账号，否则回滑补扫。
+        def _grab(full=False):
+            qq = _clean_q(w)
+            if qq is None:
+                return None, [], []
+            it = list(_clean_ocr_wide(qq) or [])
+            return qq, it, _clean_entries_w(it)
+
+        def _extras_of(entries):
+            ex = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
+                  and float(e[3] if len(e) > 3 else 0) >= 0.72
+                  and 0.12 <= float(e[2]) <= 0.97
+                  and int(fails.get(e[0], 0)) < 2]
+            ex.sort(key=lambda e: e[2])
+            return ex
+
+        def _try_delete(ent, tag=""):
+            if _stop():
+                return False
+            if _delete_one(ent):
+                fails.pop(ent[0], None)
+                return True
+            fails[ent[0]] = int(fails.get(ent[0], 0)) + 1
+            if fails[ent[0]] >= 2:
+                _st("清理：%s 删除未成功，跳过不动（防误删）" % ent[0])
+            return False
+
+        # 设备上「手指往上滑」能滚（进列表时已验证），「手指往下滑」常被弹窗下拉手势吃掉。
+        # 这里做几种手势轮换试点，哪种能让画面真的变就用哪种并记住，滑不动才算到顶/到底。
+        _SCMODE = {"m": None}
+
+        def _page_sig(items):
+            out = []
+            for it in (items or []):
+                try:
+                    out.append((str(it.get("text") or "")[:40], round(float(it.get("fy") or 0), 2)))
+                except Exception:
+                    continue
+            return tuple(out)
+
+        def _scroll_try(up, mode):
+            top, bot = 0.25, 0.85
+            y0, y1 = (top, bot) if up else (bot, top)
+            try:
+                if mode == 0:
+                    _swipe_screen_frac(w, 0.50, y0, 0.50, y1, dur=0.10)
+                elif mode == 1:
+                    _swipe_screen_frac(w, 0.50, 0.30 if up else 0.78, 0.50, 0.78 if up else 0.30, dur=0.12)
+                elif mode == 2:
+                    _swipe_screen_frac(w, 0.66, y0, 0.66, y1, dur=0.12)
+                elif mode == 3:
+                    # 先反方向轻滑一下把列表"唤醒"，再长距离滑
+                    _swipe_screen_frac(w, 0.50, y1 - 0.14, 0.50, y1 - 0.02, dur=0.10)
+                    _time.sleep(0.12)
+                    _swipe_screen_frac(w, 0.50, y0 + 0.05, 0.50, y1 - 0.03, dur=0.12)
+                else:
+                    _swipe_screen_frac(w, 0.50, y0 + 0.06, 0.50, y1 - 0.10, dur=0.55, hold=0.15)
+            except Exception as e:
+                _log("clean scroll try err %r" % (e,))
+            return True
+
+        def _esig(qimg):
+            """只取弹窗列表区的文字做签名（排除状态栏、版本号、角标），避免 OCR 抖动误判成滚动了。"""
+            if qimg is None:
+                return ()
+            out = []
+            try:
+                for it in (_aux_ocr_q(qimg) or []):
+                    fx = float(it.get("fx") or 0)
+                    fy = float(it.get("fy") or 0)
+                    if fx < 0.20 or fx > 0.72 or fy < 0.32 or fy > 0.86:
+                        continue
+                    out.append((str(it.get("text") or "")[:14], round(fy, 2)))
+            except Exception:
+                return ()
+            out.sort()
+            return tuple(out)
+
+        def _sdelta(s0, s1, tol=0.03):
+            """两屏签名是否真的不同：文字一致且位置抖动在容差内＝没滚（到顶/到底）。"""
+            if not s0 and not s1:
+                return False
+            d0, d1 = {}, {}
+            for t, f in s0:
+                d0.setdefault(t, []).append(float(f))
+            for t, f in s1:
+                d1.setdefault(t, []).append(float(f))
+            if set(d0) != set(d1):
+                return True
+            for t in d0:
+                a = sorted(d0[t])
+                b = sorted(d1[t])
+                if len(a) != len(b):
+                    return True
+                for x, y in zip(a, b):
+                    if abs(x - y) > tol:
+                        return True
+            return False
+
+        def _pix(qimg):
+            """缩略灰度像素，用来判断画面是否真的位移（OCR 会漏识/抖动，不可靠）。"""
+            try:
+                import numpy as _np
+                from PySide6.QtGui import QImage
+                if qimg is None or qimg.isNull():
+                    return None
+                im = qimg.convertToFormat(QImage.Format_Grayscale8).scaled(96, 54)
+                bpl = im.bytesPerLine()
+                raw = bytes(im.constBits())
+                arr = _np.frombuffer(raw, dtype=_np.uint8, count=54 * bpl).reshape(54, bpl)[:, :96]
+                return arr.astype("float32")
+            except Exception:
+                return None
+
+        def _pmoved(a, b, thr=2.6):
+            try:
+                if a is None or b is None or getattr(a, "shape", None) != getattr(b, "shape", None):
+                    return False
+                import numpy as _np
+                d = float(_np.abs(a - b).mean())
+                _log("clean pixdiff=%.2f" % d)
+                return d > thr
+            except Exception:
+                return False
+
+        def _ent_moved(e0, e1, tol=0.08):
+            """按账号行判断是否真的滚了：账号集合相同且位置抖动在容差内＝没动（到顶/到底）。"""
+            if not e0 or not e1:
+                return False
+            s0 = set(x[0] for x in e0)
+            s1 = set(x[0] for x in e1)
+            if s0 != s1:
+                return True
+            d0 = {}
+            for x in e0:
+                d0[x[0]] = float(x[2])
+            d1 = {}
+            for x in e1:
+                d1[x[0]] = float(x[2])
+            for k in d0:
+                if k in d1 and abs(d0[k] - d1[k]) > tol:
+                    return True
+            return False
+
+        def _scroll(up, entries0=None):
+            # 滚轮能滚（手势滑动在这个弹窗里被吞）：小步慢滚，一格约半行，避免整行被跳过。
+            # 单次没动不许判到顶：逐步加大幅度再试，三次账号行都没位移、画面指纹也没变，才算到顶/到底。
+            cv = getattr(w, "canvas", None)
+            e0 = entries0
+            if e0 is None:
+                e0 = _grab()[2]
+            try:
+                q0, _it0, _e0b = _grab()
+            except Exception:
+                q0 = None
+            if cv is None or getattr(cv, "_mh_wheel_busy", False):
+                return False
+            _sig0 = None
+            try:
+                _sig0 = _clean_img_sig(q0) if q0 is not None else None
+            except Exception:
+                _sig0 = None
+            for _try, _mag, _wait in ((0, 55, 0.55), (1, 110, 0.65), (2, 170, 0.75)):
+                try:
+                    _start_wheel(cv, _mag if up else -_mag)
+                except Exception as _e:
+                    _log("clean wheel err %r" % (_e,))
+                    return False
+                _time.sleep(_wait)
+                q1, it1, e1 = _grab()
+                if not e1 and e0:
+                    _time.sleep(0.30)
+                    q1, it1, e1 = _grab()
+                _moved = _ent_moved(e0, e1)
+                # 账号行都识别出来时只认账号行是否真的位移；OCR 对同一屏的文字/坐标抖动
+                # 不能当“滚动了”，否则到顶后相同两行会被判成一直在动，循环 140 屏卡死。
+                if (not _moved) and (not e0 or not e1) and q1 is not None:
+                    try:
+                        _sig1 = _clean_img_sig(q1)
+                        if _sig0 and _sig1:
+                            _moved = _sig0 != _sig1
+                    except Exception:
+                        pass
+                _log("clean wheel up=%s try=%d mag=%d moved=%s e0=[%s] e1=[%s]" % (
+                    up, _try, _mag, _moved, ",".join(x[0] for x in e0), ",".join(x[0] for x in e1)))
+                if _moved:
+                    return True
+                e0 = e1 or e0
+                if q1 is not None:
+                    try:
+                        _sig0 = _clean_img_sig(q1)
+                    except Exception:
+                        pass
+            return False
+
+        def _scan(up=True, max_step=140):
+            bad_mode = 0
+            step_i = 0
+            while step_i < max_step:
+                if _stop():
+                    return
+                step_i += 1
+                q, items, entries = _grab()
+                if q is None:
+                    return
+                if not _clean_dmode(q, items):
+                    bad_mode += 1
+                    if bad_mode >= 3:
+                        return
+                    _time.sleep(0.4)
+                    continue
+                bad_mode = 0
+                ex = _extras_of(entries)
+                _st("清理：%s逐屏核对（第%d屏，看到[%s]，待删[%s]，已删%d个）" % (
+                    "向上" if up else "向下", step_i,
+                    ",".join("%s(%.2f)" % (e[0], float(e[3] if len(e) > 3 else 0)) for e in entries),
+                    ",".join(e[0] for e in ex), deleted[0]))
+                did = False
+                for ent in ex:
+                    if _try_delete(ent):
+                        did = True
+                        break
+                if did:
+                    continue
+                if not _scroll(up, entries):
+                    _st("清理：%s滑不动了，认定已到列表%s"
+                        % ("向上" if up else "向下", "顶部" if up else "底部"))
+                    return
+
+        _st("清理：开始向上逐屏核对")
+        _scan(up=True)
+        if _stop():
+            _st("清理已停止")
+            return False
+        _mark2 = deleted[0]
+        if deleted[0] > 0:
+            # 只有这轮真删了账号（列表位移容易漏行）才做第二遍复核，没删就直接收工，省一半时间
+            _st("清理：已到列表最上方，再从上往下复核一遍（防漏行）")
+            _scan(up=False)
+            if _stop():
+                _st("清理已停止")
+                return False
+            if deleted[0] > _mark2:
+                _st("清理：复核时又清掉 %d 个，再向上收一遍" % (deleted[0] - _mark2))
+                _scan(up=True)
+        else:
+            _st("清理：列表里没有多余账号，跳过复核")
+        # 点「完成」退出删除模式
+        q = _clean_q(w)
+        c = None
+        if q is not None:
+            c = _clean_find_word(_clean_ocr_q(q), ("完成",), fy0=0.66, fy1=0.86)
+        if c is None:
+            c = (0.500, 0.765)
+        _st("清理：点「完成」退出删除模式")
+        _clean_tap_norm(w, c[0], c[1], q)
+        _time.sleep(1.0)
+        # 点账号列表右上角 ✕ 关闭弹窗（截图6 箭头处）
+        for _i in range(4):
+            if _stop():
+                break
+            q3 = _clean_q(w)
+            if q3 is None:
+                break
+            try:
+                if not _clean_list_open_q(q3):
+                    break
+            except Exception:
+                pass
+            _st("清理：点 ✕ 关闭账号列表")
+            _clean_tap_norm(w, 0.702, 0.264, q3)
+            _time.sleep(0.8)
+        q4 = _clean_q(w)
+        if q4 is not None:
+            try:
+                if _clean_list_open_q(q4):
+                    _send_back(getattr(w, "canvas", None))
+                    _time.sleep(0.8)
+            except Exception:
+                pass
+        if targets:
+            if deleted[0]:
+                _st("账号清理完成：删除 %d 个多余账号" % deleted[0])
+            else:
+                _st("账号清理完成：账号列表已对应后台换号数据")
+        else:
+            _st("账号清理完成：后台换号数据为空，已清除全部账号（%d 个）" % deleted[0])
+        return True
+    except Exception as e:
+        _log("clean account list err %r" % (e,))
+        try:
+            _st("清理异常：%s" % str(e)[:40])
+        except Exception:
+            pass
+        return False
+
+
+
+
+# ==================== 侧栏脚本按钮已下线（启动/暂停/停止 全部移除） ====================
+try:
+    def _mh_drop_script_btns():
+        """把运行中窗口上残留的三个脚本按钮删掉。"""
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        n = 0
+        for _w in app.topLevelWidgets():
+            for _o in ("b_script_start", "b_script_pause", "b_script_stop"):
+                _b = getattr(_w, _o, None)
+                if _b is None:
+                    continue
+                try:
+                    _b.hide()
+                    _b.setParent(None)
+                    _b.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    delattr(_w, _o)
+                except Exception:
+                    pass
+                n += 1
+        if n:
+            global _MH_DROP_LOGGED
+            if not globals().get("_MH_DROP_LOGGED"):
+                globals()["_MH_DROP_LOGGED"] = True
+                _log("script btns removed n=%d" % n)
+
+    _mh_drop_script_btns()
+    # 旧版 scan 每轮还会把按钮加回来，挂到定时器上每轮清一次（没按钮时零开销）
+    _T1 = globals().get("_T")
+    _tm1 = _T1.get("timer") if isinstance(_T1, dict) else None
+    if _tm1 is not None:
+        try:
+            _tm1.timeout.connect(_mh_drop_script_btns)
+        except Exception:
+            pass
+except Exception as _e6:
+    _log("script btns drop err %r" % (_e6,))
+
+# 侧栏控件几何自检：打印布局 spacing 和每个子控件的 geometry
+try:
+    def _mh_dbg_side():
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        for _w in app.topLevelWidgets():
+            if _w.__class__.__name__ != "LiveWindow":
+                continue
+            _side = getattr(_w, "_side", None)
+            if _side is None:
+                _lk = getattr(_w, "b_lock", None)
+                try:
+                    _side = _lk.parentWidget() if _lk is not None else None
+                except Exception:
+                    _side = None
+            if _side is None:
+                _log("side dbg %s | no side widget" % (_w.windowTitle(),))
+                continue
+            _lay = _side.layout()
+            _parts = ["side=%dx%d" % (_side.width(), _side.height())]
+            if _lay is None:
+                _parts.append("no-layout")
+            else:
+                _parts.append("spacing=%s" % (_lay.spacing(),))
+                for _i in range(_lay.count()):
+                    _it = _lay.itemAt(_i)
+                    _cw = _it.widget() if _it is not None else None
+                    if _cw is None:
+                        _parts.append("#%d spacer" % _i)
+                        continue
+                    _g = _cw.geometry()
+                    _nm = ""
+                    try:
+                        _nm = _cw.objectName() or ""
+                    except Exception:
+                        _nm = ""
+                    _parts.append("#%d %s %dx%d@(%d,%d)" % (
+                        _i, _nm or _cw.__class__.__name__,
+                        _g.width(), _g.height(), _g.x(), _g.y()))
+                for _o in ("b_home", "b_gold", "b_ip", "b_lock"):
+                    _b2 = getattr(_w, _o, None)
+                    if _b2 is not None:
+                        _g2 = _b2.geometry()
+                        _parts.append("attr %s %dx%d@(%d,%d)" % (
+                            _o, _g2.width(), _g2.height(), _g2.x(), _g2.y()))
+            _log("side dbg %s | %s" % (_w.windowTitle(), " ; ".join(_parts)))
+            try:
+                with open(r"C:\Users\Z\Doubao\chats\2026-12-20\new-chat-46\side_dbg.txt", "a", encoding="utf-8") as _f:
+                    _f.write("%s | %s\n" % (_w.windowTitle(), " ; ".join(_parts)))
+            except Exception:
+                pass
+    _mh_dbg_side()
+except Exception as _e5:
+    _log("side dbg err %r" % (_e5,))
+# 侧栏底部「🏠 / 号 / IP」三个 34x34 按钮原先互相压叠 2px（布局还按旧的 30 高排位置），这里修正
+try:
+    def _mh_fix_side_stack():
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        for _w in app.topLevelWidgets():
+            if getattr(_w, "b_gold", None) is None:
+                continue
+            _lk = getattr(_w, "b_lock", None)
+            _side = getattr(_w, "_side", None)
+            if _side is None and _lk is not None:
+                try:
+                    _side = _lk.parentWidget()
+                except Exception:
+                    _side = None
+            if _side is None:
+                continue
+            _home = getattr(_w, "b_home", None)
+            _gold = getattr(_w, "b_gold", None)
+            _ip = getattr(_w, "b_ip", None)
+            _lay = _side.layout()
+            # 侧栏布局只肯给这三个圆按钮 30 的高度，按 34 画就会上下各压 2px 粘在一起。
+            # 所以统一画成 30（比其它按钮小 4px），正好留 2px 间距，且不改动布局本身。
+            for _b in (_home, _gold, _ip):
+                if _b is None:
+                    continue
+                try:
+                    if _b.minimumWidth() != 30 or _b.minimumHeight() != 30:
+                        _b.setFixedSize(30, 30)
+                except Exception:
+                    pass
+            if _lay is not None:
+                try:
+                    _lay.invalidate()
+                except Exception:
+                    pass
+    _mh_fix_side_stack()
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        try:
+            _tm2.timeout.connect(_mh_fix_side_stack)
+        except Exception:
+            pass
+except Exception as _e4:
+    _log("side stack fix err %r" % (_e4,))
+
+
+
+# ==================== 安全验证识别：含「账号存在被盗风险」页 ====================
+
+_RISK_TXT_WORDS = ("存在被盗风险", "通过修改密码", "反馈登录问题", "需要进行安全验证",
+                   "为保障您的账号安全")
+_SV_TXT_CACHE = {"key": None, "t": 0.0, "txt": ""}
+
+
+def _is_safe_verify_risk_page(q):
+    """「安全验证：经检测您的账号xxx存在被盗风险…通过修改密码[推荐] / 反馈登录问题」这一页，
+    没有大蓝「下一步」，老判据认不出来，这里按正文文字认成安全验证页。"""
+    try:
+        if q is None:
+            return False
+        txt = _sv_ocr_union(q)
+        if not txt:
+            return False
+        if ("安全验证" in txt) and any(wd in txt for wd in _RISK_TXT_WORDS):
+            return True
+        return any(wd in txt for wd in ("存在被盗风险", "通过修改密码", "反馈登录问题"))
+    except Exception:
+        return False
+
+
+def _sv_ocr_union(q):
+    """安全验证判据用的整块 OCR：按截图缓存 4 秒，避免每次界面判断都重跑 OCR（多开会卡）。"""
+    try:
+        try:
+            k = int(q.cacheKey())
+        except Exception:
+            k = id(q)
+        now = _time.monotonic()
+        if _SV_TXT_CACHE.get("key") == k and now - float(_SV_TXT_CACHE.get("t") or 0) < 4.0:
+            return str(_SV_TXT_CACHE.get("txt") or "")
+        items = []
+        try:
+            items = _ocr_region_q(q, 0.02, 0.22, 0.80, 0.66)
+        except Exception:
+            items = []
+        txt = "".join(str(it.get("text") or "") for it in (items or []))
+        txt = txt.replace(" ", "").replace("　", "")
+        _SV_TXT_CACHE.update({"key": k, "t": now, "txt": txt})
+        return txt
+    except Exception:
+        return ""
+
+
+def _sv_blue_btn(q):
+    """这一页下部有没有大蓝按钮（「下一步」）：便宜门槛，先挡住绝大多数正常页。"""
+    try:
+        return _screen_kind_count(q, 0.26, 0.76, 0.55, 0.69, "blue", 2) >= 900
+    except Exception:
+        return False
+
+
+def _is_safe_verify_phone_page(q):
+    """「安全验证：请输入任意手机进行安全验证 + 输入框 + 下一步」这一页：
+    长得跟手机号登录页很像（+86 + 下一步），会被判成 phone_login 于是傻点「网易邮箱」，
+    这里按正文「任意手机 / 进行安全验证」认成安全验证页。"""
+    try:
+        if q is None:
+            return False
+        txt = _sv_ocr_union(q)
+        if not txt:
+            return False
+        if ("任意手机" in txt) or ("进行安全验证" in txt):
+            return True
+        return ("安全验证" in txt) and ("手机" in txt) and ("+86" not in txt)
+    except Exception:
+        return False
+
+
+try:
+    _is_safe_verify_page_orig
+except NameError:
+    _is_safe_verify_page_orig = _is_safe_verify_page
+
+
+def _is_safe_verify_page(img):
+    """安全验证页识别（含：请输入任意手机验证 / 账号存在被盗风险·通过修改密码）。"""
+    try:
+        if _is_safe_verify_phone_page(img) or _is_safe_verify_risk_page(img):
+            return True
+    except Exception:
+        pass
+    try:
+        return _is_safe_verify_page_orig(img)
+    except Exception:
+        return False
+
+
+try:
+    _ocr_login_state_q_orig
+except NameError:
+    _ocr_login_state_q_orig = _ocr_login_state_q
+
+
+def _ocr_login_state_q(img):
+    """界面识别：安全验证（任意手机验证页 / 被盗风险页 / 账号风险页）优先判成 safe_verify，
+    避免被手机号登录页/其他登录页抢走，从而傻乎乎继续点「网易邮箱」登录。
+    正常页面不加跑 OCR（多开时省时间，不然助手像卡死）。"""
+    try:
+        st0 = _ocr_login_state_q_orig(img)
+    except Exception:
+        st0 = "unknown"
+    # 邮箱密码页/标题页/用户中心/游戏内这些不会再被安全验证页冒充，直接返回
+    if st0 in ("email_pw", "title", "user_center", "settings", "logout_confirm", "in_game", "menu"):
+        return st0
+    try:
+        if _sv_blue_btn(img) or st0 in ("unknown", "tips", "quick_login", "other_login", "phone_login"):
+            if _is_safe_verify_page(img) or _is_account_risk_page(img):
+                return "safe_verify"
+    except Exception:
+        pass
+    return st0
+
+
+
+# ==================== 一键连：账号清理执行不了就跳过 ====================
+def _lian_worker(w, btn, count):
+    def set_status(s):
+        try:
+            w._mh_lian_status = str(s)
+        except Exception:
+            pass
+        _log("lian %s" % s)
+        _lian_append_log(w, s)
+
+    def _take_uc_moved(acct_):
+        """用户中心那一步是否已把这个账号移入「盒子无效」：是则消费掉标记并返回 True（调用方不再重复移 WPS）。"""
+        try:
+            if _uc_invalid_already(w, acct_):
+                _uc_invalid_clear(w)
+                return True
+        except Exception:
+            pass
+        return False
+
+    original_clip = _win_clip_get()
+    cdp = None
+    ok_count = 0
+    invalid_count = 0
+    try:
+        _LIAN_SPEED_TLS.active = True
+        _LIAN_SPEED_TLS.pause_w = w
+        _LIAN_SPEED_TLS.paused_total = 0.0
+        _LIAN_SPEED_TLS.pause_start = 0.0
+    except Exception:
+        pass
+    try:
+        set_status("连接 WPS 表格…")
+        cdp, err = _wps_connect()
+        if cdp is None:
+            set_status(err)
+            return
+        # ① 开工先认界面：停在哪就从哪续做；停在人脸/温馨提示/安全验证＝当前号是异常账号，先处理掉它
+        _st0 = _lian_detect_state(w)
+        if _st0 == "device_risk":
+            set_status("当前停在「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+            return
+        if _st0 in ("face", "tips", "safe_verify"):
+            _st0_name = {"face": "人脸识别", "tips": "温馨提示", "safe_verify": "安全验证"}.get(_st0, _st0)
+            set_status("当前停在%s界面，先按异常账号处理…" % _st0_name)
+            _acct0, _line0 = "", ""
+            try:
+                _wps_open_sheet(cdp, "盒子（全新")
+                _rows0 = _wps_read_rows(cdp)
+                if _rows0:
+                    _line0 = _rows0[0]
+                    _acct0, _pwd0 = _wps_parse_login_row(_line0)
+            except Exception as _e0:
+                _log("lian pre-invalid read row err %r" % (_e0,))
+            _inv_ok0 = False
+            if _st0 == "safe_verify":
+                _inv_ok0 = _safe_verify_invalid_flow(
+                    w, stop_fn=lambda ww=w: _lian_stopped(ww),
+                    status_fn=lambda s_: set_status("异常处理：%s" % s_), acct=_acct0)
+            else:
+                _inv_ok0 = _invalid_account_flow(
+                    w, stop_fn=lambda ww=w: _lian_stopped(ww),
+                    status_fn=lambda s_: set_status("异常处理：%s" % s_), acct=_acct0)
+            if _lian_stopped(w):
+                set_status("已停止")
+                return
+            if _inv_ok0:
+                invalid_count += 1
+                if _acct0 and _line0:
+                    if _take_uc_moved(_acct0):
+                        set_status("当前异常账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动，继续后面流程…" % _acct0)
+                    else:
+                        _mv0, _mm0 = _wps_move_sync(_acct0, _line0, "invalid", reason=_st0_name)
+                        if _mv0:
+                            set_status("当前异常账号 %s 已处理并移入「盒子无效」，继续后面流程…" % _acct0)
+                        else:
+                            set_status("异常账号已切号，但移入「盒子无效」失败：%s" % _mm0)
+                else:
+                    set_status("当前异常账号已切号（未读到对应账号行，未移动 WPS）")
+            else:
+                set_status("当前%s界面处理失败，按原流程继续…" % _st0_name)
+        if not _lian_stopped(w):
+            # 当前停在哪就从哪继续：停在登录流程中间的界面（邮箱账号密码页/其他账号登录页/手机号登录页）
+            # 就直接从该界面往下登录，不回退去跑前面的「清理账号列表」流程
+            set_status("一键连前清理账号列表（后台换号数据）…")
+            _clean_ok = _clean_account_list(
+                w,
+                stop_fn=lambda ww=w: _lian_stopped(ww),
+                status_fn=lambda s_: set_status(s_))
+            if _lian_stopped(w):
+                set_status("已停止")
+                return
+            if not _clean_ok:
+                set_status("账号清理执行不了，跳过清理，继续登录流程")
+                _log("lian clean skip dev=%s" % _live_dev_no(w))
+            set_status("账号清理完成，继续登录流程…")
+        attempt = 0
+        while ok_count < count:
+            if _lian_stopped(w):
+                set_status("已停止")
+                break
+            attempt += 1
+            if attempt > 2000:
+                set_status("尝试次数过多，已停止")
+                break
+            step = min(count, ok_count + 1)
+            set_status("第%d/%d号：读取「盒子（全新）」…" % (step, count))
+            _wlk = _wps_lock()
+            if _wlk is not None:
+                _wlk.acquire()
+            try:
+                _wps_ok = bool(_wps_open_sheet(cdp, "盒子（全新"))
+                rows = _wps_read_rows(cdp) if _wps_ok else []
+            finally:
+                try:
+                    if _wlk is not None:
+                        _wlk.release()
+                except Exception:
+                    pass
+            if not _wps_ok:
+                set_status("WPS 未找到「盒子（全新）」")
+                break
+            _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows))
+            if not rows:
+                set_status("「盒子（全新）」没有数据")
+                break
+            row_line, _pick_err = _lian_pick_row(w, rows)
+            if not row_line:
+                set_status(_pick_err or "「盒子（全新）」没有数据")
+                break
+            acct, pwd = _wps_parse_login_row(row_line)
+            if not acct or not pwd:
+                set_status("数据无法解析：%s" % str(row_line)[:24])
+                break
+            set_status("第%d/%d号：识别当前界面并进入登录…" % (step, count))
+
+            def _prep_st(s_, _idx=step):
+                set_status("第%d/%d号：%s" % (_idx, count, s_))
+
+            def _handle_invalid(_kind):
+                """异常账号处理：按当前界面走安全验证/人脸温馨提示清理流程 → 移入 WPS「盒子无效」。"""
+                nonlocal invalid_count
+                if _lian_stopped(w):
+                    set_status("已停止")
+                    return False
+                if _kind == "safe_verify":
+                    set_status("第%d/%d号：检测到安全验证，按异常账号处理…" % (step, count))
+                    _sv_ok = _safe_verify_invalid_flow(
+                        w, stop_fn=lambda ww=w: _lian_stopped(ww),
+                        status_fn=lambda s_: set_status("第%d/%d号：%s" % (step, count, s_)),
+                        acct=acct)
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        return False
+                    if not _sv_ok:
+                        set_status("第%d/%d号：安全验证关闭/切换账号失败，跳过清理，继续下一号" % (step, count))
+                        _log("lian safe skip-clean dev=%s" % _live_dev_no(w))
+                    _tag = "安全验证"
+                else:
+                    set_status("第%d/%d号：未进入游戏，开始异常账号清理…" % (step, count))
+                    _inv_ok = _invalid_account_flow(
+                        w, stop_fn=lambda ww=w: _lian_stopped(ww),
+                        status_fn=lambda s_: set_status("第%d/%d号：%s" % (step, count, s_)),
+                        acct=acct)
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        return False
+                    if not _inv_ok:
+                        set_status("第%d/%d号：异常账号清理/切换账号失败，跳过清理，继续下一号" % (step, count))
+                        _log("lian invalid skip-clean dev=%s" % _live_dev_no(w))
+                    _tag = ""
+                if _take_uc_moved(acct):
+                    moved, mmsg = True, ""
+                    set_status("第%d/%d号：账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动" % (step, count, acct))
+                else:
+                    set_status("第%d/%d号：记入 WPS「盒子无效」…" % (step, count))
+                    moved, mmsg = _wps_move_sync(acct, row_line, "invalid", reason=(_tag or _flow_inv_reason_get() or "异常账号"))
+                if not moved:
+                    set_status("WPS 写入「盒子无效」失败：%s" % mmsg)
+                    return False
+                invalid_count += 1
+                if _tag:
+                    set_status("第%d/%d号为异常账号（%s）：已关闭验证并记入「盒子无效」" % (step, count, _tag))
+                else:
+                    set_status("第%d/%d号为异常账号：已切换账号并记入「盒子无效」，准备下一号" % (step, count))
+                return True
+
+            if not _ensure_login_email_page(w, stop_fn=lambda ww=w: _lian_stopped(ww),
+                                            status_fn=_prep_st, timeout=60.0, acct=acct):
+                if _lian_stopped(w):
+                    set_status("已停止")
+                    break
+                # 识别当前停在哪个界面：异常界面就直接按异常账号处理（切号+移入盒子无效）后继续下一号
+                _stf = _lian_detect_state(w)
+                if _stf == "device_risk":
+                    set_status("第%d/%d号：出现「当前设备有风险」页面＝设备问题，已停止（不算账号异常、不移入盒子无效）"
+                               % (step, count))
+                    break
+                if _stf in ("safe_verify", "face", "tips"):
+                    set_status("第%d/%d号：当前停在%s，按异常账号处理…" % (step, count, _login_state_cn(_stf)))
+                    if not _handle_invalid("safe_verify" if _stf == "safe_verify" else "general"):
+                        break
+                    if ok_count < count:
+                        if _lian_stopped(w):
+                            set_status("已停止")
+                            break
+                        set_status("自动继续第%d号（识别当前界面继续）…" % min(count, ok_count + 1))
+                    continue
+                set_status("第%d/%d号：未进入邮箱账号密码登录页，已停止（当前界面：%s）"
+                           % (step, count, _login_state_cn(_stf)))
+                break
+            set_status("第%d/%d号：登录 %s …" % (step, count, acct))
+            try:
+                w._mh_pasting = True
+            except Exception:
+                pass
+            try:
+                ok, msg = _login_with_credentials(w, acct, pwd)
+            finally:
+                try:
+                    w._mh_pasting = False
+                except Exception:
+                    pass
+            entered = False
+            if not ok:
+                set_status("第%d/%d号：登录操作失败（%s），按账号异常处理…" % (step, count, msg))
+            else:
+                set_status("第%d/%d号：等待标题页（登录游戏上方显示区服名）…" % (step, count))
+                entered = _wait_entered_game(w, lambda ww=w: _lian_stopped(ww),
+                                             status_fn=lambda s_=None: set_status(s_))
+            if entered == "device_risk":
+                set_status("第%d/%d号：出现「当前设备有风险」页面＝设备问题，已停止（不算账号异常、不移入盒子无效）"
+                           % (step, count))
+                break
+            if entered == "safe_verify":
+                if not _handle_invalid("safe_verify"):
+                    break
+                if ok_count < count:
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        break
+                    set_status("自动继续第%d号（识别当前界面继续）…" % min(count, ok_count + 1))
+                continue
+            if not entered:
+                if not _handle_invalid("general"):
+                    break
+                if ok_count < count:
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        break
+                    set_status("自动继续第%d号（识别当前界面继续）…" % min(count, ok_count + 1))
+                continue
+
+            # 登录成功：标题页显示「登录游戏」按钮且上方已显示区服名 → 执行绑定按钮功能，填换号数据并移入已用
+            set_status("第%d/%d号：登录成功（标题页已显示区服），执行绑定…" % (step, count))
+            matched_line = _wps_find_account_row(cdp, acct) or row_line
+            if not matched_line:
+                set_status("WPS「盒子（全新）」未找到刚登录账号 %s，已停止" % acct)
+                break
+            set_status("第%d/%d号：把刚登录账号 %s 填入绑定数据换号数据…" % (step, count, acct))
+            line = _clean_clip_raw(matched_line)
+            fbtn = getattr(w, "b_fill", None) or btn
+            res = _fill_bind_line_blocking(w, line, fbtn)
+            try:
+                # 连登由本线程统一移动 WPS 行，禁止主线程轮询再起异步移动造成并发抢行
+                res["lian_auto"] = True
+                res["login_auto"] = True
+                w._mh_fill_result = res
+            except Exception:
+                pass
+            for _ in range(60):
+                if getattr(w, "_mh_fill_result", None) is None:
+                    break
+                _time.sleep(0.05)
+            if not res.get("ok"):
+                set_status("后台填入失败：%s" % (res.get("msg") or ""))
+                break
+            if not _bind_data_has_account(res.get("new"), acct):
+                set_status("后台账号与当前账号 %s 不匹配，已停止" % acct)
+                break
+            set_status("第%d/%d号：后台账号与当前账号 %s 匹配，账号数据移入「盒子库存（已用）」…" % (step, count, acct))
+            moved, mmsg = _wps_move_sync(acct, matched_line, "used")
+            if not moved:
+                set_status("WPS 移动失败：%s" % mmsg)
+                break
+            try:
+                pend = getattr(w, "_mh_wps_pending", None)
+                if isinstance(pend, dict) and str(pend.get("acct") or "").strip().lower() == str(acct).strip().lower():
+                    w._mh_wps_pending = None
+                _pending_clear(w, acct)
+            except Exception:
+                pass
+            ok_count += 1
+            set_status("第%d/%d号完成：登录成功→绑定填入换号数据→移入「盒子库存（已用）」" % (step, count))
+        else:
+            if invalid_count:
+                set_status("连登完成：成功%d 异常%d / %d 号" % (ok_count, invalid_count, count))
+            else:
+                set_status("连登完成：%d/%d 号" % (ok_count, count))
+    except Exception as e:
+        _log("lian worker err %r" % (e,))
+        set_status("连登异常：%s" % str(e)[:50])
+    finally:
+        try:
+            _LIAN_SPEED_TLS.active = False
+            _LIAN_SPEED_TLS.pause_w = None
+            _LIAN_SPEED_TLS.paused_total = 0.0
+            _LIAN_SPEED_TLS.pause_start = 0.0
+            w._mh_lian_paused = False
+        except Exception:
+            pass
+        try:
+            _win_clip_set(original_clip)
+        except Exception:
+            pass
+        try:
+            if cdp is not None:
+                cdp.close()
+        except Exception:
+            pass
+        try:
+            w._mh_lian_running = False
+            w._mh_lian_done = ok_count
+        except Exception:
+            pass
+
+
+# ==================== 可见模态框解模态 + 5 秒自动关（多开不卡助手） ====================
+
+_MH_MODAL_SEEN = {}
+
+
+def _mh_unstick_modal(tag=""):
+    """兜底解模态：模态框（登录/绑定自动呼出的「换号数据」「绑定数据」等）露满 5 秒就 reject 掉，
+    让 Qt 自己把窗口重新启用（不能手动改 NonModal，会把 Qt 的启用簿记弄乱，整程序永久点不动）。"""
+    try:
+        from PySide6.QtCore import Qt as _QtM
+        from PySide6.QtWidgets import QApplication as _QAm
+        app = _QAm.instance()
+        if app is None:
+            return 0
+        now = _time.monotonic()
+        fixed = 0
+        closed = 0
+        for tl in list(app.topLevelWidgets()):
+            try:
+                if tl is None or not hasattr(tl, "windowModality"):
+                    continue
+                if not (tl.isModal() or tl.windowModality() != _QtM.NonModal):
+                    continue
+                key = id(tl)
+                if tl.isVisible():
+                    t0 = _MH_MODAL_SEEN.get(key)
+                    if t0 is None:
+                        _MH_MODAL_SEEN[key] = now
+                        fixed += 1
+                        continue
+                    if now - t0 < 5.0:
+                        continue
+                    try:
+                        if hasattr(tl, "reject"):
+                            tl.reject()
+                        else:
+                            tl.close()
+                        closed += 1
+                    except Exception:
+                        pass
+                    _MH_MODAL_SEEN.pop(key, None)
+                    _log("modal auto close %s" % tag)
+                else:
+                    try:
+                        if hasattr(tl, "reject"):
+                            tl.reject()
+                        else:
+                            tl.close()
+                    except Exception:
+                        pass
+                    _MH_MODAL_SEEN.pop(key, None)
+                    fixed += 1
+            except Exception:
+                continue
+        if fixed or closed:
+            _log("unstick modal fixed=%d closed=%d %s" % (fixed, closed, tag))
+            try:
+                app.processEvents()
+            except Exception:
+                pass
+        return fixed
+    except Exception:
+        return 0
+
+
+
+# ==================== 卡死看门狗 ====================
+
+_FLOW_BEAT = {"started": False}
+
+def _dev_shot_image_real(w):
+    """取设备实时截图并解码成 QImage，失败返回 None。"""
+    try:
+        from PySide6.QtGui import QImage
+        data = _dev_screenshot_bytes(w)
+        if not data:
+            return None
+        img = QImage.fromData(data)
+        if img.isNull() or img.width() < 100 or img.height() < 100:
+            return None
+        return img
+    except Exception as e:
+        _log("dev shot image err %r" % (e,))
+        return None
+
+
+def _dev_shot_image(w):
+    """取设备截图（调真实实现），顺手打心跳给看门狗用。"""
+    try:
+        w._flow_beat = _time.time()
+    except Exception:
+        pass
+    return _dev_shot_image_real(w)
+
+
+def _flow_watchdog_start():
+    """后台看门狗：某个窗口标着「连登/登录中」但 75 秒毫无动作（线程卡死），
+    就清掉运行标记，让窗口能关、按钮能点；只清标记，不碰界面控件。"""
+    if _FLOW_BEAT.get("started"):
+        return
+    _FLOW_BEAT["started"] = True
+
+    def _loop():
+        while True:
+            try:
+                _time.sleep(8.0)
+                from PySide6.QtWidgets import QApplication as _QApp
+                app = _QApp.instance()
+                if app is None:
+                    continue
+                now = _time.time()
+                for w in list(app.topLevelWidgets()):
+                    try:
+                        busy = bool(getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False))
+                        if not busy:
+                            continue
+                        beat = float(getattr(w, "_flow_beat", 0.0) or 0.0)
+                        if not beat:
+                            w._flow_beat = now
+                            continue
+                        if now - beat < 75.0:
+                            continue
+                        w._mh_lian_running = False
+                        w._mh_pasting = False
+                        w._mh_lian_paused = False
+                        _log("flow watchdog unlock dev=%s idle=%.0fs" % (_live_dev_no(w), now - beat))
+                    except Exception:
+                        continue
+            except Exception as e:
+                _log("flow watchdog err %r" % (e,))
+
+    try:
+        _th.Thread(target=_loop, daemon=True, name="flow_wd").start()
+        _log("flow watchdog started")
+    except Exception as e:
+        _log("flow watchdog start err %r" % (e,))
+
+
+_existing_wd = _FLOW_BEAT.get("started") or False
+if not _existing_wd:
+    _flow_watchdog_start()
+
+
+
+# ==================== 验证码防错发/重发 ====================
+# ===== 验证码防错发/重发 =====
+def _ocr_verify_screen_once(w, shot_bytes=None):
+    """识别投屏上的登录安全验证页：返回 {'code':'482579','btn':(x,y),'w':736,'h':414} 或 None。"""
+    try:
+        from PySide6.QtGui import QImage
+        data = shot_bytes if shot_bytes is not None else _dev_screenshot_bytes(w)
+        if not data:
+            return None
+        img_rgb = QImage.fromData(data)
+        if img_rgb.isNull() or img_rgb.width() < 100 or img_rgb.height() < 100:
+            return None
+        wpx, hpx = img_rgb.width(), img_rgb.height()
+        img = img_rgb.convertToFormat(QImage.Format_Grayscale8)
+        bpl = img.bytesPerLine()
+        buf = bytes(img.constBits())
+        # 白底校验（游戏主画面整体偏暗，直接跳过）
+        white = 0; tot = 0
+        sy = max(1, hpx // 20); sx = max(1, wpx // 20)
+        for y in range(0, hpx, sy):
+            row = y * bpl
+            for x in range(0, wpx, sx):
+                if buf[row + x] > 235:
+                    white += 1
+                tot += 1
+        if float(white) / max(1, tot) < 0.55:
+            return None
+        # 找白色页面主体的横向范围，排除右侧投屏工具栏（红按钮/文字会让整屏连成一个文本带）
+        x0, x1 = 0, wpx - 1
+        try:
+            stepy = max(1, hpx // 24)
+            fr = []
+            for x in range(wpx):
+                c = 0; tt = 0
+                for y in range(0, hpx, stepy):
+                    tt += 1
+                    if buf[y * bpl + x] > 228:
+                        c += 1
+                fr.append(float(c) / max(1, tt))
+            bs = be = -1; cur = -1
+            for x, v in enumerate(fr):
+                if v > 0.42:
+                    if cur < 0:
+                        cur = x
+                else:
+                    if cur >= 0 and x - cur > be - bs:
+                        bs, be = cur, x - 1
+                    cur = -1
+            if cur >= 0 and wpx - cur > be - bs:
+                bs, be = cur, wpx - 1
+            if bs >= 0 and (be - bs + 1) >= wpx * 0.5:
+                x0, x1 = bs, be
+        except Exception:
+            x0, x1 = 0, wpx - 1
+        mask = bytearray(wpx * hpx)
+        for y in range(hpx):
+            row = y * bpl; base = y * wpx
+            for x in range(x0, x1 + 1):
+                if buf[row + x] < 200:
+                    mask[base + x] = 1
+        # 文本行（连续暗像素行）
+        bands = []
+        inb = False; st = 0; zero = 0
+        for y in range(hpx):
+            base = y * wpx
+            cnt = 0
+            for x in range(x0, x1 + 1):
+                if mask[base + x]:
+                    cnt += 1
+            if cnt >= 2:
+                if not inb:
+                    inb = True; st = y
+                zero = 0
+            elif inb:
+                zero += 1
+                if zero >= 2:
+                    bands.append((st, y - zero))
+                    inb = False
+        if inb:
+            bands.append((st, hpx - 1))
+        tpl = _ocr_templates()
+        # 新版登录安全验证页：六位数字直接印在句子里（“发送 482579 至 1069…”）。
+        # 用列投影把每个字符切开，找连续 6 个窄数字（手机号是 13 位长串，会被排除）。
+        try:
+            # 不同清晰度/抗锯齿下相邻数字可能粘连或断裂，多阈值尝试列切分
+            for th in (210, 180, 170, 160, 150, 140):
+                for (by0, by1) in bands:
+                    bh = by1 - by0 + 1
+                    if bh < 10 or bh > 40:
+                        continue
+                    runs = []
+                    rs = -1
+                    for x in range(x0, x1 + 1):
+                        ink = False
+                        for y in range(by0, by1 + 1):
+                            if buf[y * bpl + x] < th:
+                                ink = True
+                                break
+                        if ink:
+                            if rs < 0:
+                                rs = x
+                        elif rs >= 0:
+                            runs.append((rs, x - 1))
+                            rs = -1
+                    if rs >= 0:
+                        runs.append((rs, x1))
+                    groups = []
+                    cur = []
+                    for a, b in runs:
+                        rw = b - a + 1
+                        if rw < 2:
+                            # 细小标点不打断同一串数字（数字 1 很窄，宽度 3~4 像素，不能跳过）
+                            continue
+                        if rw > 12:
+                            if len(cur) == 6:
+                                groups.append(cur)
+                            cur = []
+                            continue
+                        ys = [y for y in range(by0, by1 + 1)
+                              if any(buf[y * bpl + x] < th for x in range(a, b + 1))]
+                        if not ys:
+                            continue
+                        ya, yb = min(ys), max(ys)
+                        ch = yb - ya + 1
+                        if ch < 10 or ch > 26:
+                            if len(cur) == 6:
+                                groups.append(cur)
+                            cur = []
+                            continue
+                        dg, sc, sc2 = _ocr_cell_digit(buf, bpl, a, b, ya, yb, tpl)
+                        if sc < 0.68:
+                            if len(cur) == 6:
+                                groups.append(cur)
+                            cur = []
+                            continue
+                        it = (a, b, ya, yb, dg, sc)
+                        if cur:
+                            p = cur[-1]
+                            gap = a - p[1]
+                            if gap <= max(5, int(ch * 0.45)) and abs((ya + yb) // 2 - (p[2] + p[3]) // 2) <= 4:
+                                cur.append(it)
+                                continue
+                            if len(cur) == 6:
+                                groups.append(cur)
+                            cur = []
+                        cur = [it]
+                    if len(cur) == 6:
+                        groups.append(cur)
+                    for g in groups:
+                        if len(g) == 6 and sum(c[5] for c in g) / 6.0 >= 0.72:
+                            code = "".join(c[4] for c in g)
+                            box = (g[0][0], min(c[2] for c in g), g[-1][1], max(c[3] for c in g))
+                            btn = _ocr_find_send_btn_rgb(img_rgb.convertToFormat(QImage.Format_RGB888))
+                            _log("ocr inline code=%s box=%r btn=%r th=%s" % (code, box, btn[0] if btn else None, th))
+                            return {"code": code, "box": box, "btn": btn[0] if btn else None,
+                                    "btn_box": btn[1] if btn else None, "w": wpx, "h": hpx}
+        except Exception as _ie:
+            _log("ocr inline err %r" % (_ie,))
+        found = []
+        for (by0, by1) in bands:
+            bh = by1 - by0 + 1
+            if bh < 7 or bh > 60:
+                continue
+            H = bh
+            seen = bytearray(wpx * H)
+            comps = []
+            for y in range(H):
+                gy = by0 + y; row = gy * wpx
+                for x in range(wpx):
+                    idx = y * wpx + x
+                    if mask[row + x] and not seen[idx]:
+                        stk = [(y, x)]; seen[idx] = 1
+                        minx = maxx = x; miny = maxy = y
+                        while stk:
+                            cy, cx = stk.pop()
+                            if cx < minx: minx = cx
+                            if cx > maxx: maxx = cx
+                            if cy < miny: miny = cy
+                            if cy > maxy: maxy = cy
+                            for dy in (-1, 0, 1):
+                                ny = cy + dy
+                                if ny < 0 or ny >= H:
+                                    continue
+                                grow = ny * wpx; mrow = (by0 + ny) * wpx
+                                for dx in (-1, 0, 1):
+                                    nx = cx + dx
+                                    if nx < 0 or nx >= wpx:
+                                        continue
+                                    nidx = grow + nx
+                                    if mask[mrow + nx] and not seen[nidx]:
+                                        seen[nidx] = 1
+                                        stk.append((ny, nx))
+                        comps.append((minx, maxx, miny + by0, maxy + by0))
+            comps.sort()
+            cands = []
+            for (x0, x1, cy0, cy1) in comps:
+                cw = x1 - x0 + 1; ch = cy1 - cy0 + 1
+                if ch < 6 or cw < 2 or cw > ch * 0.95:
+                    continue
+                if ch < bh * 0.45:
+                    continue
+                outv = []
+                for ty in range(18):
+                    syy = cy0 + min(ch - 1, int((ty + 0.5) * ch / 18))
+                    srow = syy * bpl
+                    for tx in range(12):
+                        sxx = x0 + min(cw - 1, int((tx + 0.5) * cw / 12))
+                        g = buf[srow + sxx]
+                        d = (240.0 - g) / 200.0
+                        if d < 0.0: d = 0.0
+                        elif d > 1.0: d = 1.0
+                        outv.append(d)
+                nv = sum(v * v for v in outv) ** 0.5 or 1.0
+                vv = [a / nv for a in outv]
+                best = (-1.0, '')
+                second = -1.0
+                for di, t in enumerate(tpl):
+                    s = 0.0
+                    for a, b in zip(vv, t):
+                        s += a * b
+                    if s > best[0]:
+                        second = best[0]; best = (s, str(di))
+                    elif s > second:
+                        second = s
+                if _OCR.get("debug"):
+                    _log("ocr cand %s w%d h%d -> %s %.2f second %.2f" % ((x0, cy0), cw, ch, best[1], best[0], second))
+                if best[0] >= 0.76 and best[0] - second >= 0.035:
+                    cands.append((x0, x1, cy0, cy1, ch, best[1], best[0]))
+            run = []
+            for c in cands:
+                if run:
+                    p = run[-1]
+                    gap = c[0] - p[1]
+                    if gap <= max(3, int(max(p[4], c[4]) * 0.9)) and abs(c[2] - p[2]) <= 3 and abs(c[4] - p[4]) <= 2:
+                        run.append(c)
+                        continue
+                    if len(run) == 6:
+                        found.append(run)
+                    run = []
+                run = [c]
+            if len(run) == 6:
+                found.append(run)
+        if not found:
+            if _OCR.get("debug"):
+                _log("ocr no 6-digit run")
+            return None
+        found.sort(key=lambda rn: min(c[2] for c in rn))
+        rn = found[0]
+        code = "".join(c[5] for c in rn)
+        box = (min(c[0] for c in rn), min(c[2] for c in rn), max(c[1] for c in rn), max(c[3] for c in rn))
+        btn = _ocr_find_send_btn_rgb(img_rgb.convertToFormat(QImage.Format_RGB888))
+        return {"code": code, "box": box, "btn": btn[0] if btn else None,
+                "btn_box": btn[1] if btn else None, "w": wpx, "h": hpx}
+    except Exception as e:
+        _log("ocr verify err %r" % (e,))
+        return None
+
+
+def _ocr_verify_screen(w, shot_bytes=None):
+    '''验证码页会自动刷新：连续两次 OCR 读到同一个 6 位码才采信，避免把旧码发出去/发错。'''
+    if shot_bytes is not None:
+        return _ocr_verify_screen_once(w, shot_bytes)
+    last = None
+    info = None
+    for _i in range(5):
+        try:
+            info = _ocr_verify_screen_once(w)
+        except Exception as _e:
+            _log("ocr verify once err %r" % (_e,))
+            return None
+        if not info or not info.get("code"):
+            return info
+        code = str(info.get("code") or "")
+        if last == code:
+            return info
+        last = code
+        _time.sleep(0.45)
+    return info
+
+
+def _fama_send_worker_once(w, code, cfg):
+    ok = False
+    msg = ""
+    clicked = False
+    try:
+        with _FAMA_ACTION_LOCK:
+            port = int(cfg.get("port") or 0)
+            url = str(cfg.get("url") or "").strip()
+            saved = str(cfg.get("key") or "").strip()
+            st = None
+            page_open = cfg.get("open")
+            if port and page_open is not False:
+                # 发码页开着时等页面就绪；没开就直接走接口，不空等
+                dl = _time.monotonic() + (2.0 if page_open is not False else 0)
+                while _time.monotonic() < dl:
+                    st = _fama_get_state(port)
+                    if st and st.get("has"):
+                        break
+                    st = None
+                    _time.sleep(0.2)
+            if st and st.get("has"):
+                _fama_cdp_login(port, saved)
+                st2 = _fama_get_state(port) or st
+                key_now = str(st2.get("key") or "").strip()
+                if not key_now:
+                    ok = False
+                    msg = "未填卡密"
+                else:
+                    clicked, ok, msg = _fama_click_send_cdp(port, code)
+                    if not clicked:
+                        # 网页按钮没点到（不是已发送），才走接口兜底，绝不重复发
+                        if not url:
+                            ok = False
+                            msg = "未设网址"
+                        else:
+                            try:
+                                ok, msg = _fama_http_send(url, key_now, code)
+                            except Exception as e:
+                                ok = False
+                                msg = "请求失败:" + str(e)
+            else:
+                key_now = saved
+                if port and page_open is not False:
+                    st3 = _fama_get_state(port)
+                    if st3 and str(st3.get("key") or "").strip():
+                        key_now = str(st3.get("key") or "").strip()
+                if not url:
+                    ok = False
+                    msg = "未设网址"
+                elif not key_now:
+                    ok = False
+                    msg = "未填卡密"
+                else:
+                    try:
+                        ok, msg = _fama_http_send(url, key_now, code)
+                    except Exception as e:
+                        ok = False
+                        msg = "请求失败:" + str(e)
+    except Exception as e:
+        ok = False
+        msg = "异常:" + str(e)
+    _log("fama send code=%s ok=%s clicked=%s msg=%r" % (code, ok, clicked, str(msg)[:160]))
+    try:
+        w._mh_fama_sending = False
+        if ok:
+            w._mh_fama_status = "发送成功"
+        else:
+            s = str(msg or "")
+            if s in ("未填卡密", "未设网址"):
+                w._mh_fama_status = s
+            else:
+                w._mh_fama_status = "发送失败"
+    except Exception:
+        pass
+    if ok:
+        try:
+            _th.Thread(target=_fama_open_worker, daemon=True).start()
+        except Exception:
+            pass
+
+
+def _fama_send_worker(w, code, cfg):
+    '''同一个验证码 25 秒内已经发送成功过就不再重复发（避免把同一个码发两次）。'''
+    try:
+        prev = getattr(w, "_mh_vsent", None) or {}
+        if (str(prev.get("code") or "") == str(code)
+                and (_time.monotonic() - float(prev.get("t") or 0.0)) < 25.0):
+            _log("fama skip dup code=%s dev=%s" % (code, _live_dev_no(w)))
+            try:
+                w._mh_fama_sending = False
+                w._mh_fama_status = "发送成功"
+            except Exception:
+                pass
+            return
+    except Exception:
+        pass
+    # 直走 HTTP 接口发送（网页 CDP 点击每次都失败，白耗 10 多秒）
+    _ok = False
+    _msg = ""
+    try:
+        _url = str(cfg.get("url") or "").strip()
+        _key = str(cfg.get("key") or "").strip()
+        if not _url:
+            _ok, _msg = False, "未设网址"
+        elif not _key:
+            _ok, _msg = False, "未填卡密"
+        else:
+            try:
+                _ok, _msg = _fama_http_send(_url, _key, code)
+            except Exception as _e:
+                _ok, _msg = False, "请求失败:" + str(_e)
+    except Exception as _e:
+        _ok, _msg = False, "异常:" + str(_e)
+    if _ok:
+        _log("fama send code=%s ok=True clicked=False msg=%r" % (code, str(_msg)[:160]))
+        try:
+            w._mh_fama_sending = False
+            w._mh_fama_status = "发送成功"
+            w._mh_vsent = {"code": str(code), "t": _time.monotonic()}
+        except Exception:
+            pass
+        try:
+            _th.Thread(target=_fama_open_worker, daemon=True).start()
+        except Exception:
+            pass
+        return
+    _log("fama http fail code=%s msg=%r，改走网页点击" % (code, str(_msg)[:120]))
+    _fama_send_worker_once(w, code, cfg)
+    try:
+        if str(getattr(w, "_mh_fama_status", "") or "") == "发送成功":
+            w._mh_vsent = {"code": str(code), "t": _time.monotonic()}
+    except Exception:
+        pass
+
+
+# ===== 异常账号移入盒子无效写异常原因（J 列备注） =====
+_FLOW_INV_TLS = _th.local()
+
+
+def _flow_inv_reason_get():
+    try:
+        return str(getattr(_FLOW_INV_TLS, "r", "") or "")
+    except Exception:
+        return ""
+
+
+def _flow_inv_reason_set(r):
+    try:
+        _FLOW_INV_TLS.r = str(r or "")
+    except Exception:
+        pass
+
+
+def _invalid_account_flow_orig(w, stop_fn=None, status_fn=None, acct=""):
+    """账号未成功进入游戏（人脸识别/温馨提示/超时等）后的异常清理流程（放慢节奏，每步先确认画面）：
+    人脸弹窗点「暂不」→ 耐心等温馨提示出现并点「我知道了」→ 回标题页点右上角「用户」→
+    点「切换账号」到账号登录界面后立即结束。
+    注意：这里只切换到账号登录界面，禁止继续执行登录下一账号的流程；
+    由调用方先把当前账号移入 WPS「盒子无效」，再开始下一账号的登录。"""
+    def _st(s):
+        _log("invalid[%s] %s" % (acct, s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    _stop_logged = [False]
+
+    def _stop():
+        if stop_fn is not None and stop_fn():
+            if not _stop_logged[0]:
+                _stop_logged[0] = True
+                _st("已停止")
+            return True
+        return False
+
+    def _shot():
+        return _dev_shot_image(w)
+
+    def _q(img):
+        from PySide6.QtGui import QImage
+        if img.format() != QImage.Format_RGB888:
+            img = img.convertToFormat(QImage.Format_RGB888)
+        return img
+
+    def _tapf(fx, fy):
+        img = _shot()
+        if img is not None:
+            sw, sh = img.width(), img.height()
+        else:
+            sw, sh = 736, 414
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.15)
+
+    def _wait_state(pred, timeout=3.0):
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < timeout:
+            if _stop():
+                return None
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                try:
+                    if pred(q):
+                        return q
+                except Exception:
+                    pass
+            _time.sleep(0.3)
+        return None
+
+    def _is_title(q):
+        return _ocr_find_login_game_btn_rgb(q) is not None
+
+    def _is_tips(q):
+        return _ocr_is_tips_q(q)
+
+    def _tips_btn(q):
+        img = None
+        res = _ocr_find_modal_red_btn_rgb(q)
+        if res is None:
+            res = _ocr_wide_red_btn(_ocr_find_send_btn_rgb(q))
+        if res is None:
+            return None
+        (cx, cy), _box = res
+        return (float(cx) / max(1, q.width()), float(cy) / max(1, q.height()))
+
+    try:
+        # 1) 耐心等人脸识别验证弹窗 / 温馨提示 / 标题页出现（最多 10 秒）
+        first_kind = None
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 10.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                # 「当前设备有风险」：设备问题，第一步就停，别进后续清理
+                if _is_device_risk_page(q):
+                    _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                    return False
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    first_kind = "face"
+                    break
+                if _is_tips(q):
+                    first_kind = "tips"
+                    break
+                if _is_title(q):
+                    first_kind = "title"
+                    break
+                # 识别到已在账号登录页/用户中心：前面的步骤已做过，直接从当前界面往下续做
+                if _ocr_is_switched_login(q) or _ocr_is_user_center_q(q):
+                    first_kind = "login"
+                    break
+            _time.sleep(0.3)
+        if first_kind is None:
+            _st("未识别人脸验证弹窗或温馨提示画面，已停止")
+            return False
+
+        # 2) 人脸识别验证弹窗：慢一点，先等弹窗稳定，再点右侧灰色「暂不」
+        if first_kind == "face":
+            _st("人脸验证：等待弹窗稳定…")
+            _time.sleep(0.9)
+            if _stop():
+                return False
+            for attempt in range(3):
+                if _stop():
+                    return False
+                img = _shot()
+                if img is None:
+                    _time.sleep(0.5)
+                    continue
+                q = _q(img)
+                gi = _ocr_find_green_btn_rgb(q)
+                if gi is None:
+                    break
+                gx, gy = gi[0]
+                fy = max(0.50, min(0.90, float(gy) / max(1, img.height())))
+                _st("人脸验证：点暂不" if attempt == 0 else "人脸验证：暂不未点中，重试")
+                _time.sleep(0.6)
+                _tapf(0.674, fy)
+                _st("人脸验证：已点暂不，慢慢等待温馨提示出现…")
+                # 温馨提示可能延迟几秒才弹出：这里给足 12 秒，绝不急着判失败
+                q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq) or _ocr_is_user_center_q(qq),
+                                 12.0)
+                if q2 is not None:
+                    break
+                img2 = _shot()
+                if img2 is not None and _ocr_find_green_btn_rgb(_q(img2)) is not None:
+                    _st("人脸验证：暂不未生效，等 1.5 秒后重试")
+                    _time.sleep(1.5)
+                    continue
+                break
+            # 点完暂不后若人脸弹窗还在，先给一次额外慢等，仍不消失才停止
+            img = _shot()
+            if img is not None:
+                q = _q(img)
+                if _ocr_find_green_btn_rgb(q) is not None:
+                    _st("人脸验证：弹窗仍在，继续慢等温馨提示…")
+                    q2 = _wait_state(lambda qq: _is_tips(qq) or _is_title(qq)
+                                     or _ocr_is_user_center_q(qq), 6.0)
+                    if q2 is None:
+                        _st("人脸验证弹窗未关闭，已停止")
+                        return False
+        if _stop():
+            return False
+
+        # 3) 温馨提示弹窗：可能连续弹多个（普通温馨提示 + 防沉迷温馨提示），逐个点「我知道了」，
+        #    每次点完重新识别，直到真正稳定停在标题页/用户中心/账号登录页
+        if first_kind == "face":
+            _st("等待温馨提示弹窗…")
+        tips_clicked = 0
+        arrived_title = False
+        t0 = _time.monotonic()
+        while _time.monotonic() - t0 < 60.0:
+            if _stop():
+                return False
+            img = _shot()
+            if img is None:
+                _time.sleep(0.35)
+                continue
+            q = _q(img)
+            # 先认「当前设备有风险」：这是设备问题，直接停，绝不走温馨提示/异常账号那套
+            if _is_device_risk_page(q):
+                _st("出现「当前设备有风险」页面＝设备问题，已停止（不清理、不移入盒子无效）")
+                return False
+            if _is_tips(q):
+                tips_btn = _tips_btn(q)
+                if tips_btn is not None:
+                    tips_clicked += 1
+                    _st("温馨提示：点我知道了" if tips_clicked == 1
+                        else "又弹出一个温馨提示（第%d个）：点我知道了" % tips_clicked)
+                    _time.sleep(0.8 if tips_clicked == 1 else 0.5)  # 放慢：看清弹窗再点
+                    _tapf(tips_btn[0], tips_btn[1])
+                    _st("温馨提示：已点我知道了，等待弹窗关闭/下一个提示…")
+                    _time.sleep(1.0)
+                    continue
+            if _ocr_is_user_center_q(q) or _ocr_is_switched_login(q):
+                arrived_title = True
+                break
+            if _is_title(q):
+                # 标题页要稳定：刚点完温馨提示，等 0.9 秒看会不会又弹一个提示
+                _time.sleep(0.9)
+                img2 = _shot()
+                q2 = _q(img2) if img2 is not None else None
+                if q2 is not None and (_is_tips(q2) or _is_device_risk_page(q2)):
+                    continue
+                arrived_title = True
+                break
+            _time.sleep(0.3)
+        if not arrived_title:
+            _st("温馨提示未关闭，已停止" if tips_clicked else "未识别到温馨提示，已停止")
+            return False
+        if tips_clicked:
+            _st("温馨提示已关闭（共点了%d个）" % tips_clicked)
+        if _stop():
+            return False
+
+        # 4) 回标题页后，慢一点：点右上角「用户」→ 打开用户中心（或直接弹出账号登录框）
+        _time.sleep(0.9)
+        img = _shot()
+        q = _q(img) if img is not None else None
+        if q is None:
+            _st("读取画面失败，已停止")
+            return False
+        if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+            if not _is_title(q):
+                q = _wait_state(lambda qq: _is_title(qq) or _ocr_is_user_center_q(qq)
+                                or _ocr_is_switched_login(qq), 5.0)
+                if q is None:
+                    _st("未回到标题页，无法打开用户中心，已停止")
+                    return False
+            if (not _ocr_is_user_center_q(q)) and (not _ocr_is_switched_login(q)):
+                opened = None
+                for attempt in range(3):
+                    if _stop():
+                        return False
+                    _st("标题页：点右上角用户" if attempt == 0 else "用户中心/登录框：未打开，重试点用户")
+                    _time.sleep(0.6)
+                    _tapf(0.943, 0.082)
+                    opened = _wait_state(lambda qq: _ocr_is_user_center_q(qq)
+                                         or _ocr_is_switched_login(qq), 4.0)
+                    if opened is not None:
+                        break
+                if opened is None:
+                    _st("未打开用户中心或账号登录框，已停止")
+                    return False
+                q = opened
+        if _stop():
+            return False
+
+        # 4.5) 用户中心页：先识别红色「易」图标后面显示的账号，识别完直接移入 WPS「盒子无效」，再继续后面的切换账号流程
+        try:
+            if _ocr_is_user_center_q(q):
+                _uc_acct = _user_center_ocr_account(q)
+                if _uc_acct:
+                    _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct)
+                    _uc_ok, _uc_msg = _wps_move_account_invalid(_uc_acct)
+                    if _uc_ok:
+                        _uc_invalid_remember(w, _uc_acct)
+                        _st("用户中心：账号 %s 已直接移入「盒子无效」%s" % (
+                            _uc_acct, ("（%s）" % _uc_msg) if _uc_msg else ""))
+                    else:
+                        _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct, _uc_msg))
+                else:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+        except Exception as _e_uc:
+            _log("invalid flow user center step err %r" % (_e_uc,))
+        if _stop():
+            return False
+
+        # 5) 用户中心：慢一点，点「切换账号」，确认进入账号登录界面后立即停止本流程
+        if not _ocr_is_switched_login(q):
+            _st("用户中心：点切换账号")
+            _time.sleep(0.7)
+            switched = None
+            for attempt in range(3):
+                if _stop():
+                    return False
+                if attempt > 0:
+                    _st("用户中心：切换账号未进入登录界面，重试")
+                    _time.sleep(0.9)
+                _tapf(0.764, 0.316)
+                switched = _wait_state(_ocr_is_switched_login, 5.0)
+                if switched is not None:
+                    break
+            if switched is None:
+                _st("未进入账号登录界面，已停止")
+                return False
+        _st("已切换到账号登录界面（等待移入盒子无效，再登录下一账号）")
+        _time.sleep(0.5)
+        return not _stop()
+    except Exception as e:
+        _log("invalid flow err %r" % (e,))
+        _st("异常清号流程出错：%s" % str(e)[:40])
+        return False
+
+
+def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
+    '''包一层：从状态文字里抓异常原因（人脸识别/温馨提示），供移入「盒子无效」时备注。'''
+    def _stf_(s_):
+        t = str(s_ or "")
+        r = ""
+        if "人脸" in t:
+            r = "人脸识别"
+        elif "温馨提示" in t:
+            r = "温馨提示"
+        elif "安全验证" in t:
+            r = "安全验证"
+        if r:
+            _flow_inv_reason_set(r)
+        if status_fn is not None:
+            try:
+                status_fn(s_)
+            except Exception:
+                pass
+    return _invalid_account_flow_orig(w, stop_fn=stop_fn, status_fn=_stf_, acct=acct)
+
+
+def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
+    """把「盒子（全新）」一行规范化后移到目标表末尾，再从源表清掉。"""
+    try:
+        _t_mv0 = _time.monotonic()
+        _WPS_ANN["last_op"] = _time.monotonic()
+        if not _wps_open_sheet(cdp, "盒子（全新"):
+            return False, "WPS 未找到「盒子（全新）」标签"
+        rows = _wps_read_rows(cdp)
+        want_norm = _wps_norm_row(row_line)
+        el = str(email or "").strip().lower()
+
+        def _find_idx(rs):
+            for i, r in enumerate(rs):
+                if r == row_line or _wps_norm_row(r) == want_norm:
+                    return i
+            if el:
+                for i, r in enumerate(rs):
+                    for c in r.split("\t"):
+                        if c.strip().lower() == el:
+                            return i
+            return -1
+
+        idx = _find_idx(rows)
+        if idx < 0:
+            # 复制/切表偶发延迟：稍等后重读一次源表
+            _time.sleep(0.45)
+            rows = _wps_read_rows(cdp)
+            idx = _find_idx(rows)
+        if idx < 0 and el:
+            # 若源表确实没有该账号，但目标表已存在同一账号，说明已移动成功，按成功处理
+            if _wps_open_sheet(cdp, dest_prefix):
+                dest_chk = _wps_read_region_rows(cdp, 400)
+                found_dest = any(el == str(c).strip().lower()
+                                 for rr in dest_chk for c in rr.split("\t"))
+                if found_dest:
+                    _wps_open_sheet(cdp, "盒子（全新")
+                    _time.sleep(0.25)
+                    rows2 = _wps_read_rows(cdp)
+                    idx2 = _find_idx(rows2)
+                    if idx2 >= 0:
+                        rows = rows2
+                        idx = idx2
+                    else:
+                        _log("wps move already in dest acct=%s dest=%s" % (el, dest_label))
+                        try:
+                            _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows2))
+                        except Exception:
+                            pass
+                        try:
+                            _wps_update_total_box(cdp, dest_prefix)
+                        except Exception:
+                            pass
+                        try:
+                            _wps_update_total_box(cdp, "盒子（全新", count=len(rows2))
+                        except Exception:
+                            pass
+                        return True, ""
+                else:
+                    _wps_open_sheet(cdp, "盒子（全新")
+                    _time.sleep(0.2)
+        if idx < 0:
+            return False, "源表未找到该行"
+        target = _wps_row_to_nine(rows[idx])
+
+        # 1) 追加到目标表最后一个非空行后面（按整段读取，避免中间空行/旧数据导致覆盖或重复）
+        if not _wps_open_sheet(cdp, dest_prefix):
+            return False, "WPS 未找到「%s」标签" % dest_label
+        phys = _wps_read_region_rows(cdp, 400)
+        dest_rows = []
+        seen = set()
+        for x in phys:
+            nx = _wps_norm_row(x)
+            if nx and nx.lower() not in seen:
+                seen.add(nx.lower())
+                dest_rows.append(nx)
+        next_row = len(phys) + 1
+        _wps_escape_copy(cdp)
+        _saved_clip = _win_clip_get()
+        try:
+            _win_clip_set(target)
+            if next_row <= 1:
+                _wps_click_blank(cdp)
+                _time.sleep(0.12)
+                cdp.key("Home", "Home", 36, 2)
+                _time.sleep(0.08)
+            else:
+                _wps_select_range(cdp, "A%d" % next_row)
+            cdp.key("v", "KeyV", 86, 2)
+            _time.sleep(0.90)
+        finally:
+            _win_clip_set(_saved_clip)
+        # 只回读刚粘贴的那一小段（前后各留一行），别整表 400 行再读一遍
+        after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, next_row + 2, max(1, next_row - 1))]
+        after_rows = [x for x in after_rows if x]
+        ok_dest = any(x == target for x in after_rows)
+        if not ok_dest and email:
+            ok_dest = any(str(email).lower() in x.lower() for x in after_rows)
+        dest_count = sum(1 for x in phys if _wps_norm_row(x)) + 1
+        if not ok_dest:
+            _wps_replace_open_sheet(cdp, dest_rows, dest_rows + [target],
+                                    clear_rows=max(len(phys) + 5, 60))
+            after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, 400)]
+            after_rows = [x for x in after_rows if x]
+            ok_dest = any(x == target for x in after_rows)
+            if not ok_dest and email:
+                ok_dest = any(str(email).lower() in x.lower() for x in after_rows)
+            if not ok_dest:
+                return False, "写入「%s」失败" % dest_label
+            dest_count = len(after_rows)
+        if dest_label == "盒子无效":
+            _fama_apply_acc_counts(invalid=dest_count)
+        try:
+            # 「数据总量」K1 由后台守护线程每 2.5 秒直接刷新，这里不再反复读/写 K1（每次省 1~3 秒）
+            if not _WPS_TOTAL_WATCH.get("thread"):
+                _wps_update_total_box(cdp, dest_prefix, count=dest_count)
+        except Exception as _e_tb:
+            _log("wps dest total box err %r" % (_e_tb,))
+
+        # 2) 从「盒子（全新）」清掉该行
+        if not _wps_open_sheet(cdp, "盒子（全新"):
+            return False, "切回「盒子（全新）」失败"
+        remaining = rows[:idx] + rows[idx + 1:]
+        # _wps_replace_open_sheet 内部已回读整表比对（不一致会重试并回滚），不再重复整表读取校验
+        if not _wps_replace_open_sheet(cdp, rows, remaining, clear_rows=len(rows) + 5):
+            return False, "清空源表后校验失败"
+        _fama_apply_acc_counts(unused=_wps_count_unused_rows(remaining))
+        try:
+            if not _WPS_TOTAL_WATCH.get("thread"):
+                _wps_update_total_box(cdp, "盒子（全新", count=len(remaining))
+        except Exception as _e_tb2:
+            _log("wps src total box err %r" % (_e_tb2,))
+        try:
+            if "盒子库存" in dest_label:
+                import sys as _sys
+                gp_mod = _sys.modules.get("gold_panel")
+                if gp_mod is not None and hasattr(gp_mod, "buhao_record_used"):
+                    acct_h = email or (_wps_parse_login_row(target)[0] or "")
+                    gp_mod.buhao_record_used(acct_h)
+        except Exception as _e_h:
+            _log("buhao record err %r" % (_e_h,))
+        try:
+            _wps_open_sheet(cdp, "盒子（全新")
+        except Exception:
+            pass
+        _log("wps move ok acct=%s dest=%s left=%d took=%.1fs" % (
+            email, dest_label, len(remaining), _time.monotonic() - _t_mv0))
+        return True, ""
+    except Exception as e:
+        _log("wps move err %r" % (e,))
+        return False, str(e)[:50]
+
+
+def _wps_note_invalid_reason(cdp, email, reason):
+    '''在「盒子无效」最后一行 J 列（备注）写异常原因。'''
+    t = str(reason or "").strip()
+    el = str(email or "").strip().lower()
+    if not t:
+        return False
+    if not _wps_open_sheet(cdp, "盒子无效"):
+        return False
+    phys = []
+    for _try in range(2):
+        phys = _wps_read_region_rows(cdp, 400)
+        if phys:
+            break
+        _time.sleep(0.35)
+    row_no = 0
+    if el:
+        for i, x in enumerate(phys):
+            if el in str(x).lower():
+                row_no = i + 1
+    if not row_no:
+        row_no = len(phys)
+    if row_no < 1:
+        return False
+    _wps_escape_copy(cdp)
+    _saved = _win_clip_get()
+    try:
+        _win_clip_set("异常原因：" + t)
+        _wps_select_range(cdp, "J%d" % row_no)
+        cdp.key("v", "KeyV", 86, 2)
+        _time.sleep(0.7)
+    finally:
+        _win_clip_set(_saved)
+    _log("wps note invalid row=%d acct=%s reason=%s" % (row_no, el, t))
+    try:
+        _wps_open_sheet(cdp, "盒子（全新")
+    except Exception:
+        pass
+    return True
+
+
+def _wps_used_date_write(cdp, email):
+    '''在「盒子库存（已用）」该账号所在行的 J 列写放入日期（YYYY-MM-DD）。'''
+    try:
+        import json as _json
+        em = str(email or "").strip().lower()
+        if not em:
+            return ""
+        d = _time.strftime("%Y-%m-%d")
+        js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+              "const sh=await wb.Worksheets;let s=null;"
+              "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
+              "if(nm.indexOf('盒子库存')>=0&&nm.indexOf('已用')>=0){s=x;break;}}"
+              "if(!s)return 'nosheet';"
+              "const v=await (await s.Range('A1:I500')).Value;let hit=0;"
+              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
+              "if(String(row[c]||'').trim().toLowerCase()===" + _json.dumps(em) + "){hit=r+1;break;}}if(hit)break;}"
+              "if(!hit)return 'norow';"
+              "try{const h=await (await s.Range('J1')).Value;if(!String(h||'').trim()){await ((await s.Range('J1')).Value='放入日期');}}catch(e){}"
+              "const rg=await s.Range('J'+hit);"
+              "await (rg.Value=" + _json.dumps([[d]]) + ");"
+              "try{await (rg.Font.Color=255);}catch(e){}\n"
+              "return 'ok '+hit;}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = cdp.ev(js)
+        _log("wps used date acct=%s res=%s date=%s" % (email, r, d))
+        return str(r or "")
+    except Exception as _e:
+        _log("wps used date err %r" % (_e,))
+        return ""
+
+
+def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None):
+    ok, msg = _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label)
+    if ok and "盒子无效" in str(dest_label or ""):
+        try:
+            _wps_note_invalid_reason(cdp, email, note or _flow_inv_reason_get())
+        except Exception as _e:
+            _log("wps note invalid err %r" % (_e,))
+    if ok and "盒子库存" in str(dest_label or ""):
+        try:
+            _wps_used_date_write(cdp, email)
+        except Exception as _e:
+            _log("wps used date wrap err %r" % (_e,))
+    return ok, msg
+
+
+def _wps_move_invalid_row(cdp, row_line, email, reason=""):
+    return _wps_move_to_sheet(cdp, row_line, email, "盒子无效", "盒子无效",
+                              note=(reason or _flow_inv_reason_get()))
+
+
+def _wps_move_sync_orig(acct, raw, dst):
+    """把一行从盒子（全新）移到 used=盒子库存（已用） / invalid=盒子无效；返回 (ok, msg)。"""
+    lk = _wps_lock()
+    if lk is not None:
+        lk.acquire()
+    cdp = None
+    try:
+        cdp, err = _wps_connect()
+        if cdp is None:
+            return False, err or "未连接 WPS 表格"
+        if dst == "invalid":
+            return _wps_move_invalid_row(cdp, raw, acct)
+        return _wps_move_row(cdp, raw, acct)
+    except Exception as e:
+        _log("wps move sync err %r" % (e,))
+        return False, str(e)[:60]
+    finally:
+        try:
+            if cdp is not None:
+                cdp.close()
+        except Exception:
+            pass
+        if lk is not None:
+            lk.release()
+
+
+def _wps_move_sync(acct, raw, dst, reason=""):
+    if dst == "invalid":
+        _rk = reason or _flow_inv_reason_get()
+        lk = _wps_lock()
+        if lk is not None:
+            lk.acquire()
+        cdp = None
+        try:
+            cdp, err = _wps_connect()
+            if cdp is None:
+                return False, err or "未连接 WPS 表格"
+            return _wps_move_invalid_row(cdp, raw, acct, reason=_rk)
+        except Exception as e:
+            _log("wps move sync err %r" % (e,))
+            return False, str(e)[:60]
+        finally:
+            try:
+                if cdp is not None:
+                    cdp.close()
+            except Exception:
+                pass
+            if lk is not None:
+                lk.release()
+            _flow_inv_reason_set("")
+    return _wps_move_sync_orig(acct, raw, dst)
+
+
+# ==================== 异常账号移入盒子无效写异常原因（J列备注） ====================
+
+
+try:
+    from PySide6.QtCore import QMetaObject as _QMO
+    from PySide6.QtCore import Qt as _QtZ
+    from PySide6.QtWidgets import QApplication as _QAZ
+    from PySide6.QtWidgets import QDialog as _QDZ
+    _apZ = _QAZ.instance()
+    if _apZ is not None:
+        for _tZ in list(_apZ.topLevelWidgets()):
+            try:
+                if not hasattr(_tZ, "windowModality"):
+                    continue
+                _nm = str(_tZ.windowTitle() or "")
+                _mm = bool(_tZ.isModal() or int(_tZ.windowModality()) != 0)
+                _dd = isinstance(_tZ, _QDZ)
+                if _dd and _mm:
+                    _QMO.invokeMethod(_tZ, "reject", _QtZ.ConnectionType.QueuedConnection)
+                    _log("uifixz reject dlg %s vis=%s" % (_nm, _tZ.isVisible()))
+            except Exception:
+                pass
+except Exception as _eZ:
+    _log("uifixz err %r" % (_eZ,))
+
+
+# ==================== 绑定数据/换号数据对话框：标题栏实时显示角色数量 ====================
+def _role_dlg_patch():
+    try:
+        import sys as _sys
+        gp = _sys.modules.get("gold_panel")
+        if gp is None:
+            return
+        cls = getattr(gp, "BatchEditDialog", None)
+        if cls is None or getattr(cls, "_mh_role_cnt_patched", False):
+            return
+        _orig_init = cls.__init__
+
+        def _init(self, cols, data, types, title="批量编辑数据", parent=None):
+            _orig_init(self, cols, data, types, title=title, parent=parent)
+            try:
+                ed = (getattr(self, "editors", None) or {}).get("换号数据")
+                if ed is None:
+                    return
+                from PySide6.QtWidgets import QLabel as _QLD
+                from PySide6.QtCore import Qt as _QtD
+                lbl = _QLD(self)
+                lbl.setStyleSheet("font-size:13px;font-weight:700;color:#ffd166;background:transparent;")
+                lbl.setAttribute(_QtD.WA_TransparentForMouseEvents, True)
+                tb = getattr(self, "_title_bar", None)
+                if tb is not None and tb.layout() is not None:
+                    lay = tb.layout()
+                    lay.insertWidget(max(0, lay.count() - 1), lbl)
+                self._role_cnt_lbl = lbl
+
+                def _upd():
+                    try:
+                        n = int(_role_total_rows_text(ed.toPlainText()))
+                        lbl.setText("角色数量：%d" % n)
+                    except Exception:
+                        pass
+                ed.textChanged.connect(_upd)
+                _upd()
+            except Exception as _e:
+                _log("role dlg patch err %r" % (_e,))
+        cls.__init__ = _init
+        cls._mh_role_cnt_patched = True
+        _log("role dlg counter patched")
+    except Exception as _e:
+        _log("role dlg patch err0 %r" % (_e,))
+
+
+_role_dlg_patch()
+
+
+# ==================== 标题栏「角色数量」标签加红框 ====================
+def _role_dlg_frame_patch():
+    try:
+        import sys as _sys
+        gp = _sys.modules.get("gold_panel")
+        if gp is None:
+            return
+        cls = getattr(gp, "BatchEditDialog", None)
+        if cls is None or getattr(cls, "_mh_role_frame_patched", False):
+            return
+        _prev = cls.__init__
+
+        def _init2(self, *a, **kw):
+            _prev(self, *a, **kw)
+            try:
+                lbl = getattr(self, "_role_cnt_lbl", None)
+                if lbl is not None:
+                    lbl.setStyleSheet(
+                        "font-size:12.5px;font-weight:700;color:#e51c23;"
+                        "border:1px solid #e51c23;border-radius:4px;"
+                        "padding:1px 5px;background:transparent;")
+            except Exception:
+                pass
+        cls.__init__ = _init2
+        cls._mh_role_frame_patched = True
+        _log("role dlg frame patched")
+    except Exception as _e:
+        _log("role dlg frame err %r" % (_e,))
+
+
+_role_dlg_frame_patch()
+
+
+# ==================== 绑定按钮：用户中心界面识别邮箱 → 按后台换号数据格式换邮箱追加一行 ====================
+try:
+    _orig_fill_bind_data_uc
+except NameError:
+    _orig_fill_bind_data_uc = _fill_bind_data
+
+try:
+    _orig_poll_pending_bind_uc
+except NameError:
+    _orig_poll_pending_bind_uc = _poll_pending_bind
+
+_UC_PENDING_SKIP = {"n": 0}
+
+
+def _poll_pending_bind(w):
+    """用户中心识别绑定（不是从 WPS 盒子登录的）不移动 WPS 盒子（全新）行。"""
+    if _UC_PENDING_SKIP.get("n", 0) > 0:
+        _UC_PENDING_SKIP["n"] -= 1
+        try:
+            _log("uc bind: 用户中心绑定，不移动 WPS 盒子行 dev=%s" % _live_dev_no(w))
+        except Exception:
+            pass
+        return
+    return _orig_poll_pending_bind_uc(w)
+
+
+def _uc_flat(t):
+    s = str(t or "")
+    for ch in (" ", "\u3000", "\t", "\n", "\r"):
+        s = s.replace(ch, "")
+    return s
+
+
+def _uc_find_emails(items):
+    """从 OCR 结果里提取邮箱候选（小写）。"""
+    out = []
+    joined = "".join(_uc_flat(it.get("text")) for it in (items or []))
+    srcs = [joined] + [_uc_flat(it.get("text")) for it in (items or [])]
+    pat = r"[A-Za-z0-9][A-Za-z0-9._%+\-]{2,40}@[A-Za-z0-9\-]{2,24}(?:\.[A-Za-z]{2,6})+"
+    for s in srcs:
+        for m in _re.finditer(pat, s):
+            e = m.group(0).strip(".").lower()
+            if e and e not in out:
+                out.append(e)
+    return out
+
+
+def _uc_extract_account(items):
+    """用户中心账号行（图标后面那一行）任意文字都是账号：邮箱 / 175****7802 / 其他都行。"""
+    if not items:
+        return ""
+    right = 0.68
+    for it in items:
+        t = _uc_flat(it.get("text"))
+        if ("切换账号" in t) or ("切换帐号" in t):
+            try:
+                right = min(right, float(it.get("x0") or 0.68) - 0.03)
+            except Exception:
+                right = 0.60
+    band = []
+    for it in items:
+        try:
+            fx = float(it.get("fx") or 0)
+            fy = float(it.get("fy") or 0)
+        except Exception:
+            continue
+        t = _uc_flat(it.get("text"))
+        if not t:
+            continue
+        if fy < 0.22 or fy > 0.44:
+            continue
+        if fx < 0.215 or fx > right:
+            continue
+        if ("切换" in t) or ("用户中心" in t) or t in ("账号", "复制", "易", "×", "X"):
+            continue
+        band.append((fx, t))
+    band.sort(key=lambda x: x[0])
+    return "".join(t for _, t in band)
+
+
+def _uc_detect_user_center(w):
+    """当前设备画面是不是「用户中心」界面；是则返回 (True, 图标后面那一行的账号文字)。"""
+    try:
+        q = _clean_q(w)
+        if q is None:
+            return False, ""
+        items = []
+        try:
+            items = _aux_ocr_q(q) or []
+        except Exception:
+            items = []
+        if not items:
+            try:
+                items = _ocr_region_q(q, 0.0, 0.0, 1.0, 1.0) or []
+            except Exception:
+                items = []
+        alltxt = "".join(_uc_flat(it.get("text")) for it in items)
+        is_uc = (("用户中心" in alltxt)
+                 or ((("切换账号" in alltxt) or ("切换帐号" in alltxt))
+                     and ("账号管理" in alltxt) and ("修改密码" in alltxt)))
+        if not is_uc:
+            return False, ""
+        acc = _uc_extract_account(items)
+        # 账号行再放大 3 倍 OCR 复核一次（掩码手机号/小字号更稳），取非空结果
+        if not acc or "***" in acc or "@" in acc:
+            try:
+                from PySide6.QtCore import Qt as _QtUC
+                W, H = q.width(), q.height()
+                cx0 = max(0, int(W * 0.15)); cy0 = max(0, int(H * 0.22))
+                cx1 = min(W, int(W * 0.80)); cy1 = min(H, int(H * 0.44))
+                if cx1 - cx0 > 20 and cy1 - cy0 > 12:
+                    crop = q.copy(cx0, cy0, cx1 - cx0, cy1 - cy0)
+                    big = crop.scaled(crop.width() * 3, crop.height() * 3,
+                                      _QtUC.KeepAspectRatio, _QtUC.SmoothTransformation)
+                    acc2 = _uc_extract_account(_ocr_region_q(big, 0.0, 0.0, 1.0, 1.0))
+                    if acc2 and (not acc or len(acc2) > len(acc)):
+                        acc = acc2
+            except Exception as e:
+                _log("uc big ocr err %r" % (e,))
+        return True, acc
+    except Exception as e:
+        _log("uc detect err %r" % (e,))
+        return False, ""
+
+
+def _uc_role_custom_val(w):
+    """登录助手「角色」框里的数字（框里改了就按框里的写，默认 1）。"""
+    try:
+        v = ""
+        try:
+            v = _role_count_value(w)
+        except Exception:
+            ed = getattr(w, "b_role_count_ed", None)
+            v = _re.sub(r"\D", "", str(ed.text() or "")) if ed is not None else ""
+        v = _re.sub(r"\D", "", str(v or ""))
+        return v or "1"
+    except Exception:
+        return "1"
+
+
+def _uc_region_val(w):
+    """读登录助手「区：」框里用户当前填的字（如 暖阳）；没填返回空串。"""
+    try:
+        ed = getattr(w, "b_region_ed", None)
+        v = str(ed.text() or "").strip() if ed is not None else ""
+        if v:
+            return v
+        try:
+            return str(_REGION_LABEL_CACHE.get("text") or "").strip()
+        except Exception:
+            return ""
+    except Exception:
+        return ""
+
+
+def _uc_build_bind_line(old, email, role_val="", region_val=""):
+    """按现有换号数据行的格式：账号段换成识别到的账号，区段（第4段）换成「区」框里的字，
+    角色数量段换成「角色」框里的数；其余字段原样不变。"""
+    tpl = ""
+    for ln in _re.split(r"[\r\n]+", str(old or "")):
+        ln = ln.strip()
+        if ln and ln.count("=") >= 3:
+            tpl = ln
+    if not tpl:
+        for ln in _re.split(r"[\r\n]+", str(old or "")):
+            ln = ln.strip()
+            if ln and "=" in ln and len(ln.split("=")) >= 2:
+                tpl = ln
+    rv = _re.sub(r"\D", "", str(role_val or ""))
+    reg = str(region_val or "").strip()
+    if tpl:
+        parts = [p for p in tpl.split("=")]
+        if len(parts) >= 2:
+            parts[1] = email
+        if reg and len(parts) >= 4:
+            parts[3] = reg
+        if rv:
+            if len(parts) >= 5:
+                parts[-1] = rv
+            else:
+                parts.append(rv)
+        return "=".join(parts)
+    return "历史=%s=1=%s=%s" % (email, reg or "已有角色", rv or "1")
+
+
+def _uc_email_in_old(old, email):
+    e = str(email or "").strip().lower()
+    if not e:
+        return False
+    for ln in _re.split(r"[\r\n]+", str(old or "")):
+        if e in ln.lower():
+            return True
+    return False
+
+
+def _fill_bind_data(w, btn):
+    """绑定：停在「用户中心」界面时识别页面邮箱，按后台换号数据格式换邮箱追加一行；
+    其他界面走原来的剪贴板/WPS 盒子（全新）流程。一键连运行中不启用此识别。"""
+    try:
+        if getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False):
+            return _orig_fill_bind_data_uc(w, btn)
+    except Exception:
+        pass
+    try:
+        ok_uc, em_uc = _uc_detect_user_center(w)
+    except Exception:
+        ok_uc, em_uc = False, ""
+    if not ok_uc:
+        return _orig_fill_bind_data_uc(w, btn)
+    dev = _live_dev_no(w)
+    if not em_uc:
+        _log("fill uc: 用户中心界面但没识别到邮箱 dev=%s" % dev)
+        _show_btn_tip(btn, "用户中心没识别到账号")
+        return
+    try:
+        if getattr(w, "_mh_fill_busy", False):
+            _show_btn_tip(btn, "正在填入…")
+            return
+        panel = _find_gold_panel()
+        if panel is None:
+            _show_btn_tip(btn, "未找到金币板块")
+            return
+        api = getattr(panel, "api", None)
+        if api is None or not str(getattr(api, "token", "") or "").strip():
+            _show_btn_tip(btn, "金币板块未登录")
+            return
+        key = _bind_match_key(dev)
+        if not key:
+            _show_btn_tip(btn, "取不到当前设备号")
+            return
+        role_val = _uc_role_custom_val(w)
+        region_val = _uc_region_val(w)
+        rows0 = list(getattr(panel, "bind_rows", None) or [])
+
+        def _find_row(seq):
+            for r in seq or []:
+                d = r.get("d") if isinstance(r, dict) else None
+                if not isinstance(d, dict):
+                    continue
+                val = d.get("设备名", d.get("设备", ""))
+                if _bind_match_key(val) == key:
+                    return r
+            return None
+
+        w._mh_fill_busy = True
+        w._mh_fill_result = None
+        _show_btn_tip(btn, "识别到 %s，正在写入…" % em_uc)
+        _log("fill uc start dev=%s key=%s email=%s role=%r region=%r"
+             % (dev, key, em_uc, role_val, region_val))
+
+        def _worker():
+            res = {"ok": False, "btn": btn, "panel": panel, "dev": dev, "key": key, "uc": True}
+            try:
+                row = _find_row(rows0)
+                fetched = None
+                if row is None:
+                    try:
+                        rows2, _tot = api.rows("绑定数据")
+                    except Exception as e:
+                        _log("fill uc rows err %r" % (e,))
+                        res["msg"] = "读取绑定数据失败"
+                        w._mh_fill_result = res
+                        return
+                    fetched = rows2
+                    row = _find_row(rows2)
+                if row is None:
+                    res["msg"] = "绑定数据未找到设备%s" % key
+                    w._mh_fill_result = res
+                    return
+                rid = row.get("_id") if isinstance(row, dict) else None
+                if not rid:
+                    res["msg"] = "绑定数据缺少记录ID"
+                    w._mh_fill_result = res
+                    return
+                d = row.get("d") if isinstance(row, dict) else None
+                if not isinstance(d, dict):
+                    d = {}
+                old = "" if d.get("换号数据") is None else str(d.get("换号数据"))
+                if _uc_email_in_old(old, em_uc):
+                    _log("fill uc dup skip dev=%s email=%s" % (dev, em_uc))
+                    res.update({"ok": True, "row": row, "rows": fetched, "new": old,
+                                "len": 0, "dup": True})
+                    w._mh_fill_result = res
+                    return
+                line = _uc_build_bind_line(old, em_uc, role_val)
+                # 「区」框里填的字（如 暖阳/破风）替换换号数据里的区段；框里为空则不换
+                if region_val:
+                    try:
+                        _pp = line.split("=")
+                        if len(_pp) >= 4:
+                            _pp[3] = region_val
+                            line = "=".join(_pp)
+                    except Exception as e:
+                        _log("fill uc region err %r" % (e,))
+                try:
+                    line = _apply_bind_region(w, line)
+                except Exception:
+                    pass
+                _log("fill uc line=%s" % line)
+                if old.strip():
+                    new = old.rstrip("\r\n") + "\n" + line
+                else:
+                    new = line
+                try:
+                    r = api.edit_data("绑定数据", [rid], {"换号数据": {"value": new, "valueType": "字符串"}})
+                except Exception as e:
+                    _log("fill uc edit err %r" % (e,))
+                    res["msg"] = "写入绑定数据失败"
+                    w._mh_fill_result = res
+                    return
+                try:
+                    code = int((r or {}).get("code", 0))
+                except Exception:
+                    code = 0
+                if code != 200:
+                    msg = ""
+                    if isinstance(r, dict):
+                        msg = str(r.get("msg") or r.get("message") or "")
+                    _log("fill uc bad res=%r" % (r,))
+                    res["msg"] = "写入失败" + (("：" + msg) if msg else "")
+                    w._mh_fill_result = res
+                    return
+                _log("fill uc ok dev=%s email=%s line=%s" % (dev, em_uc, line))
+                _UC_PENDING_SKIP["n"] = 1
+                res.update({"ok": True, "row": row, "rows": fetched, "new": new, "len": len(line)})
+            except Exception as e:
+                _log("fill uc err %r" % (e,))
+                res["msg"] = "填入失败"
+            w._mh_fill_result = res
+
+        _th.Thread(target=_worker, daemon=True).start()
+    except Exception as e:
+        _log("fill uc outer err %r" % (e,))
+        _show_btn_tip(btn, "填入失败")
+
+
+# ==================== 步骤日志实时刷新 ====================
+try:
+    _lian_sync_window_orig
+except NameError:
+    _lian_sync_window_orig = _lian_sync_window
+
+
+def _lian_sync_window(w):
+    try:
+        _lian_sync_window_orig(w)
+    except Exception:
+        pass
+    try:
+        box = getattr(w, "b_lian_log", None)
+        panel = getattr(w, "b_lian_panel", None)
+        if box is None:
+            return
+        if panel is not None and panel.isVisible():
+            try:
+                avail = int(panel.height()) - int(box.y()) - 4
+                if avail > 70 and abs(int(box.height()) - avail) > 2:
+                    box.setFixedHeight(avail)
+            except Exception:
+                pass
+        if box.isVisible():
+            sb = box.verticalScrollBar()
+            if int(sb.value()) != int(sb.maximum()):
+                sb.setValue(sb.maximum())
+    except Exception:
+        pass
+
+
+
+
+# ==================== 云端拉取改走 GitHub API（无 CDN 缓存，推送后秒级生效） ====================
+def _flow_rt_token():
+    """从本机 .mhgold/github.json 取 token/owner/repo，用于直连 GitHub API。"""
+    import os as _os, json as _json
+    cands = []
+    try:
+        cands.append(_os.path.join(_os.path.expanduser("~"), ".mhgold", "github.json"))
+    except Exception:
+        pass
+    cands.append("C:\\Users\\Z\\Doubao\\.mhgold\\github.json")
+    for p in cands:
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                g = _json.load(f)
+            if g.get("token") and g.get("owner"):
+                return g
+        except Exception:
+            continue
+    return {}
+
+
+def _flow_rt_fetch(timeout=15):
+    """拉云端流程：GitHub Contents API（带 token，绕过 CDN 缓存）→ raw → jsdelivr。"""
+    import urllib.request
+    g = _flow_rt_token()
+    if g:
+        try:
+            url = ("https://api.github.com/repos/%s/%s/contents/pc_flow.py?ref=main&t=%d"
+                   % (g.get("owner"), g.get("repo") or "mhgold-ios", int(_time.time())))
+            req = urllib.request.Request(url, headers={
+                "Authorization": "Bearer " + str(g.get("token")),
+                "User-Agent": "mhgold",
+                "Accept": "application/vnd.github.raw",
+                "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=max(6, int(timeout))) as r:
+                body = r.read().decode("utf-8", "ignore")
+            if body and "FLOW_VER" in body:
+                return body
+        except Exception as e:
+            _log("flow rt api err %r" % (e,))
+    for u in _FLOW_RT_URLS:
+        try:
+            sep = "&" if "?" in u else "?"
+            req = urllib.request.Request(
+                u + sep + "t=%d" % int(_time.time()),
+                headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read().decode("utf-8", "ignore")
+            if body and "FLOW_VER" in body:
+                return body
+        except Exception:
+            continue
+    return ""
+
+
+# ==================== 登录填写：框里已有同一账号就不重复填 ====================
+def _flow_field_text(w, fx0, fx1, fy0, fy1):
+    """读登录框某一块区域里的 OCR 文字（设备截图的归一化坐标）。"""
+    try:
+        q = _clean_q(w)
+    except Exception:
+        q = None
+    if q is None:
+        return ""
+    for fn in ("_aux_ocr_q", "_clean_ocr_q"):
+        try:
+            items = globals()[fn](q) or []
+        except Exception:
+            items = []
+        got = []
+        for it in items:
+            try:
+                fx = float(it.get("fx") or 0)
+                fy = float(it.get("fy") or 0)
+            except Exception:
+                continue
+            if fx0 <= fx <= fx1 and fy0 <= fy <= fy1:
+                got.append(str(it.get("text") or ""))
+        if got:
+            return "".join(got).replace(" ", "").replace("\u3000", "")
+    return ""
+
+
+def _flow_same_text(cur, target):
+    """框里的字是否就是（或已包含）要填的内容：防重复追加成 a@163.coma@163.com。"""
+    c = str(cur or "").lower().replace(" ", "")
+    a = str(target or "").lower().replace(" ", "")
+    if not a or not c:
+        return False
+    if c == a:
+        return True
+    core = a.split("@")[0]
+    if len(core) >= 6 and core in c:
+        return True
+    if len(a) >= 10 and a[:10] in c:
+        return True
+    return False
+
+
+def _login_with_credentials(w, acct, pwd):
+    """按现有登录手势填账号密码；框里已有同一账号/密码就不重复填写（原来会追加成两串）。"""
+    canvas = getattr(w, "canvas", None)
+    touch = getattr(canvas, "touch", None) if canvas is not None else None
+    if canvas is None or touch is None:
+        return False, "设备未连接"
+    try:
+        ox, oy, dw, dh = _image_rect(canvas)
+        p_acct = _to_dev(canvas, ox + dw * 0.495, oy + dh * 0.364)
+        p_pwd_a = _to_dev(canvas, ox + dw * 0.647, oy + dh * 0.483)
+        p_pwd_b = _to_dev(canvas, ox + dw * 0.647, oy + dh * 0.300)
+        p_blank = _to_dev(canvas, ox + dw * 0.832, oy + dh * 0.468)
+        p_login = _to_dev(canvas, ox + dw * 0.495, oy + dh * 0.599)
+    except Exception:
+        return False, "计算登录框失败"
+    if not p_acct or not p_pwd_a or not p_pwd_b or not p_blank or not p_login:
+        return False, "无法计算登录框位置"
+
+    def _tap(pt):
+        _send_cmd(touch, {"cmd": "touchdown", "id": 1,
+                          "x": int(round(pt[0])), "y": int(round(pt[1]))})
+        _time.sleep(0.06)
+        _send_cmd(touch, {"cmd": "touchup", "id": 1})
+
+    # 先读框里已有内容，再决定要不要填
+    cur_acct = _flow_field_text(w, 0.20, 0.72, 0.24, 0.42)
+    cur_pwd = _flow_field_text(w, 0.20, 0.72, 0.40, 0.57)
+    skip_acct = _flow_same_text(cur_acct, acct)
+    skip_pwd = bool(cur_pwd) and _flow_same_text(cur_pwd, pwd)
+    if not skip_pwd:
+        dots = sum(str(cur_pwd or "").count(x) for x in ("\u2022", "\u25cf", "*", "\u00b7"))
+        skip_pwd = dots >= 6
+    _log("login fields acct=%r pwd_dots=%d skip_acct=%r skip_pwd=%r"
+         % (str(cur_acct)[:40], len(str(cur_pwd or "")), skip_acct, skip_pwd))
+
+    try:
+        with _GEST_LOCK:
+            if not skip_acct:
+                _tap(p_acct)
+                _time.sleep(0.65)
+                _send_cmd(touch, {"cmd": "sendtext", "id": 1, "text": acct})
+                _time.sleep(0.45)
+            else:
+                _log("login: 账号框已有相同账号，跳过填写")
+            kb = _keyboard_open(w)
+            if skip_pwd:
+                _log("login: 密码框已有内容，跳过填写")
+            else:
+                if kb is False:
+                    _tap(p_pwd_a)
+                    _time.sleep(0.60)
+                else:
+                    _tap(p_pwd_b)
+                    _time.sleep(0.45)
+                _send_cmd(touch, {"cmd": "sendtext", "id": 1, "text": pwd})
+                _time.sleep(0.45)
+            _tap(p_blank)
+            _time.sleep(0.85)
+            _tap(p_login)
+        return True, ""
+    except Exception as e:
+        _log("login credential err %r" % (e,))
+        return False, "触摸发送失败"
+
+
+# ==================== 收货助手：两个端口各挂一个实时状态点 ====================
+# 读服务 19520（抓群消息）、发服务 19530（发微信）是两套程序，原来灯只判 19520 端口通不通，
+# 发送那套死了灯照样绿，人根本不知道。这里每 5 秒把两个端口各测一次，直接显示「读 ● 发 ●」。
+def _mh_plamp_install():
+    import sys as _sys
+    _gp = _sys.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None or not hasattr(_RP, "_live_guard_tick"):
+        return
+    # 按 FLOW_VER 重装：只允许版本更大的装上来，旧版本模块的定时器再来就被挡掉
+    _ver = str(globals().get("FLOW_VER", ""))
+    _curver = str(getattr(_gp, "_mh_plamp_ver", "") or "")
+    if _curver and _ver <= _curver:
+        return
+
+    def _port_open(_p):
+        try:
+            import socket as _sk
+            _s = _sk.create_connection(("127.0.0.1", _p), 0.5)
+            _s.close()
+            return True
+        except Exception:
+            return False
+
+    _cur = _RP._live_guard_tick
+    _orig_tick = getattr(_cur, "_mh_prev", None) or _cur
+
+    def _tick(self, force=False):
+        # 不再调用旧补丁链：旧链闭包指向旧模块的 _mh_abn_popup，会一直弹无按钮的旧卡
+        try:
+            _lb = getattr(self, "lb_live", None)
+            if _lb is None:
+                return
+            # 热载入会把后台线程的 auto_done 回调掐断，_auto_busy 从此永远为真，
+            # 「自动拉取」定格不再拉新数据。这里做超时自愈，超 75 秒强制复位并重拉一次。
+            try:
+                import time as _t2
+                if getattr(self, "_auto_busy", False):
+                    _bt = getattr(self, "_mh_busy_since", 0) or _t2.time()
+                    self._mh_busy_since = _bt
+                    if _t2.time() - _bt > 45:
+                        self._auto_busy = False
+                        self._mh_busy_since = 0
+                        _log("auto_busy stuck -> reset")
+                        try:
+                            self._auto_pull_tick()
+                        except Exception:
+                            pass
+                else:
+                    self._mh_busy_since = 0
+            except Exception:
+                pass
+            # 夜间近1小时没有新收货时，面板会一直停在「0条 · 拉空 / 比对未跑」：
+            # 自动切回今日并主动拉一次，让已有收货数据恢复显示和比对。
+            try:
+                import time as _t7
+                _sp7 = self.cb_span.currentData() if hasattr(self, "cb_span") else None
+                if (not getattr(self, "_mh_span_auto_fix", False)
+                        and _sp7 == 1 and not getattr(self, "_raw_groups", None)):
+                    self._mh_span_auto_fix = True
+                    if hasattr(self, "cb_span"):
+                        self.cb_span.setCurrentIndex(0)
+                    self._auto_busy = False
+                    try:
+                        self.pull_wx()
+                    except Exception:
+                        pass
+                    _log("recv span -> today (empty 1h) + repull")
+            except Exception as _e7:
+                try:
+                    _log("recv span fix err %r" % (_e7,))
+                except Exception:
+                    pass
+            _taila = _mh_tail_age(_gp)
+            if _taila < 0:
+                _tailtxt = "末?"
+            elif _taila < 90:
+                _tailtxt = "末%.0fs" % _taila
+            elif _taila < 3600:
+                _tailtxt = "末%.0f分" % (_taila / 60.0)
+            else:
+                _tailtxt = "末%.0f时" % (_taila / 3600.0)
+            _rd = _port_open(19520)
+            _wr = _port_open(19530)
+            # 灯走这个 tick（它一定是当前版本在跑），在上灯左边挂一条「比对」灯条
+            try:
+                import time as _t2
+                from PySide6.QtWidgets import QLabel as _QLc
+                from PySide6.QtCore import QPoint as _QPc, Qt as _Qtc
+                _W5 = self.window()
+                _lu = getattr(self, "_mh_lb_pull", None)
+                _lbc = getattr(self, "_mh_lb_cmp", None)
+                if _lbc is None or _lbc.parent() is not _W5:
+                    try:
+                        if _lbc is not None:
+                            _lbc.hide()
+                            _lbc.deleteLater()
+                    except Exception:
+                        pass
+                    _lbc = _QLc(_W5)
+                    _lbc.setAlignment(_Qtc.AlignCenter)
+                    _lbc.setText("比对 未跑")
+                    _lbc.setStyleSheet(_MH_LAMP_QSS["wait"])
+                    self._mh_lb_cmp = _lbc
+                    _lbc.show()
+                    _log("cmp lamp created(parent=window)")
+                if not self.isVisible():
+                    if _lbc.isVisible():
+                        _lbc.hide()
+                elif _lu is not None and _lu.isVisible():
+                    _gu = _lu.mapTo(_W5, _QPc(0, 0))
+                    _lbc.setGeometry(max(0, int(_gu.x()) - 138), int(_gu.y()), 132, int(_lu.height()))
+                    if not _lbc.isVisible():
+                        _lbc.show()
+                    _lbc.raise_()
+                    _mts = float(getattr(self, "_mh_match_ts", 0) or 0)
+                    _mn = getattr(self, "_mh_match_n", None)
+                    if not (isinstance(_mn, int) and _mn >= 0):
+                        try:
+                            _mn = sum(len((x or {}).get("hits") or [])
+                                      for x in (getattr(self, "_blocks_data", None) or []))
+                        except Exception:
+                            _mn = None
+                    if _mts <= 0:
+                        _t6, _st6 = "比对 未跑", "dead"
+                    else:
+                        _age6 = _t2.time() - _mts
+                        if _age6 < 90:
+                            _ags = "%.0fs前" % _age6
+                        elif _age6 < 3600:
+                            _ags = "%.0f分前" % (_age6 / 60.0)
+                        else:
+                            _ags = "%.0f时前" % (_age6 / 3600.0)
+                        _ns = ("可出 %d条" % _mn) if isinstance(_mn, int) and _mn >= 0 else "—"
+                        _t6 = "比对 %s · %s" % (_ags, _ns)
+                        _st6 = "ok" if _age6 < 180 else ("slow" if _age6 < 600 else "dead")
+                    if _lbc.text() != _t6:
+                        _lbc.setText(_t6)
+                    if getattr(self, "_mh_cmp_st", "") != _st6:
+                        self._mh_cmp_st = _st6
+                        _lbc.setStyleSheet(_MH_LAMP_QSS.get(_st6, _MH_LAMP_QSS["wait"]))
+            except Exception as _e6c:
+                try:
+                    _log("cmp lamp err %r lu=%r lb=%r" % (_e6c, type(getattr(self, "_mh_lb_pull", None)).__name__, type(getattr(self, "_mh_lb_cmp", None)).__name__))
+                except Exception:
+                    pass
+            _s = "读 %s %s 发 %s" % ("●" if _rd else "✕", _tailtxt, "●" if _wr else "✕")
+            _k2 = ""
+            if _rd and _wr:
+                self._live_style("ok", _s)
+            elif _rd:
+                self._live_style("slow", _s + " 发断")
+                _k2 = "发服务 19530 断了"
+            elif _wr:
+                self._live_style("slow", _s + " 读断")
+                _k2 = "读服务 19520 断了"
+            else:
+                self._live_style("dead", _s + " 全断")
+                _k2 = "读服务 19520、发服务 19530 都断了"
+            # 不再自动清卡（曾把正在用的窗口一起惹麻烦），只显示灯
+            # 这盏灯出问题，同样弹命中弹窗那种提醒卡（同类 10 分钟只弹一次）
+            try:
+                import time as _t3
+                _n3 = _t3.time()
+                if _k2:
+                    if (getattr(self, "_mh_abn2_kind", "") != _k2
+                            or (_n3 - float(getattr(self, "_mh_abn2_ts", 0) or 0)) > 600):
+                        self._mh_abn2_kind = _k2
+                        self._mh_abn2_ts = _n3
+                        _mh_abn_popup("出货助手异常：%s\n%s" % (_k2, _s), _k2)
+                        _log("abn2 popup: %s | %s" % (_k2, _s))
+                elif getattr(self, "_mh_abn2_kind", ""):
+                    self._mh_abn2_kind = ""
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    _tick._mh_prev = _orig_tick
+    _tick._mh_tick_ver = _ver
+    _RP._live_guard_tick = _tick
+    _gp._mh_plamp_ver = _ver
+    # 热载入会重建 gold_panel.RecvPanel，屏幕上那个面板实例还挂在旧类上：
+    # ① 把新 _tick 装到实例真正的类上；② 把旧模块 globals 里的 _mh_abn_popup 也换成新的，
+    # 这样即使还有旧 tick 在跑，弹出来的卡也带「知道了」按钮。
+    try:
+        from PySide6.QtWidgets import QApplication as _QA9
+        _n9 = 0
+        for _w9 in _QA9.allWidgets():
+            try:
+                if not (hasattr(_w9, "_auto_sec_timer") or hasattr(_w9, "lb_live")):
+                    continue
+                _c9 = type(_w9)
+                _f9 = getattr(_c9, "_live_guard_tick", None)
+                _g9 = getattr(_f9, "__globals__", None)
+                if isinstance(_g9, dict):
+                    _g9["_mh_abn_popup"] = _mh_abn_popup
+                    _g9["_MH_LAMP_QSS"] = _MH_LAMP_QSS
+                    _gc9 = globals().get("_mh_cleanup_legacy_cards")
+                    if _gc9:
+                        _g9["_mh_cleanup_legacy_cards"] = _gc9
+                if getattr(_f9, "_mh_tick_ver", "") != _ver:
+                    _c9._live_guard_tick = _tick
+                    _c9._mh_plamp_ver = _ver
+                    _n9 += 1
+                    _log("rebound live class %s ver=%s" % (_c9.__name__, _ver))
+            except Exception:
+                pass
+        _log("rebind done n=%d" % _n9)
+    except Exception as _e9:
+        _log("rebind live class err %r" % (_e9,))
+    _log("port lamp installed ver=%s: 读19520 发19530" % _ver)
+
+
+try:
+    _mh_plamp_install()
+    _T0 = globals().get("_T")
+    _tm0 = _T0.get("timer") if isinstance(_T0, dict) else None
+    if _tm0 is not None:
+        try:
+            _tm0.timeout.connect(_mh_plamp_install)
+        except Exception:
+            pass
+except Exception as _e_pl:
+    _log("port lamp err %r" % (_e_pl,))
+
+
+# ============ 收货助手数据源修正：指向真正在跑的监听池 ============
+# 程序是昨晚启动的，那时 %APPDATA%\梦幻投屏\wxrt 还没建，gold_panel 的 WXSNIFF 被锁死在
+# C:\wxsniff 那份旧副本（只有 20 来人、时间停在 09:30 之前）。真正在主跑的监听写的是
+# %APPDATA%\梦幻投屏\wxrt，人更多、时间是最新的。这里把模块里的路径改过去，并立刻重拉一次。
+def _mh_rawdir_install():
+    import sys as _s3
+    import os as _o3
+    _gp = _s3.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _p = _o3.path.join(_o3.environ.get("APPDATA", ""), "梦幻投屏", "wxrt")
+    if not _p or not _o3.path.isdir(_p):
+        return
+    if not _o3.path.exists(_o3.path.join(_p, "rcv_raw.json")):
+        return
+    _old = getattr(_gp, "WXSNIFF", "")
+    if _old and _o3.path.normcase(_old) == _o3.path.normcase(_p):
+        if getattr(_gp, "_mh_rawdir_done", False):
+            return
+    _gp.WXSNIFF = _p
+    _gp.RAW_PATH = _o3.path.join(_p, "rcv_raw.json")
+    _gp._mh_rawdir_done = True
+    _log("raw dir -> %s (was %s)" % (_p, _old))
+    try:
+        from PySide6.QtWidgets import QApplication as _QA
+        for _w in _QA.allWidgets():
+            if hasattr(_w, "pull_wx") and hasattr(_w, "_raw_groups"):
+                try:
+                    _w.pull_wx()
+                    _log("raw dir repull ok")
+                except Exception:
+                    pass
+                break
+    except Exception as _e3:
+        _log("raw dir repull err %r" % (_e3,))
+
+
+try:
+    _mh_rawdir_install()
+    _T1 = globals().get("_T")
+    _tm1 = _T1.get("timer") if isinstance(_T1, dict) else None
+    if _tm1 is not None:
+        try:
+            _tm1.timeout.connect(_mh_rawdir_install)
+        except Exception:
+            pass
+except Exception as _e_rd:
+    _log("rawdir err %r" % (_e_rd,))
+
+
+# ============ 收货助手：在 读/发 灯正上方再加一个「面板」灯 ============
+# 读/发 灯只能证明两个服务端口活着，面板自己拉取/比对卡死时它照样绿。这盏灯盯的是面板本体：
+# 最近一次成功拉取多久前、比对线程是否卡住。绝对定位叠在 lb_live 上方，不动原布局、不挤任何控件。
+_MH_LAMP_QSS = {
+    "ok": "color:#0f9d58;background:#e9f9f0;border:1px solid #b5e8c9;border-radius:10px;font-size:12px;",
+    "slow": "color:#ad6800;background:#fffbe6;border:1px solid #ffe58f;border-radius:10px;font-size:12px;",
+    "dead": "color:#cf1322;background:#fff1f0;border:1px solid #ffa39e;border-radius:10px;font-size:12px;",
+    "wait": "color:#8c8c8c;background:#f5f5f5;border:1px solid #e0e0e0;border-radius:10px;font-size:12px;",
+}
+
+
+def _mh_pull_lamp_install():
+    import sys as _s5
+    import time as _t5
+    _gp = _s5.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None:
+        return
+    # 版本守卫：挡掉更旧的版本；同版本允许重跑，好让新开的面板实例也能装上灯
+    _ver5 = str(globals().get("FLOW_VER", ""))
+    _cur5 = str(getattr(_gp, "_mh_pullver", "") or "")
+    if _cur5 and _ver5 < _cur5:
+        return
+    if getattr(_RP, "_mh_lamp2_hooked_ver", "") != _ver5:
+        try:
+            if not hasattr(_RP, "_mh_pullwx_orig"):
+                _RP._mh_pullwx_orig = _RP.pull_wx
+            if not hasattr(_RP, "_mh_omat_orig"):
+                _RP._mh_omat_orig = _RP._on_matched
+            _opull = _RP._mh_pullwx_orig
+            _omat = _RP._mh_omat_orig
+
+            def _pull_wx(self, *a, **k):
+                r = _opull(self, *a, **k)
+                try:
+                    self._mh_pull_ts = _t5.time()
+                except Exception:
+                    pass
+                return r
+
+            def _on_matched(self, res):
+                r = _omat(self, res)
+                try:
+                    self._mh_match_ts = _t5.time()
+                    _n5 = -1
+                    if isinstance(res, dict):
+                        for _k5 in ("n_hits", "hits", "n", "count", "total"):
+                            _v5c = res.get(_k5)
+                            if isinstance(_v5c, (list, tuple)):
+                                _n5 = len(_v5c)
+                                break
+                            if isinstance(_v5c, int):
+                                _n5 = _v5c
+                                break
+                    self._mh_match_n = _n5
+                except Exception:
+                    pass
+                return r
+
+            _RP.pull_wx = _pull_wx
+            _RP._on_matched = _on_matched
+            if not hasattr(_RP, "_mh_oad_orig"):
+                _RP._mh_oad_orig = _RP._on_auto_done
+            _oadr = _RP._mh_oad_orig
+
+            def _on_auto_done(self, p):
+                r = _oadr(self, p)
+                try:
+                    _r7 = (p or {}).get("res") or []
+                    if p and p.get("ok") and _r7:
+                        self._mh_match_ts = _t5.time()
+                        _n7 = 0
+                        for _x7 in _r7:
+                            _n7 += len((_x7 or {}).get("hits") or [])
+                        self._mh_match_n = _n7
+                except Exception:
+                    pass
+                return r
+
+            _RP._on_auto_done = _on_auto_done
+            _RP._mh_lamp2_hooked = True
+            _RP._mh_lamp2_hooked_ver = _ver5
+            _log("pull lamp hooked ver=%s" % _ver5)
+        except Exception as _e5:
+            _log("pull lamp hook err %r" % (_e5,))
+            return
+    try:
+        from PySide6.QtWidgets import QApplication as _QA5, QLabel as _QL5
+        from PySide6.QtCore import QPoint as _QP5, Qt as _Qt5
+    except Exception:
+        return
+    try:
+        _gp._mh_pullver = _ver5
+    except Exception:
+        pass
+    for _w in _QA5.allWidgets():
+        try:
+            if not isinstance(_w, _RP):
+                continue
+        except Exception:
+            continue
+        _live = getattr(_w, "lb_live", None)
+        if _live is None:
+            continue
+        _lb = getattr(_w, "_mh_lb_pull", None)
+        if _lb is None:
+            try:
+                _lb = _QL5(_w)
+                _lb.setCursor(_Qt5.PointingHandCursor)
+                _lb.setAlignment(_Qt5.AlignCenter)
+                _lb.setText("面板 ● 检测中")
+                _lb.setStyleSheet(_MH_LAMP_QSS["wait"])
+                _w._mh_lb_pull = _lb
+                _w._mh_lamp2_st = "wait"
+                _lb.show()
+                _log("pull lamp created")
+            except Exception as _e6:
+                _log("pull lamp create err %r" % (_e6,))
+                return
+        try:
+            _p5 = _live.mapTo(_w, _QP5(0, 0))
+            _wid = max(112, int(_live.width()) + 34)
+            _lb.setGeometry(int(_p5.x()), max(0, int(_p5.y()) - 23), _wid, 21)
+            _lb.raise_()
+            if not getattr(_w, "_mh_lamp2_geo_logged", False):
+                _w._mh_lamp2_geo_logged = True
+                _log("pull lamp geo x=%d y=%d w=%d h=21 (live %dx%d@%d,%d)" % (
+                    int(_p5.x()), max(0, int(_p5.y()) - 23), _wid,
+                    int(_live.width()), int(_live.height()), int(_p5.x()), int(_p5.y())))
+        except Exception:
+            pass
+        _now5 = _t5.time()
+        _ncnt = len(getattr(_w, "_raw_groups", []) or [])
+        _busy5 = bool(getattr(_w, "_auto_busy", False))
+        _bs5 = float(getattr(_w, "_mh_busy_since", 0) or 0)
+        _taila = _mh_tail_age(_gp)
+        # 面板最新一条 vs 群里最新一条，差多少就是面板落后多少——这才是「没命中」的真实信号
+        _gt = 0.0
+        for _g5 in (getattr(_w, "_raw_groups", None) or []):
+            try:
+                _tv = float(_g5.get("ts") or 0)
+            except Exception:
+                continue
+            if _tv > _gt:
+                _gt = _tv
+        _tts = _mh_tail_ts(_gp)
+        _lag5 = (_tts - _gt) if (_tts > 0 and _gt > 0) else -1.0
+        if _busy5 and _bs5 and (_now5 - _bs5) > 60:
+            _txt5, _st5, _kind = "面板 比对卡住", "slow", "比对卡住"
+        elif _ncnt <= 0:
+            _txt5, _st5, _kind = "面板 0条 · 拉空", "slow", "拉取到 0 条"
+        elif _lag5 < 0:
+            _txt5, _st5, _kind = "面板 %d条 · 未拉取" % _ncnt, "wait", ""
+        elif _lag5 > 600:
+            _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "dead", "面板比对彻底停了"
+        elif _lag5 > 180:
+            _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "slow", "面板比对停了"
+        else:
+            _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "ok", ""
+        try:
+            if getattr(_w, "_mh_lamp2_st", "") != _st5:
+                _w._mh_lamp2_st = _st5
+                _lb.setStyleSheet(_MH_LAMP_QSS.get(_st5, _MH_LAMP_QSS["wait"]))
+            if _lb.text() != _txt5:
+                _lb.setText(_txt5)
+        except Exception:
+            pass
+        # 灯变黄/红时，跟「新命中」一样在桌面上弹一张提示卡，同一类异常 10 分钟内只弹一次
+        try:
+            if _st5 in ("slow", "dead"):
+                _kind = "比对卡住" if "卡住" in _txt5 else ("面板拉取停了" if _st5 == "slow" else "面板彻底停了")
+                _last5 = getattr(_w, "_mh_abn_kind", "")
+                _lastts5 = float(getattr(_w, "_mh_abn_ts", 0) or 0)
+                if _last5 != _kind or (_now5 - _lastts5) > 600:
+                    _w._mh_abn_kind = _kind
+                    _w._mh_abn_ts = _now5
+                    _mh_abn_popup("出货助手异常：%s\n%s" % (_kind, _txt5), _kind)
+                    _log("abn popup: %s | %s" % (_kind, _txt5))
+            else:
+                if getattr(_w, "_mh_abn_kind", ""):
+                    _w._mh_abn_kind = ""
+        except Exception:
+            pass
+        return
+
+
+def _mh_tail_ts(_gp):
+    """群里最新一条的绝对时间戳（秒）"""
+    try:
+        _mh_tail_age(_gp)
+        _c = getattr(_gp, "_mh_tail_cache", None)
+        return float(_c[1]) if _c else 0.0
+    except Exception:
+        return 0.0
+
+
+def _mh_tail_age(_gp):
+    """最新一条群消息距今多少秒。按 mtime 变化才重新解析，20 秒最多解析一次，不拖慢界面"""
+    try:
+        import os as _o9
+        import json as _j9
+        import time as _t9
+        _p9 = getattr(_gp, "RAW_PATH", "")
+        if not _p9 or not _o9.path.exists(_p9):
+            return -1.0
+        _now9 = _t9.time()
+        _c9 = getattr(_gp, "_mh_tail_cache", None)
+        _mt9 = _o9.path.getmtime(_p9)
+        if _c9 and _c9[0] == _mt9 and _c9[1]:
+            return _now9 - _c9[1]
+        if _c9 and _c9[1] and (_now9 - float(getattr(_gp, "_mh_tail_try", 0) or 0)) < 20:
+            return _now9 - _c9[1]
+        _gp._mh_tail_try = _now9
+        _ts9 = 0.0
+        try:
+            _its9 = (_j9.load(open(_p9, encoding="utf-8")).get("items") or [])
+            if _its9:
+                _ts9 = float(_its9[0].get("ts") or 0)
+        except Exception:
+            _ts9 = 0.0
+        _gp._mh_tail_cache = (_mt9, _ts9)
+        return (_now9 - _ts9) if _ts9 else -1.0
+    except Exception:
+        return -1.0
+
+
+_MH_ALERT_SENT = {"ts": 0.0, "kind": ""}
+
+
+def _mh_push_alert(kind, text):
+    """拉取/灯异常时发微信给「胡萝卜」。同类 30 分钟最多一条，失败不重试，避免重复刷屏"""
+    try:
+        import threading as _thA
+        import json as _jA
+        import time as _tA
+        import urllib.parse as _upA
+        import urllib.request as _uA
+        _nowA = _tA.time()
+        if (str(_MH_ALERT_SENT.get("kind") or "") == kind
+                and (_nowA - float(_MH_ALERT_SENT.get("ts") or 0)) < 1800):
+            return
+        _MH_ALERT_SENT["ts"] = _nowA
+        _MH_ALERT_SENT["kind"] = kind
+        _body = _upA.urlencode({"who": "A嘟嘟工作室-小A包转", "wxid": "", "group": "",
+                                "text": "【出货助手异常】%s\n%s\n%s" % (
+                                    kind, text, _tA.strftime("%m-%d %H:%M"))}).encode("utf-8")
+
+        def _go():
+            try:
+                _rq = _uA.Request("http://127.0.0.1:19520/openchat", data=_body)
+                _rsp = _uA.urlopen(_rq, timeout=120).read().decode("utf-8", "ignore")
+                _log("alert wx: %s" % (_rsp or "")[:140])
+            except Exception as _eA:
+                _log("alert wx err %r" % (_eA,))
+
+        _thA.Thread(target=_go, daemon=True).start()
+    except Exception as _eB:
+        _log("alert push err %r" % (_eB,))
+
+
+_MH_ABN_CARDS = []
+_MH_LAST_CLEAN = [0.0]
+
+
+def _mh_abn_popup(text, kind=""):
+    """桌面提示卡：无边框置顶、不阻塞、右上「知道了」按钮可关，30 秒自动消失"""
+    try:
+        import time as _t6
+        from PySide6.QtWidgets import (QApplication as _QA6, QWidget as _QW6, QLabel as _QL6,
+                                       QVBoxLayout as _QV6, QHBoxLayout as _QH6,
+                                       QPushButton as _QB6)
+        from PySide6.QtCore import Qt as _Qt6, QTimer as _QT6
+        # 只留一张，避免叠一堆关不掉
+        for _old6 in list(_MH_ABN_CARDS):
+            try:
+                _old6.close()
+            except Exception:
+                pass
+        _MH_ABN_CARDS[:] = []
+        _w6 = _QW6(None)
+        _w6.setObjectName("abncard")
+        _w6.setWindowFlags(_Qt6.FramelessWindowHint | _Qt6.WindowStaysOnTopHint | _Qt6.Tool)
+        _w6.setAttribute(_Qt6.WA_TranslucentBackground, True)
+        _w6.setAttribute(_Qt6.WA_StyledBackground, True)
+        _w6.setFixedWidth(440)
+        _w6.setStyleSheet("#abncard{background:#fff6e3;border:2px solid #f07a1a;border-radius:16px;}")
+        _lay6 = _QV6(_w6)
+        _lay6.setContentsMargins(16, 14, 16, 12)
+        _lay6.setSpacing(6)
+        _c6 = _QL6(text)
+        _c6.setWordWrap(True)
+        _c6.setStyleSheet("background:transparent;border:none;color:#c22a1c;"
+                          "font-size:15px;font-weight:900;")
+        _lay6.addWidget(_c6)
+        _bar6 = _QH6()
+        _bar6.addStretch(1)
+        _b6 = _QB6("知道了")
+        _b6.setCursor(_Qt6.PointingHandCursor)
+        _b6.setStyleSheet("QPushButton{background:#f07a1a;color:#ffffff;border:none;"
+                          "border-radius:12px;font-size:14px;font-weight:800;padding:6px 22px;}"
+                          "QPushButton:hover{background:#d9690c;}")
+        _b6.clicked.connect(_w6.close)
+        _bar6.addWidget(_b6)
+        _lay6.addLayout(_bar6)
+        _w6.mousePressEvent = lambda _e: _w6.close()
+        _w6.adjustSize()
+        _sc6 = _QA6.primaryScreen().availableGeometry()
+        _w6.move(_sc6.right() - _w6.width() - 26, _sc6.bottom() - _w6.height() - 120)
+        _w6.show()
+        _w6.raise_()
+        _w6.activateWindow()
+        _MH_ABN_CARDS.append(_w6)
+        _QT6.singleShot(30000, _w6.close)
+        if kind:
+            _mh_push_alert(kind, text)
+        return _w6
+    except Exception as _e7:
+        _log("abn popup err %r" % (_e7,))
+        return None
+
+
+try:
+    _mh_pull_lamp_install()
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        try:
+            _tm2.timeout.connect(_mh_pull_lamp_install)
+        except Exception:
+            pass
+except Exception as _e_l2:
+    _log("pull lamp err %r" % (_e_l2,))
+
+
+_CANCEL_PORT = 19520
+
+
+def _mh_cancel_hit(sec=90):
+    """调用读服务 /cancel：关掉发送闸门 + 把前台窗口还给用户"""
+    import threading as _thA
+    import urllib.request as _urA
+    import urllib.parse as _upA
+
+    def _w():
+        try:
+            body = _upA.urlencode({"sec": str(int(sec))}).encode("utf-8")
+            req = _urA.Request("http://127.0.0.1:%d/cancel" % _CANCEL_PORT, data=body)
+            with _urA.urlopen(req, timeout=8) as r:
+                r.read()
+            _log("取消发送：/cancel ok sec=%s" % sec)
+        except Exception as _e:
+            _log("取消发送 /cancel 失败 %r" % (_e,))
+    try:
+        _thA.Thread(target=_w, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _mh_cancel_resume():
+    """正常点发送前把闸门复位，别让刚才的取消挡住这次真的想发"""
+    try:
+        import urllib.request as _urB
+        import urllib.parse as _upB
+        body = _upB.urlencode({}).encode("utf-8")
+        req = _urB.Request("http://127.0.0.1:%d/resume" % _CANCEL_PORT, data=body)
+        with _urB.urlopen(req, timeout=5) as r:
+            r.read()
+    except Exception:
+        pass
+
+
+def _mh_do_cancel(panel, sec=90):
+    _mh_cancel_hit(sec)
+    try:
+        panel.lab_stat.setText("已取消发送：这一轮马上停手，微信窗口还给你")
+    except Exception:
+        pass
+    try:
+        for _b in (getattr(panel, "_copy_btns", None) or []):
+            if getattr(_b, "_is_cancel", False):
+                _b.setText("已取消")
+    except Exception:
+        pass
+
+
+def _mh_add_cancel_btns(self):
+    """已停用：卡片按钮反复重建会拖死主线程（e46 曾把 138 窗卡住），保持空实现"""
+    return
+    try:
+        from PySide6.QtWidgets import QPushButton as _QPB
+        from PySide6.QtCore import Qt as _QtC
+    except Exception:
+        return
+    out = getattr(self, "out", None)
+    if out is None:
+        return
+    spans = getattr(self, "_block_spans", None) or []
+    btns = getattr(self, "_copy_btns", None)
+    if btns is None:
+        btns = []
+        try:
+            self._copy_btns = btns
+        except Exception:
+            return
+    old = [b for b in list(btns) if getattr(b, "_is_cancel", False)]
+    try:
+        _key = tuple((int(a[1]), int(a[2])) for a in spans)
+    except Exception:
+        _key = ()
+    # 块结构没变就一行日志都不打、什么都不重建（这个函数每 40ms~1s 会被调，重建会卡面板）
+    if old and getattr(self, "_mh_cancel_key", None) == _key:
+        return
+    if not spans:
+        return
+    try:
+        _log("取消按钮：panel=%s 显示=%s out显示=%s spans=%d old=%d 全部按钮=%d" % (
+            id(self), self.isVisible(), out.isVisible(), len(spans), len(old), len(btns)))
+    except Exception:
+        pass
+    try:
+        self._mh_cancel_key = _key
+    except Exception:
+        pass
+    for b in old:
+        try:
+            btns.remove(b)
+            b.hide()
+            b.deleteLater()
+        except Exception:
+            pass
+    try:
+        vp = out.viewport()
+    except Exception:
+        return
+    for _bi, _st, _en in spans:
+        try:
+            btn = _QPB("取消发送", vp)
+            btn.setObjectName("rcvFloatMini")
+            btn.setCursor(_QtC.PointingHandCursor)
+            btn.setStyleSheet(
+                "QPushButton#rcvFloatMini{border:0;border-radius:9px;"
+                "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2bdc6b,stop:1 #07c160);"
+                "color:#ffffff;font-family:\"Microsoft YaHei\";font-size:11px;font-weight:800;"
+                "padding:0 8px;}"
+                "QPushButton#rcvFloatMini:hover{background:#05a851;}")
+            btn._is_cancel = True
+            btn._doc_pos = max(int(_st), int(_en) - 2)
+            btn._doc_len = 0
+            btn._label = "取消发送"
+            btn._base_x = 0
+            btn._base_y = 0
+            btn.clicked.connect(lambda _=False, _p=self: _mh_do_cancel(_p))
+            btn.show()
+            btns.append(btn)
+        except Exception as _e3:
+            _log("取消按钮创建失败 %r" % (_e3,))
+            continue
+    try:
+        self._layout_copy_btns()
+        _tm = getattr(self, "_btn_timer", None)
+        if _tm is not None and not _tm.isActive():
+            _tm.start(40)
+        _cs = [b for b in (getattr(self, "_copy_btns", None) or []) if getattr(b, "_is_cancel", False)]
+        _log("取消按钮：建了 %d 个 %s" % (len(_cs), [(b._base_x, b._base_y, b.width(), b.height(), b.isVisible()) for b in _cs][:6]))
+    except Exception:
+        pass
+
+
+_MH_CXL_KEY = "&nbsp;复制&nbsp;</span></a></div>"
+_MH_CXL_KEY2 = "</table></td></tr></table>"
+_MH_CXL_LINK = ('<a href="cancel:%d" style="text-decoration:none">'
+                '<span style="background-color:#07c160;color:#ffffff;font-size:11px;'
+                'font-weight:800">&nbsp;取消发送&nbsp;</span></a>')
+
+
+def _mh_cxl_inject(html):
+    """已按用户要求撤掉卡片上的取消链接（改成标题栏一个总按钮）"""
+    return html
+
+
+def _mh_do_cancel2(panel, sec=90):
+    _mh_cancel_hit(sec)
+    try:
+        panel.lab_stat.setText("已取消发送：这一轮马上停手，微信窗口还给你")
+    except Exception:
+        pass
+
+
+_MH_CXL_TRIES = {"n": 0}
+
+
+def _mh_cancel_btn_install():
+    """出货助手标题栏「取消发送」：每个面板只插一次，插完打标永不再碰。
+    （曾因每秒重插导致控件堆积把主线程拖死，必须一次收工）"""
+    import sys as _sA
+    _gp = _sA.modules.get("gold_panel")
+    if _gp is None:
+        return
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is None:
+        return
+    if int(getattr(_gp, "_mh_cxl_tries", 0) or 0) >= 4:
+        return
+    try:
+        from PySide6.QtWidgets import QApplication as _QAi, QPushButton as _QPB, QLayout as _QLy
+        from PySide6.QtCore import Qt as _QtC
+    except Exception:
+        return
+
+    def _findhl(node, live, depth=0):
+        if depth > 6:
+            return None
+        try:
+            _ch = list(node.children())
+        except Exception:
+            return None
+        for _c in _ch:
+            try:
+                if isinstance(_c, _QLy) and _c.indexOf(live) >= 0:
+                    return _c
+            except Exception:
+                pass
+        for _c in _ch:
+            try:
+                _r = _findhl(_c, live, depth + 1)
+                if _r is not None:
+                    return _r
+            except Exception:
+                continue
+        return None
+
+    _nA = 0
+    for _w in _QAi.allWidgets():
+        try:
+            if not isinstance(_w, _RP):
+                continue
+            if getattr(_w, "_mh_cxl_btn", None) is not None:
+                _old = getattr(_w, "_mh_cxl_btn", None)
+                _ok = False
+                try:
+                    _ok = bool(_old.isVisible()) and _old.parent() is _w
+                except Exception:
+                    _ok = False
+                if _ok:
+                    continue
+                try:
+                    _log("cancel bar 旧按钮不可用(vis=%s) 删掉重建" % (
+                        bool(_old.isVisible()) if _old is not None else None,))
+                except Exception:
+                    pass
+                try:
+                    _old.hide()
+                    _old.deleteLater()
+                except Exception:
+                    pass
+                try:
+                    _w._mh_cxl_btn = None
+                except Exception:
+                    pass
+            _live = getattr(_w, "lb_live", None)
+            if _live is None:
+                continue
+            _lay = _findhl(_w, _live)
+            if _lay is None:
+                continue
+            _i0 = int(_lay.indexOf(_live))
+            if _i0 < 0:
+                continue
+            _b = _QPB("取消发送", _w)
+            _b.setCursor(_QtC.PointingHandCursor)
+            _b.setFixedHeight(26)
+            _b.setStyleSheet(
+                "QPushButton{background:#07c160;color:#ffffff;border:0;border-radius:8px;"
+                "font-family:\"Microsoft YaHei\";font-size:12.5px;font-weight:800;padding:0 12px;}"
+                "QPushButton:hover{background:#05a851;}"
+                "QPushButton:pressed{background:#049447;}")
+            _b.setToolTip("这一条不发了：立刻让发送停手，把微信窗口还给你（点了之后 90 秒内不再自动抢窗口）")
+            _b.clicked.connect(lambda _=False, _p=_w: _mh_do_cancel2(_p))
+            _lay.insertWidget(_i0 + 1, _b)
+            _w._mh_cxl_btn = _b
+            _nA += 1
+        except Exception as _e1:
+            try:
+                _log("cancel bar err %r" % (_e1,))
+            except Exception:
+                pass
+            continue
+    if _nA:
+        _log("cancel bar 插上 %d 个" % _nA)
+    else:
+        _log("cancel bar 本轮没插上")
+    # 计数放在 gold_panel 模块上（它不重载），跨热载入版本累积，最多 4 轮就彻底收手
+    try:
+        _gp._mh_cxl_tries = int(getattr(_gp, "_mh_cxl_tries", 0) or 0) + 1
+        _log("cancel bar 轮次 %d/4" % _gp._mh_cxl_tries)
+    except Exception:
+        pass
+
+
+def _mh_cancel_btn_install_old():
+    return
+
+
+def _mh_cancel_panic():
+    """紧急止血：把各版本 pc_flow 模块里的「取消发送」按钮补丁全换成空壳，
+    恢复被包装的 _btn_anim_start，删掉残留按钮（e46 那版每 40ms 重建按钮会把主线程拖死）"""
+    import sys as _sP
+
+    def _noopP(*a, **k):
+        return None
+
+    _nP = 0
+    _curP = str(globals().get("FLOW_VER", ""))
+    _selfP = _sP.modules.get(__name__)
+    for _mP in list(_sP.modules.values()):
+        if _mP is _selfP:
+            continue
+        _dP = getattr(_mP, "__dict__", None)
+        try:
+            if not isinstance(_dP, dict):
+                continue
+            _vP = str(_dP.get("FLOW_VER") or "")
+            if not _vP or _vP >= _curP:      # 只压制比当前版本旧的模块，本版本不压制
+                continue
+            if "_mh_add_cancel_btns" in _dP or "_mh_cancel_btn_install" in _dP:
+                _mP._mh_add_cancel_btns = _noopP
+                _mP._mh_cancel_btn_install = _noopP
+                if "_mh_cancel_btn_install_old" in _dP:
+                    _mP._mh_cancel_btn_install_old = _noopP
+                _nP += 1
+        except Exception:
+            pass
+    _log("cancel panic: 已停用 %d 个模块的按钮补丁" % _nP)
+    # 旧模块还在往卡片里插「取消发送」链接：把它的注入函数也打成空壳，并还原 _blocks_html
+    _gpP = _sP.modules.get("gold_panel")
+    _RPP = getattr(_gpP, "RecvPanel", None)
+    try:
+        if _RPP is not None and hasattr(_RPP, "_mh_blocks_html_orig"):
+            _RPP._blocks_html = _RPP._mh_blocks_html_orig
+            _log("cancel panic: _blocks_html 已还原（卡片链接撤掉）")
+    except Exception as _eP0:
+        _log("cancel panic restore blocks_html err %r" % (_eP0,))
+    _nQ = 0
+    for _mQ in list(_sP.modules.values()):
+        try:
+            _dQ = getattr(_mQ, "__dict__", None)
+            if not isinstance(_dQ, dict) or _mQ is _sP.modules.get(__name__):
+                continue
+            if "_mh_cxl_inject" in _dQ:
+                _mQ._mh_cxl_inject = _noopP
+                _nQ += 1
+        except Exception:
+            pass
+    if _nQ:
+        _log("cancel panic: 旧注入函数静音 %d 个" % _nQ)
+    if _RPP is not None and hasattr(_RPP, "_mh_rebuild_orig"):
+        try:
+            _RPP._btn_anim_start = _RPP._mh_rebuild_orig
+            _log("cancel panic: _btn_anim_start 已还原")
+        except Exception as _eP1:
+            _log("cancel panic restore err %r" % (_eP1,))
+    try:
+        from PySide6.QtWidgets import QApplication as _QAP
+        _rmP = 0
+        for _wP in _QAP.allWidgets():
+            try:
+                if getattr(_wP, "_is_cancel", False):
+                    _wP.hide()
+                    _wP.deleteLater()
+                    _rmP += 1
+            except Exception:
+                continue
+        _log("cancel panic: 删残留按钮 %d 个" % _rmP)
+    except Exception:
+        pass
+
+
+try:
+    _mh_cancel_panic()
+    # 借主线程已有的 timer（1s 一跳）来装按钮；装按钮的内部有「最多 4 轮、每面板只插一次」的硬限制
+    _mh_cancel_btn_install()
+    _T4 = globals().get("_T")
+    _tm4 = _T4.get("timer") if isinstance(_T4, dict) else None
+    if _tm4 is not None:
+        try:
+            _tm4.timeout.disconnect(_mh_cancel_btn_install)
+        except Exception:
+            pass
+        try:
+            _tm4.timeout.connect(_mh_cancel_btn_install)
+        except Exception:
+            pass
+except Exception as _e_l3:
+    _log("cancel panic err %r" % (_e_l3,))
+
+
+def _mh_abn_silent(text, kind=""):
+    """空壳弹窗：热载入遗留的旧 tick 还在跑时，用它顶掉旧的弹窗函数，避免狂弹无按钮的卡"""
+    try:
+        _log("legacy abn suppressed: %s" % str(text or "").replace("\n", " ")[:70])
+    except Exception:
+        pass
+    return None
+
+
+def _mh_suppress_legacy_popups():
+    """旧模块 globals 里的 _mh_abn_popup 指向旧弹窗函数，旧 tick 会一直弹（一弹就是几十张、还没按钮）。
+    这里把所有旧模块里的它换成空壳，只记日志不弹。"""
+    try:
+        import gc as _gc
+        _n9 = 0
+        for _o9 in _gc.get_objects():
+            try:
+                if not isinstance(_o9, dict):
+                    continue
+                if "_mh_abn_popup" not in _o9:
+                    continue
+                if _o9.get("_mh_abn_popup") is _mh_abn_silent:
+                    continue
+                if _o9.get("_mh_abn_popup") is _mh_abn_popup:
+                    continue
+                _o9["_mh_abn_popup"] = _mh_abn_silent
+                _n9 += 1
+            except Exception:
+                pass
+        if _n9:
+            _log("legacy popup suppressed in %d module globals" % _n9)
+        return _n9
+    except Exception as _e9:
+        _log("suppress legacy err %r" % (_e9,))
+        return 0
+
+
+def _mh_cleanup_legacy_cards():
+    """关掉热载入之前留下的旧异常卡（那种没有「知道了」按钮、点也点不掉的）"""
+    try:
+        from PySide6.QtWidgets import QApplication as _QA8, QLabel as _QL8, QPushButton as _QB8
+        _app8 = _QA8.instance()
+        if _app8 is None:
+            return 0
+        _n8 = 0
+        for _w8 in _app8.allWidgets():
+            try:
+                if not _w8.isWindow():
+                    continue
+                _hit8 = False
+                for _l8 in _w8.findChildren(_QL8):
+                    if "出货助手异常" in (_l8.text() or ""):
+                        _hit8 = True
+                        break
+                if not _hit8:
+                    continue
+                if _w8.findChildren(_QB8):
+                    continue
+                _w8.hide()
+                _w8.close()
+                _w8.deleteLater()
+                _n8 += 1
+            except Exception:
+                pass
+        if _n8:
+            _log("legacy abn card closed x%d" % _n8)
+        return _n8
+    except Exception as _e8:
+        _log("legacy card cleanup err %r" % (_e8,))
+        return 0
+
+
+_MH_GUARD = {"timer": None, "n": 0}
+
+
+def _mh_guard_tick():
+    """每 3 秒扫一遍：关掉没按钮的旧卡；每分钟再把旧模块的弹窗函数静音一次"""
+    try:
+        _MH_GUARD["n"] = int(_MH_GUARD.get("n") or 0) + 1
+        _mh_cleanup_legacy_cards()
+        if _MH_GUARD["n"] % 20 == 1:
+            _mh_suppress_legacy_popups()
+    except Exception as _g9:
+        _log("guard tick err %r" % (_g9,))
+
+
+try:
+    raise RuntimeError('disabled')
+    from PySide6.QtCore import QTimer as _QTg
+    from PySide6.QtWidgets import QApplication as _QAg
+    for _ms9 in (200, 1200, 4000, 10000, 25000):
+        _QTg.singleShot(_ms9, _mh_suppress_legacy_popups)
+        _QTg.singleShot(_ms9, _mh_cleanup_legacy_cards)
+    if _QAg.instance() is not None:
+        _tg9 = _QTg()
+        _tg9.timeout.connect(_mh_guard_tick)
+        _tg9.start(3000)
+        _MH_GUARD["timer"] = _tg9
+        _log("guard timer started")
+    else:
+        _log("guard timer skipped: no QApplication")
+except Exception as _eg:
+    _log("guard timer err %r" % (_eg,))
+
+
+# ==================== e61：登录后等「标题页」再操作 ====================
+def _flow_is_connecting_page(img):
+    """「正在连接……」转圈弹框：中央深色半透明框 + 橙黄色转圈 + 白字。
+    先做像素快判（纯 Python，几毫秒），像了再 OCR 文字确认。"""
+    try:
+        from PySide6.QtGui import QImage
+        q = img
+        if q.format() != QImage.Format_RGB888:
+            q = q.convertToFormat(QImage.Format_RGB888)
+        W = q.width(); H = q.height(); bpl = q.bytesPerLine()
+        buf = bytes(q.constBits())
+        dark = 0; orange = 0; tot = 0
+        for y in range(int(H * 0.36), int(H * 0.64), 4):
+            row = y * bpl
+            for x in range(int(W * 0.28), int(W * 0.72), 4):
+                p = row + 3 * x
+                r = buf[p]; g = buf[p + 1]; b = buf[p + 2]
+                tot += 1
+                if r < 95 and g < 75 and b < 65:
+                    dark += 1
+                elif r > 185 and 120 < g < 215 and b < 130:
+                    orange += 1
+        if tot <= 0:
+            return False
+        if not (dark / float(tot) > 0.30 and orange / float(tot) > 0.003):
+            return False
+    except Exception:
+        return False
+    try:
+        txt = _flow_ocr_text(img, True)
+    except Exception:
+        txt = ""
+    if not txt:
+        return True
+    for k in ("正在连接", "连接中", "正在登录", "正在进入", "加载中", "正在加载", "请稍候", "正在获取"):
+        if k in txt:
+            return True
+    return False
+
+
+def _wait_entered_game(w, stop_fn, timeout=70.0, status_fn=None):
+    """e61：点完登录必须等到「标题页（区服名 + 登录游戏按钮）」出现才算进入。
+    - 「正在连接……」转圈：继续等，每看到一次再顺延 2 分钟，绝不当失败
+    - 验证码页：自动识别六位码 → 发码 → 点已发送
+    - 设备风险 / 安全验证 / 人脸弹窗 / 温馨提示：按异常返回
+    """
+    t0 = _time.monotonic()
+    deadline = t0 + max(45.0, float(timeout))
+    hard_max = t0 + 900.0
+    _time.sleep(2.4)
+    polls = 0
+    last_code = ""
+    conn = 0
+
+    def _st(msg):
+        if status_fn is not None:
+            try:
+                status_fn(msg)
+            except Exception:
+                pass
+
+    while True:
+        now = _time.monotonic()
+        if stop_fn():
+            return False
+        if now > hard_max:
+            _log("lian enter: 兜底 15 分钟到，仍未出现标题页 -> 失败")
+            return False
+        if now > deadline:
+            _log("lian enter: 超时未出现标题页 -> 失败")
+            return False
+        img = None
+        try:
+            img = _dev_shot_image(w)
+        except Exception:
+            img = None
+        polls += 1
+        if img is None:
+            _time.sleep(0.8)
+            continue
+        # 1) 正在连接转圈：等，并顺延
+        try:
+            if _flow_is_connecting_page(img):
+                conn += 1
+                if conn in (1, 3) or conn % 30 == 0:
+                    _log("lian enter: 正在连接…第%d次，继续等" % conn)
+                    _st("游戏正在连接…继续等")
+                deadline = max(deadline, _time.monotonic() + 120.0)
+                _time.sleep(1.0)
+                continue
+        except Exception as _c1:
+            _log("lian enter conn check err %r" % (_c1,))
+        # 2) 标题页：出现「登录游戏」按钮才算进入
+        try:
+            if _ocr_find_login_game_btn_rgb(img) is not None:
+                _log("lian enter: 标题页已出现（登录游戏按钮）-> 进入")
+                _st("标题页已出现，继续绑定…")
+                _time.sleep(1.0)
+                return True
+        except Exception as _c2:
+            _log("lian enter title check err %r" % (_c2,))
+        # 3) 验证码页：自动发码
+        st = None
+        try:
+            st = _dev_shot_stats(w)
+        except Exception:
+            st = None
+        if st is not None and st.get("center_white", 0.0) >= 0.35 and st.get("luma", 0.0) >= 45.0:
+            info = None
+            try:
+                info = _ocr_verify_screen(w)
+            except Exception:
+                info = None
+            if info and info.get("code"):
+                if info["code"] != last_code:
+                    last_code = info["code"]
+                    _st("识别到验证码%s，自动发送…" % last_code)
+                    ok = False
+                    try:
+                        ok = _verify_auto_worker(w, stop_fn, status_fn, True)
+                    except Exception as _v1:
+                        _log("lian enter verify err %r" % (_v1,))
+                    if ok:
+                        _time.sleep(1.2)
+                        deadline = max(deadline, _time.monotonic() + 120.0)
+                        continue
+                elif polls % 4 == 0:
+                    _log("lian enter: 验证码页还在 code=%s 补点已发送" % last_code)
+                    try:
+                        _verify_tap_sent_retry(w, status_fn, 2)
+                    except Exception:
+                        pass
+        # 4) 风险/人脸/提示
+        try:
+            if _is_device_risk_page(img):
+                _log("lian enter: 设备风险页 -> 停止")
+                return "device_risk"
+            if _is_safe_verify_page(img) or _is_account_risk_page(img):
+                _log("lian enter: 安全验证/账号风险页 -> 异常")
+                return "safe_verify"
+            if _ocr_find_green_btn_rgb(img) is not None:
+                _log("lian enter: 人脸弹窗 -> 异常")
+                return False
+            if _ocr_is_tips_q(img):
+                _log("lian enter: 温馨提示弹窗 -> 异常")
+                return False
+        except Exception as _c4:
+            _log("lian enter risk check err %r" % (_c4,))
+        _time.sleep(0.8)
+
+
+# ==================== 一键对时按钮（放在「ip 绑定」左边） ====================
+# 本模块经 ui_tweak 的 flow 热载入 exec 进 ui_tweak 命名空间，覆盖同名函数即生效。
+_TS_BUNDLE = "com.mhgold.timesync"
+_TS_PORT = 8765
+_TS_WAIT = 14
+_TS_SRV = {"started": False}
+_TS_STATE = {"busy": False, "msg": "", "done": True}
+
+
+def _ts_log(msg):
+    try:
+        _log("ts btn: %s" % (msg,))
+    except Exception:
+        pass
+
+
+def _ts_cfg_path():
+    import os
+    return os.path.join(os.environ.get("APPDATA", ""), "梦幻投屏", "config_gold.json")
+
+
+def _ts_devices():
+    """[(窗口号, 线路备注, host, api端口)]，按窗口号数字排序。"""
+    import json
+    out = []
+    try:
+        with open(_ts_cfg_path(), "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        for d in (cfg.get("devices") or []):
+            host = str(d.get("host") or "").strip()
+            if not host:
+                continue
+            try:
+                port = int(d.get("api") or 5589)
+            except Exception:
+                port = 5589
+            out.append((str(d.get("num") or ""), str(d.get("note") or ""), host, port))
+    except Exception as e:
+        _ts_log("read cfg err %r" % (e,))
+
+    def _k(it):
+        try:
+            return int(it[0])
+        except Exception:
+            return 9999
+    out.sort(key=_k)
+    return out
+
+
+def _ts_cmd(host, port, cmd, timeout=6):
+    import json
+    import urllib.request
+    data = json.dumps({"cmd": cmd, "bundleid": _TS_BUNDLE}).encode("utf-8")
+    req = urllib.request.Request(
+        "http://%s:%d/api/command" % (host, port), data=data,
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "ignore")
+
+
+_TS_LUA_PORT = 8766
+_TS_ANOM_SEC = 60
+
+
+def _ts_lua_get(host, path, timeout=3):
+    """访问手机投屏服务里的静默接口（8766）。"""
+    import time as _t
+    import urllib.request
+    sep = "&" if "?" in path else "?"
+    url = "http://%s:%d%s%st=%d" % (host, _TS_LUA_PORT, path, sep, int(_t.time()))
+    req = urllib.request.Request(url, headers={"User-Agent": "mhgold-timesync"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "ignore").strip()
+
+
+def _ts_phone_epoch(host, port=5589, timeout=3.0):
+    """读手机当前系统时间。
+
+    走投屏服务 5589 的 /api/upload 探针：POST 1 个字节，返回体里的
+    timestamp 就是手机侧 time(NULL)，80ms 左右一台，不依赖 8766/8767
+    这些需要 App 或 RootService 在跑才存在的接口。
+    """
+    import json
+    import urllib.request
+    url = "http://%s:%s/api/upload" % (host, int(port or 5589))
+    try:
+        req = urllib.request.Request(
+            url, data=b"\x00", method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "User-Agent": "mhgold-timesync"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "ignore")
+        j = json.loads(raw)
+        if isinstance(j, dict):
+            ts = j.get("timestamp")
+            if ts:
+                return float(ts)
+    except Exception:
+        pass
+    return None
+
+
+def _ts_sync_direct(host, timeout=3):
+    """不打开 App，直接调用手机投屏服务的 /sync 静默对时。"""
+    try:
+        raw = _ts_lua_get(host, "/sync", timeout=timeout)
+        return (raw.startswith("OK"), raw)
+    except Exception as e:
+        return (False, repr(e))
+
+
+def _ts_sync_8767(host, timeout=3):
+    """投屏对时 App 自己的 8767 /sync。"""
+    import time as _t
+    import urllib.request
+    try:
+        url = "http://%s:8767/sync?t=%d" % (host, int(_t.time()))
+        req = urllib.request.Request(url, headers={"User-Agent": "mhgold-timesync"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read()
+        return True
+    except Exception:
+        return False
+
+
+def _ts_sync_any(host, port=5589, wake=None, timeout=3):
+    """只走两条静默通道：8766（RootService）、8767（对时 App）。
+
+    不发任何 runapp / stopapp / 按键 / 电源命令，不改变手机界面，
+    因此对时和锁屏没有任何关系。两条都不通就如实报不通。
+    """
+    ok, _info = _ts_sync_direct(host, timeout=timeout)
+    if ok:
+        return True, "8766"
+    if _ts_sync_8767(host, timeout=timeout):
+        return True, "8767"
+    return False, "8766/8767都不通"
+
+
+def _ts_timeserver_ensure():
+    """8765 授时服务不在跑就用本进程起一个（对时 App 从这里取时间）。"""
+    import socket
+
+    def _alive():
+        s = socket.socket()
+        s.settimeout(0.6)
+        try:
+            s.connect(("127.0.0.1", _TS_PORT))
+            return True
+        except Exception:
+            return False
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+    if _alive():
+        return True
+    if _TS_SRV.get("started"):
+        return _alive()
+    _TS_SRV["started"] = True
+
+    def _serve():
+        import json
+        import time as _t
+        import http.server
+        import socketserver
+        from datetime import datetime
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                try:
+                    path = self.path.split("?")[0]
+                    now = _t.time()
+                    if path in ("/time", "/api/time"):
+                        body = ("%d\n" % int(now)).encode("utf-8")
+                        ctype = "text/plain; charset=utf-8"
+                    elif path in ("/time.json", "/api/time.json"):
+                        body = json.dumps(
+                            {"epoch": int(now), "ms": int(now * 1000),
+                             "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                            ensure_ascii=False).encode("utf-8")
+                        ctype = "application/json; charset=utf-8"
+                    else:
+                        body = ("timeserver ok epoch=%d\n" % int(now)).encode("utf-8")
+                        ctype = "text/plain; charset=utf-8"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except Exception:
+                    pass
+
+        class _S(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        try:
+            srv = _S(("0.0.0.0", _TS_PORT), _H)
+            _ts_log("timeserver started on %d" % _TS_PORT)
+            srv.serve_forever()
+        except Exception as e:
+            _ts_log("timeserver err %r" % (e,))
+
+    import threading
+    threading.Thread(target=_serve, daemon=True, name="ts_server").start()
+    return True
+
+
+def _ts_btn_patch(w):
+    """在「ip 绑定」左边插一个「一键对时」（同款红底 + 上下浮动）。"""
+    if getattr(w, "_mh_ts_patched", False):
+        # 热载入换掉 _ts_open 后，按钮上那个 lambda 的 __globals__ 还是当年那次
+        # exec 的命名空间副本，点开跑的还是旧逻辑。这里每轮扫描检查一次，
+        # 发现不是当前实现就重绑，保证点开的永远是最新代码。
+        btn = getattr(w, "_mh_ts_btn", None)
+        if btn is None:
+            holder = getattr(w, "btn_timesync", None)
+            if holder is not None:
+                try:
+                    from PySide6.QtWidgets import QToolButton
+                    btn = holder.findChild(QToolButton, "tsBtn") or holder.findChild(QToolButton)
+                except Exception:
+                    btn = None
+        if btn is not None and getattr(w, "_mh_ts_fn", None) is not _ts_open:
+            try:
+                btn.clicked.disconnect()
+            except Exception:
+                pass
+            try:
+                btn.clicked.connect(lambda _=False, ww=w: _ts_open(ww))
+                w._mh_ts_fn = _ts_open
+                _ts_log("btn rebound ver=%s" % FLOW_VER)
+            except Exception as e:
+                _ts_log("btn rebind err %r" % (e,))
+        return
+    holder_ip = getattr(w, "btn_ipbind", None)
+    if holder_ip is None:
+        return
+    parent = holder_ip.parentWidget()
+    if parent is None:
+        return
+    lay = parent.layout()
+    if lay is None:
+        return
+    idx = lay.indexOf(holder_ip)
+    if idx < 0:
+        return
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtWidgets import QToolButton, QWidget, QGraphicsDropShadowEffect
+    from PySide6.QtGui import QColor
+
+    holder = QWidget(parent)
+    holder.setObjectName("tsHolder")
+    holder.setFixedSize(92, 40)
+    holder.setStyleSheet("QWidget#tsHolder{background:transparent;}")
+    btn = QToolButton(holder)
+    btn.setObjectName("tsBtn")
+    btn.setText("一键对时")
+    btn.setToolTip("勾选窗口批量对时：打开对时 App 取时后自动关闭")
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setFixedSize(84, 32)
+    btn.setStyleSheet(
+        "QToolButton#tsBtn{border:none;border-radius:10px;background:#ff3b30;"
+        "color:#ffffff;font-family:'Microsoft YaHei UI';font-size:12px;font-weight:700;}"
+        "QToolButton#tsBtn:hover{background:#ff5b52;}"
+        "QToolButton#tsBtn:pressed{background:#e0342a;}"
+    )
+    try:
+        sh = QGraphicsDropShadowEffect(btn)
+        sh.setBlurRadius(14)
+        sh.setColor(QColor(229, 28, 35, 190))
+        sh.setOffset(0, 0)
+        btn.setGraphicsEffect(sh)
+    except Exception:
+        pass
+    btn.clicked.connect(lambda _=False, ww=w: _ts_open(ww))
+    w._mh_ts_btn = btn
+    w._mh_ts_fn = _ts_open
+    lay.insertWidget(idx, holder, 0, Qt.AlignVCenter)
+    btn.move(4, 5)
+    btn.show()
+    holder.show()
+    phase = [0.0]
+
+    def _tick():
+        try:
+            if not holder.isVisible() or not btn.isVisible():
+                return
+            import math
+            phase[0] += 0.16
+            dy = int(round((math.sin(phase[0]) * 0.5 + 0.5) * 5))
+            btn.move(4, 5 - dy)
+        except Exception:
+            pass
+
+    tmr = QTimer(w)
+    tmr.timeout.connect(_tick)
+    tmr.start(40)
+    holder._mh_bob_timer = tmr
+    w.btn_timesync = holder
+    w._mh_ts_patched = True
+    _ts_log("patched")
+
+
+def _ts_global_checked_nums():
+    """读投屏主界面（设备行 DeviceRow）里已经勾上的窗口号集合。"""
+    import re as _re
+    try:
+        from PySide6.QtWidgets import QApplication, QCheckBox
+        app = QApplication.instance()
+        if app is None:
+            return set()
+        nums = set()
+        for w in app.allWidgets():
+            if not isinstance(w, QCheckBox):
+                continue
+            try:
+                if not w.isChecked():
+                    continue
+                t = w.text() or ""
+            except Exception:
+                continue
+            m = _re.match(r"^\s*(\d{1,3})\s*号", t)
+            if not m:
+                continue
+            # 对时窗口自己的行也长这样，用它自带属性排除掉
+            try:
+                if w.property("mh_host") is not None:
+                    continue
+            except Exception:
+                pass
+            nums.add(int(m.group(1)))
+        return nums
+    except Exception:
+        return set()
+
+
+def _ts_open(w):
+    """勾选窗口 → 批量对时；显示手机系统时间，支持筛选时间异常窗口。"""
+    import time as _time
+    import threading
+    import concurrent.futures
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QCheckBox,
+                                   QPushButton, QLabel, QScrollArea, QWidget, QMessageBox)
+    devs = _ts_devices()
+    try:
+        _ts_log("ts open enter ver=%s devs=%d" % (FLOW_VER, len(devs)))
+    except Exception:
+        pass
+    if not devs:
+        try:
+            QMessageBox.warning(w, "一键对时", "读不到设备列表（config_gold.json）")
+        except Exception:
+            pass
+        return
+    dlg = QDialog(w)
+    dlg.setWindowTitle("一键对时")
+    dlg.resize(490, 640)
+    dlg.setStyleSheet(
+        "QDialog{background:#ffffff;}"
+        "QCheckBox{font-family:'Microsoft YaHei UI';font-size:13px;color:#222;padding:3px 0;}"
+        "QLabel{font-family:'Microsoft YaHei UI';font-size:12px;color:#444;}"
+        "QPushButton{font-family:'Microsoft YaHei UI';font-size:12px;padding:5px 12px;"
+        "border:1px solid #d8d8d8;border-radius:8px;background:#fff;}"
+        "QPushButton:hover{background:#f3f3f3;}"
+    )
+    outer = QVBoxLayout(dlg)
+    outer.setContentsMargins(14, 12, 14, 12)
+    outer.addWidget(QLabel("勾选要校时的窗口；每行显示手机当前系统时间，点「开始对时」直接走投屏服务静默对时："))
+    bar = QHBoxLayout()
+    b_all = QPushButton("全选")
+    b_none = QPushButton("全不选")
+    b_anom = QPushButton("时间异常")
+    b_anom.setToolTip("只勾选手机系统时间与电脑标准时间相差超过 %d 秒的窗口" % _TS_ANOM_SEC)
+    bar.addWidget(b_all)
+    bar.addWidget(b_none)
+    bar.addWidget(b_anom)
+    bar.addStretch(1)
+    outer.addLayout(bar)
+    sc = QScrollArea()
+    sc.setWidgetResizable(True)
+    sc.setStyleSheet("QScrollArea{border:1px solid #eee;border-radius:8px;background:#fafafa;}")
+    inner = QWidget()
+    iv = QVBoxLayout(inner)
+    iv.setContentsMargins(8, 6, 8, 6)
+    boxes = []
+    times = {}
+    fails = {}
+    syncs = {}
+    pending = {}
+    queued = {}
+    reasons = {}
+    loading = {"done": True, "running": False}
+    pending_anom = [False]
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
+    _sel_hosts = set()
+    _sel_nums = set()
+    try:
+        from PySide6.QtWidgets import QApplication as _QAsel
+        _cands = [w]
+        _appsel = _QAsel.instance()
+        if _appsel is not None:
+            _cands += list(_appsel.topLevelWidgets())
+        for _cand in _cands:
+            try:
+                _raw_sel = getattr(_cand, "selected", None)
+                _sel_keys = set(_raw_sel() if callable(_raw_sel) else (_raw_sel or []))
+                if not _sel_keys:
+                    continue
+                if hasattr(_cand, "filtered") and hasattr(_cand, "key_of"):
+                    for _d in _cand.filtered():
+                        try:
+                            if _cand.key_of(_d) in _sel_keys:
+                                _sel_hosts.add(str(_d.get("host") or ""))
+                                if _d.get("num") is not None:
+                                    _sel_nums.add(str(_d.get("num")))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        import sys as _systs
+        _uts = _systs.modules.get("ui_tweak")
+        _sel_hosts |= set(getattr(_uts, "_mh_checked_hosts_cache", set()) or set())
+        _sel_nums |= set(getattr(_uts, "_mh_checked_nums_cache", set()) or set())
+        from PySide6.QtWidgets import QApplication as _QAts
+        _appts = _QAts.instance()
+        if _appts is not None:
+            for _w in _appts.topLevelWidgets():
+                for _tl in getattr(_w, "tiles", []) or []:
+                    try:
+                        _sel = bool(getattr(_tl, "selected", False))
+                        _ck = getattr(_tl, "check", None)
+                        if _ck is not None:
+                            _sel = _sel or bool(_ck.isChecked())
+                        if _sel:
+                            _td = getattr(_tl, "dev", {}) or {}
+                            _sel_hosts.add(str(_td.get("host") or ""))
+                            if _td.get("num") is not None:
+                                _sel_nums.add(str(_td.get("num")))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    for num, note, host, port in devs:
+        base = "%3s 号  {TIME}  %s  %s" % (num, note or "-", host)
+        cb = QCheckBox(base.replace("{TIME}", "手机 --"))
+        cb.setChecked(bool(str(host) in _sel_hosts or str(num) in _sel_nums))
+        cb.setProperty("mh_host", host)
+        cb.setProperty("mh_port", port)
+        cb.setProperty("mh_num", num)
+        cb._mh_base = base
+        cb._mh_anom = False
+        iv.addWidget(cb)
+        boxes.append(cb)
+    iv.addStretch(1)
+    sc.setWidget(inner)
+    outer.addWidget(sc, 1)
+    st = QLabel("共 %d 台；勾选哪个窗口就自动读它的手机时间并对时" % len(devs))
+    st.setWordWrap(True)
+    outer.addWidget(st)
+    bb = QHBoxLayout()
+    b_run = QPushButton("开始对时")
+    b_run.setStyleSheet(
+        "QPushButton{background:#ff3b30;color:#fff;border:none;border-radius:10px;"
+        "padding:7px 18px;font-weight:700;}QPushButton:hover{background:#ff5b52;}")
+    b_close = QPushButton("关闭")
+    bb.addStretch(1)
+    bb.addWidget(b_run)
+    bb.addWidget(b_close)
+    outer.addLayout(bb)
+
+    def _fmt_epoch(ep):
+        try:
+            return _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(ep))
+        except Exception:
+            return "--"
+
+    def _update_boxes():
+        now = _time.time()
+        for cb in boxes:
+            host = cb.property("mh_host")
+            ep = times.get(host)
+            tag = ""
+            if host in pending:
+                timestr = "手机 读取中…"
+                anom = False
+            elif host in queued:
+                timestr = "手机 排队中…"
+                anom = False
+            elif ep is None:
+                timestr = "手机 读取失败" if host in fails else "手机 --"
+                anom = False
+            else:
+                timestr = "手机 " + _fmt_epoch(ep)
+                anom = abs(ep - now) > _TS_ANOM_SEC
+                if host in syncs:
+                    if syncs.get(host):
+                        tag = "  ✓已对时"
+                    else:
+                        tag = "  ⚠对时失败·%s" % (reasons.get(host) or "")
+            warn = "  ⚠时间异常" if anom else ""
+            if ep is not None and ep < 1000000000 and host not in pending and host not in queued:
+                warn = ""
+                tag = "  ⚠手机时间停在1970，手机端开「自动设置时间」"
+            txt = (cb._mh_base.replace("{TIME}", timestr) + warn + tag)
+            if txt != getattr(cb, "_mh_txt", None):
+                cb._mh_txt = txt
+                cb.setText(txt)
+            if anom != getattr(cb, "_mh_anom", False):
+                cb._mh_anom = anom
+                if anom:
+                    cb.setStyleSheet(
+                        "font-family:'Microsoft YaHei UI';font-size:13px;"
+                        "color:#d93025;font-weight:700;padding:3px 0;")
+                else:
+                    cb.setStyleSheet("")
+                try:
+                    cb.style().unpolish(cb)
+                    cb.style().polish(cb)
+                except Exception:
+                    pass
+
+    def _queue_one(num, host, port):
+        """只处理这一台：读手机时间 → 静默对时 → 再读一次确认。"""
+        if host in pending:
+            return
+        if host in times or host in fails:
+            return
+        queued[host] = True
+
+        def _job():
+            try:
+                queued.pop(host, None)
+                pending[host] = True
+                ep = _ts_phone_epoch(host, port, timeout=2.0)
+                if ep is None:
+                    fails[host] = True
+                    return
+                times[host] = ep
+                ok, why = _ts_sync_any(host, port)
+                ep2 = _ts_phone_epoch(host, port, timeout=2.0)
+                if ep2 is not None:
+                    times[host] = ep2
+                    ok = abs(ep2 - _time.time()) <= _TS_ANOM_SEC
+                syncs[host] = bool(ok)
+                reasons[host] = "" if ok else (why or "未对上")
+                try:
+                    _ts_log("ts auto dev=%s host=%s ok=%s" % (num, host, ok))
+                except Exception:
+                    pass
+            except Exception:
+                fails[host] = True
+            finally:
+                pending.pop(host, None)
+                queued.pop(host, None)
+
+        try:
+            pool.submit(_job)
+        except Exception:
+            pending.pop(host, None)
+            queued.pop(host, None)
+
+    def _reload_selected():
+        sel = [c for c in boxes if c.isChecked()]
+        for cb in boxes:
+            host = cb.property("mh_host")
+            times.pop(host, None)
+            fails.pop(host, None)
+            syncs.pop(host, None)
+            queued.pop(host, None)
+            reasons.pop(host, None)
+        for cb in sel:
+            _queue_one(cb.property("mh_num"), cb.property("mh_host"),
+                       cb.property("mh_port"))
+        _update_boxes()
+
+    def _apply_anomaly():
+        _update_boxes()
+        now = _time.time()
+        sel = 0
+        unknown = 0
+        for cb in boxes:
+            host = cb.property("mh_host")
+            ep = times.get(host)
+            if ep is None:
+                cb.setChecked(False)
+                unknown += 1
+                continue
+            anom = abs(ep - now) > _TS_ANOM_SEC
+            cb.setChecked(anom)
+            if anom:
+                sel += 1
+        pending_anom[0] = False
+        msg = "时间异常已勾选 %d 台（与标准时间差超过 %d 秒）" % (sel, _TS_ANOM_SEC)
+        if unknown:
+            msg += "；还没读到时间的 %d 台先跳过" % unknown
+        st.setText(msg)
+        _TS_STATE["msg"] = msg
+
+    def _on_toggle(cb):
+        host = cb.property("mh_host")
+        if cb.isChecked():
+            _queue_one(cb.property("mh_num"), host, cb.property("mh_port"))
+        else:
+            times.pop(host, None)
+            fails.pop(host, None)
+            syncs.pop(host, None)
+            queued.pop(host, None)
+            reasons.pop(host, None)
+        _update_boxes()
+
+    for cb in boxes:
+        cb.stateChanged.connect(lambda _s, c=cb: _on_toggle(c))
+
+    b_all.clicked.connect(lambda: [c.setChecked(True) for c in boxes])
+    b_none.clicked.connect(lambda: [c.setChecked(False) for c in boxes])
+    b_anom.clicked.connect(_apply_anomaly)
+    b_close.clicked.connect(dlg.reject)
+
+    poll = QTimer(dlg)
+    poll.setInterval(300)
+
+    def _tick():
+        try:
+            t0 = loading.get("t0")
+            if (not loading.get("done")) and t0 and (_time.time() - t0 > 25):
+                loading["done"] = True
+                loading["running"] = False
+                loading["t0"] = None
+            _update_boxes()
+            if pending_anom[0] and loading["done"]:
+                _apply_anomaly()
+            st.setText(_TS_STATE.get("msg") or "")
+            b_run.setEnabled(bool(_TS_STATE.get("done")))
+            if _TS_STATE.pop("refresh_time", False):
+                _reload_selected()
+        except Exception:
+            pass
+
+    poll.timeout.connect(_tick)
+    poll.start()
+
+    def _run():
+        targets = [(c.property("mh_num"), c.property("mh_host"), c.property("mh_port"))
+                   for c in boxes if c.isChecked()]
+        if not targets:
+            st.setText("没勾选任何窗口")
+            return
+        if _TS_STATE.get("busy"):
+            st.setText("上一轮还没跑完")
+            return
+        _TS_STATE["busy"] = True
+        _TS_STATE["done"] = False
+        _TS_STATE["msg"] = "准备中…"
+        _ts_timeserver_ensure()
+
+        def _work():
+            import time as _t
+            ok_silent = []
+            legacy_triggered = []
+            fail = []
+            legacy_wait = []
+            try:
+                _TS_STATE["msg"] = "正在静默对时 %d 台…" % len(targets)
+
+                def _one(item):
+                    num, host, port = item
+                    ok, info = _ts_sync_direct(host, timeout=20)
+                    return num, host, port, ok, info
+
+                res = {}
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(targets)))) as ex:
+                    futs = [ex.submit(_one, t) for t in targets]
+                    for f in concurrent.futures.as_completed(futs):
+                        try:
+                            r = f.result()
+                            res[r[0]] = r
+                        except Exception:
+                            pass
+                legacy = []
+                for num, host, port in targets:
+                    r = res.get(num)
+                    if r and r[3]:
+                        ok_silent.append(num)
+                    else:
+                        legacy.append((num, host, port, r[4] if r else "no result"))
+                # 静默接口不通：拉起对时 App 取时对时，完成后关闭
+                silent_fail = [num for num, host, port, info in legacy if num not in fail]
+                ok_wake = []
+                still_fail = []
+                if silent_fail:
+                    _TS_STATE["msg"] = "静默无响应 %d 台，拉起对时 App…" % len(silent_fail)
+                    def _wake_one(item):
+                        num, host, port, info = item
+                        try:
+                            _ts_cmd(host, port, "runapp", timeout=8)
+                        except Exception:
+                            pass
+                        ok = False
+                        for _wi in range(14):
+                            _t.sleep(1.0)
+                            if _ts_sync_8767(host, timeout=1):
+                                ok = True
+                                break
+                        try:
+                            _ts_cmd(host, port, "stopapp", timeout=5)
+                        except Exception:
+                            pass
+                        return num, ok
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(legacy)))) as ex2:
+                        futs2 = [ex2.submit(_wake_one, x) for x in legacy]
+                        for f2 in concurrent.futures.as_completed(futs2):
+                            try:
+                                n2, ok2 = f2.result()
+                                if ok2:
+                                    ok_wake.append(n2)
+                                else:
+                                    still_fail.append(n2)
+                            except Exception:
+                                pass
+                msg = "完成：静默对时 %d 台" % len(ok_silent)
+                if ok_wake:
+                    msg += "；拉起 App 对时 %d 台" % len(ok_wake)
+                if still_fail:
+                    msg += "；仍未成功 " + "、".join(still_fail[:15])
+                if fail:
+                    msg += "；失败：" + "、".join(fail[:12])
+                _TS_STATE["msg"] = msg
+                _ts_log(msg)
+            except Exception as e:
+                _TS_STATE["msg"] = "出错：%r" % (e,)
+                _ts_log("run err %r" % (e,))
+            finally:
+                _TS_STATE["busy"] = False
+                _TS_STATE["done"] = True
+                _TS_STATE["refresh_time"] = True
+
+        threading.Thread(target=_work, daemon=True, name="ts_run").start()
+
+    b_run.clicked.connect(_run)
+    _TS_STATE["busy"] = False
+    _TS_STATE["done"] = True
+    _TS_STATE["msg"] = "共 %d 台；勾选后自动读取该台手机时间并对时" % len(devs)
+    # 默认勾选与投屏全局勾选保持一致，省得勾两遍
+    try:
+        _gl = _ts_global_checked_nums()
+        if _gl:
+            _hit = 0
+            for _cb in boxes:
+                try:
+                    if int(_cb.property("mh_num")) in _gl and not _cb.isChecked():
+                        _cb.setChecked(True)
+                        _hit += 1
+                except Exception:
+                    pass
+            try:
+                _ts_log("ts preset from global checked=%d hit=%d" % (len(_gl), _hit))
+            except Exception:
+                pass
+    except Exception:
+        pass
+    dlg.exec()
+    try:
+        pool.shutdown(wait=False)
+    except Exception:
+        pass
+
+def _patch_ip_bind_button(w):
+    """覆盖 ui_tweak 原版：ip 绑定逻辑保持不变，末尾追加「一键对时」。"""
+    try:
+        if getattr(w, "_mh_ipbind_patched", False):
+            try:
+                _ts_btn_patch(w)
+            except Exception as e:
+                _ts_log("patch err %r" % (e,))
+            return
+        from PySide6.QtCore import Qt, QTimer, QSize
+        from PySide6.QtWidgets import (QToolButton, QFrame, QLabel, QWidget,
+                                      QGraphicsDropShadowEffect)
+        from PySide6.QtGui import QColor
+        topbar = w.findChild(QFrame, "topbar")
+        if topbar is None:
+            topbar = w.findChild(QWidget, "topbar")
+        if topbar is None:
+            return
+        lay = topbar.layout()
+        if lay is None:
+            return
+        label = None
+        for lb in topbar.findChildren(QLabel):
+            if str(lb.text() or "").strip() == "刷新间隔":
+                label = lb
+                break
+        if label is None:
+            return
+        idx = lay.indexOf(label)
+        if idx < 0:
+            return
+        w._mh_ipbind_patched = True
+        holder = QWidget(topbar)
+        holder.setObjectName("ipBindHolder")
+        holder.setFixedSize(90, 40)
+        holder.setStyleSheet("QWidget#ipBindHolder{background:transparent;}")
+        btn = QToolButton(holder)
+        btn.setObjectName("ipBindBtn")
+        btn.setText("ip 绑定")
+        btn.setToolTip("窗口绑定 ROS 线路 · 启动/断开 · 改IP")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedSize(82, 32)
+        btn.setStyleSheet(
+            "QToolButton#ipBindBtn{border:none;border-radius:10px;background:#ff3b30;"
+            "color:#ffffff;font-family:'Microsoft YaHei UI';font-size:12px;font-weight:700;}"
+            "QToolButton#ipBindBtn:hover{background:#ff5b52;}"
+            "QToolButton#ipBindBtn:pressed{background:#e0342a;}"
+        )
+        try:
+            sh = QGraphicsDropShadowEffect(btn)
+            sh.setBlurRadius(14)
+            sh.setColor(QColor(229, 28, 35, 190))
+            sh.setOffset(0, 0)
+            btn.setGraphicsEffect(sh)
+        except Exception:
+            pass
+        btn.clicked.connect(lambda _=False, ww=w: _open_ip_bind_panel(ww))
+        lay.insertWidget(idx, holder, 0, Qt.AlignVCenter)
+        btn.move(4, 5)
+        btn.show()
+        holder.show()
+        phase = [0.0]
+        timer = QTimer(w)
+
+        def _tick():
+            try:
+                if not holder.isVisible() or not btn.isVisible():
+                    return
+                import math
+                phase[0] += 0.16
+                dy = int(round((math.sin(phase[0]) * 0.5 + 0.5) * 5))
+                btn.move(4, 5 - dy)
+            except Exception:
+                pass
+
+        timer.timeout.connect(_tick)
+        timer.start(40)
+        holder._mh_bob_timer = timer
+        w.btn_ipbind = holder
+        _log("ip bind button injected before refresh interval")
+        try:
+            _ts_btn_patch(w)
+        except Exception as e:
+            _ts_log("patch err %r" % (e,))
+    except Exception as e:
+        _log("ip bind button err %r" % (e,))
+
+
+# ---- 探针：侧栏「锁」与自带 上一台/下一台 按钮现状（只读） ----
+def _mh_probe_side_nav():
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        rows = []
+        for _w in app.topLevelWidgets():
+            if _w.__class__.__name__ != "LiveWindow":
+                continue
+            if getattr(_w, "b_gold", None) is None:
+                continue
+            try:
+                _no = _live_dev_no(_w)
+            except Exception:
+                _no = "?"
+            parts = ["dev=%s" % _no]
+            for attr in ("b_prev", "b_next", "b_lock", "b_reboot_row"):
+                b = getattr(_w, attr, None)
+                if b is None:
+                    parts.append("%s=None" % attr)
+                    continue
+                try:
+                    txt = b.text()
+                except Exception:
+                    txt = "-"
+                try:
+                    hid = b.isHidden()
+                except Exception:
+                    hid = "?"
+                try:
+                    g = b.geometry()
+                    geo = "%dx%d@(%d,%d)" % (g.width(), g.height(), g.x(), g.y())
+                except Exception:
+                    geo = "?"
+                parts.append("%s[txt=%r hid=%s %s cls=%s]" % (
+                    attr, txt, hid, geo, b.__class__.__name__))
+            _side = getattr(_w, "_side", None)
+            if _side is not None and _side.layout() is not None:
+                parts.append("lay_count=%d" % _side.layout().count())
+            rows.append(" | ".join(parts))
+        _log("side nav probe >>> " + " ;; ".join(rows))
+    except Exception as e:
+        _log("side nav probe err %r" % (e,))
+
+
+def _mh_side_nav_fix():
+    """「锁」左右两侧各放一个 上一台/下一台（复用程序自带的 b_prev / b_next）。幂等。"""
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return 0
+        done = 0
+        first = None
+        for w in app.topLevelWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lock = getattr(w, "b_lock", None)
+            if lock is None:
+                continue
+            prev = getattr(w, "b_prev", None)
+            nxt = getattr(w, "b_next", None)
+            if prev is None or nxt is None:
+                continue
+            side = getattr(w, "_side", None) or lock.parentWidget()
+            if side is None:
+                continue
+            try:
+                lay = side.layout()
+                if lay is not None:
+                    for b in (prev, nxt):
+                        if lay.indexOf(b) >= 0:
+                            lay.removeWidget(b)
+            except Exception:
+                pass
+            g = lock.geometry()
+            h = g.height() if g.height() > 10 else 28
+            y = g.y()
+            wd = 24
+            for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                   (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                try:
+                    if b.parentWidget() is not side:
+                        b.setParent(side)
+                    if b.width() != wd or b.height() != h:
+                        b.setFixedSize(wd, h)
+                    if b.text() != txt:
+                        b.setText(txt)
+                    if b.toolTip() != tip:
+                        b.setToolTip(tip)
+                    cur = b.geometry()
+                    if cur.x() != x or cur.y() != y:
+                        b.setGeometry(x, y, wd, h)
+                    if b.isHidden():
+                        b.show()
+                except Exception:
+                    pass
+            if not getattr(w, "_mh_nav_done", False):
+                w._mh_nav_done = True
+                try:
+                    _log("side nav done dev=%s y=%d side_w=%d" % (_live_dev_no(w), y, side.width()))
+                except Exception:
+                    first = y
+            done += 1
+        return done
+    except Exception as e:
+        _log("side nav fix err %r" % (e,))
+        return 0
+
+
+def _mh_side_nav_tick():
+    try:
+        _mh_side_nav_fix()
+    except Exception:
+        pass
+
+
+try:
+    _mh_side_nav_fix()
+    _T0 = globals().get("_T")
+    _tm0 = _T0.get("timer") if isinstance(_T0, dict) else None
+    if _tm0 is not None:
+        _tm0.timeout.connect(_mh_side_nav_tick)
+        _log("side nav hooked timer")
+except Exception as _e9:
+    _log("side nav hook err %r" % (_e9,))
+
+
+def _mh_nav_verify():
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lock = getattr(w, "b_lock", None)
+            if lock is None:
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            parts = ["dev=%s" % no]
+            for attr in ("b_prev", "b_lock", "b_next"):
+                b = getattr(w, attr, None)
+                if b is None:
+                    parts.append("%s=None" % attr)
+                    continue
+                g = b.geometry()
+                recv = -1
+                for sig in ("2clicked()", "clicked()"):
+                    try:
+                        recv = b.receivers(sig)
+                        break
+                    except Exception:
+                        recv = -2
+                parts.append("%s[%r %dx%d@(%d,%d) hid=%s recv=%s]" % (
+                    attr, b.text(), g.width(), g.height(), g.x(), g.y(), b.isHidden(), recv))
+            lay = None
+            try:
+                side = getattr(w, "_side", None) or lock.parentWidget()
+                lay = side.layout() if side is not None else None
+            except Exception:
+                lay = None
+            if lay is not None:
+                parts.append("lay_locked=%s" % (lay.indexOf(lock) >= 0))
+            rows.append(" | ".join(parts))
+            if len(rows) >= 3:
+                break
+        _log("nav verify >>> " + " ;; ".join(rows))
+    except Exception as e:
+        _log("nav verify err %r" % (e,))
+
+
+_mh_nav_verify()
+
+
+def _mh_probe_sel():
+    try:
+        from PySide6.QtWidgets import QApplication, QCheckBox, QAbstractButton
+        app = QApplication.instance()
+        if app is None:
+            return
+        ws = app.allWidgets()
+        # 1) 所有复选框
+        cbs = []
+        for w in ws:
+            if isinstance(w, QCheckBox):
+                try:
+                    t = w.text()
+                except Exception:
+                    t = "-"
+                cbs.append("%r chk=%s par=%s" % (t[:16], w.isChecked(),
+                                                 w.parentWidget().__class__.__name__ if w.parentWidget() else None))
+        _log("probe_sel checkboxes n=%d >>> %s" % (len(cbs), " ;; ".join(cbs[:12])))
+        # 2) GoldPanel 的已勾选集合
+        for w in ws:
+            if w.__class__.__name__ != "GoldPanel":
+                continue
+            names = [a for a in dir(w) if ("sel" in a.lower() or "check" in a.lower()) and not a.startswith("__")]
+            info = ["attrs=%s" % ",".join(names[:12])]
+            rs = getattr(w, "row_sel", None)
+            if rs is not None:
+                try:
+                    info.append("row_sel n=%d sample=%s" % (len(rs), list(rs)[:3]))
+                except Exception:
+                    info.append("row_sel type=%s" % type(rs))
+            for nm in ("sel", "selected", "dev_sel", "checked"):
+                v = getattr(w, nm, None)
+                if v is None:
+                    continue
+                try:
+                    info.append("%s n=%d" % (nm, len(v)))
+                except Exception:
+                    info.append("%s=%r" % (nm, v))
+            _log("probe_sel goldpanel >>> " + " | ".join(info))
+            break
+    except Exception as e:
+        _log("probe_sel err %r" % (e,))
+
+
+_mh_probe_sel()
+
+
+def _mh_test_global_nums():
+    try:
+        from PySide6.QtWidgets import QCheckBox
+        cb = QCheckBox("  123 \u53f7  \u624b\u673a --  sk-TEST")
+        cb.setChecked(True)
+        got = _ts_global_checked_nums()
+        cb.setChecked(False)
+        cb.deleteLater()
+        _log("ts global selftest >>> got=%s has123=%s" % (sorted(got), 123 in got))
+    except Exception as e:
+        _log("ts global selftest err %r" % (e,))
+
+
+_mh_test_global_nums()
+
+# ==== 大屏画面控件探针（一次性，只为定位画面载体的类型与尺寸）====
+_TSV_DONE = [False]
+
+
+def _mh_probe_live_view():
+    if _TSV_DONE[0]:
+        return
+    try:
+        from PySide6.QtWidgets import QApplication as _QV
+        from PySide6.QtWidgets import QWidget as _QW
+    except Exception:
+        return
+    try:
+        app = _QV.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            if no in ("?", "", None):
+                continue
+            c = w.centralWidget()
+            if c is None:
+                continue
+            parts = []
+
+            def _walk(x, d):
+                try:
+                    kids = x.children()
+                except Exception:
+                    return
+                for ch in kids:
+                    if not isinstance(ch, _QW):
+                        continue
+                    info = ch.__class__.__name__
+                    pm = getattr(ch, "pixmap", None)
+                    if callable(pm):
+                        try:
+                            p = pm()
+                            if p is not None and not p.isNull():
+                                info += "(pm=%dx%d)" % (p.width(), p.height())
+                        except Exception:
+                            pass
+                    parts.append("%d:%s %dx%d" % (d, info, ch.width(), ch.height()))
+                    if d < 2:
+                        _walk(ch, d + 1)
+            _walk(c, 0)
+            rows.append("dev=%s cen=%s | %s" % (no, c.__class__.__name__, " ; ".join(parts[:10])))
+            if len(rows) >= 4:
+                break
+        if rows:
+            _TSV_DONE[0] = True
+            _log("liveview probe >>> " + " ;; ".join(rows))
+    except Exception:
+        pass
+
+
+try:
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        _tm2.timeout.connect(_mh_probe_live_view)
+except Exception:
+    pass
+
+# ==== 大屏画质上限：宽度 <= 720、帧率 <= 30 ====
+_MH_LIVE_MAXW = 720
+_MH_LIVE_MIN_MS = 34   # 1000/34 ≈ 29.4fps，保证不超过 30 帧
+
+
+def _mh_limit_live_view():
+    return  # 暂停：lab 是 RoundBtn（home 图标），真实画面控件还没定位到
+    try:
+        from PySide6.QtWidgets import QApplication as _QLV
+        from PySide6.QtCore import Qt as _Qtl
+    except Exception:
+        return
+    try:
+        app = _QLV.instance()
+        if app is None:
+            return
+        hit = 0
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            lab = getattr(w, "lab", None)
+            tm = getattr(w, "timer", None)
+            if lab is None and tm is None:
+                continue
+            hit += 1
+            try:
+                if not getattr(w, "_mh_limdbg", False):
+                    w._mh_limdbg = True
+                    _pm = "-"
+                    _lbt = "None"
+                    try:
+                        _lb = getattr(w, "lab", None)
+                        if _lb is not None:
+                            _lbt = _lb.__class__.__name__
+                            _p = _lb.pixmap() if hasattr(_lb, "pixmap") else None
+                            if _p is not None and not _p.isNull():
+                                _pm = "%dx%d" % (_p.width(), _p.height())
+                    except Exception:
+                        _lbt = "err"
+                    _it = -1
+                    try:
+                        _t0 = getattr(w, "timer", None)
+                        if _t0 is not None and hasattr(_t0, "interval"):
+                            _it = _t0.interval()
+                    except Exception:
+                        pass
+                    _log("live dbg >>> lab=%s pm=%s timer_ms=%d" % (_lbt, _pm, _it))
+            except Exception:
+                pass
+            # 1) 帧率上限
+            try:
+                if tm is not None and hasattr(tm, "interval"):
+                    if tm.interval() < _MH_LIVE_MIN_MS:
+                        tm.setInterval(_MH_LIVE_MIN_MS)
+            except Exception:
+                pass
+            # 2) 分辨率上限（只缩不放）
+            try:
+                if lab is not None and not getattr(lab, "_mh_limw", False):
+                    _orig_sp = lab.setPixmap
+
+                    def _sp(pm, _o=_orig_sp, _lab=lab):
+                        try:
+                            if pm is not None and not pm.isNull() and pm.width() > _MH_LIVE_MAXW:
+                                w0 = pm.width()
+                                h0 = pm.height()
+                                pm = pm.scaledToWidth(_MH_LIVE_MAXW, _Qtl.SmoothTransformation)
+                                try:
+                                    n = getattr(_lab, "_mh_limn", 0) + 1
+                                    _lab._mh_limn = n
+                                    if n <= 3:
+                                        _log("live scale >>> %dx%d -> %dx%d (n=%d)"
+                                             % (w0, h0, pm.width(), pm.height(), n))
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
+                        return _o(pm)
+                    lab.setPixmap = _sp
+                    lab._mh_limw = True
+            except Exception:
+                pass
+        if hit:
+            try:
+                if not globals().get("_MH_LIVE_DONE"):
+                    globals()["_MH_LIVE_DONE"] = 1
+                    _log("live limit on >>> %d window(s) maxw=%d minms=%d"
+                         % (hit, _MH_LIVE_MAXW, _MH_LIVE_MIN_MS))
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+try:
+    _T3 = globals().get("_T")
+    _tm3 = _T3.get("timer") if isinstance(_T3, dict) else None
+    if _tm3 is not None:
+        _tm3.timeout.connect(_mh_limit_live_view)
+    _mh_limit_live_view()
+except Exception:
+    pass
+
+# ==== 大屏画面控件枚举（一次性）====
+_TSV2_DONE = [False]
+
+
+def _mh_probe_live2():
+    if _TSV2_DONE[0]:
+        return
+    try:
+        from PySide6.QtWidgets import QApplication as _QV2
+    except Exception:
+        return
+    try:
+        app = _QV2.instance()
+        if app is None:
+            return
+        rows = []
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            try:
+                no = _live_dev_no(w)
+            except Exception:
+                no = "?"
+            parts = []
+            c = None
+            # 1) python 属性
+            try:
+                for k, v in list(w.__dict__.items()):
+                    tn = type(v).__name__
+                    sz = ""
+                    try:
+                        if hasattr(v, "width") and hasattr(v, "height"):
+                            sz = " %dx%d" % (v.width(), v.height())
+                    except Exception:
+                        pass
+                    pm = ""
+                    try:
+                        p = v.pixmap() if hasattr(v, "pixmap") else None
+                        if p is not None and not p.isNull():
+                            pm = " pm=%dx%d" % (p.width(), p.height())
+                    except Exception:
+                        pass
+                    parts.append("A:%s=%s%s%s" % (k, tn, sz, pm))
+            except Exception:
+                pass
+            # 2) 子控件树
+            try:
+                c = w.centralWidget()
+                if c is not None:
+
+                    def _wk(x, d=0):
+                        try:
+                            kids = x.children()
+                        except Exception:
+                            return
+                        for ch in kids:
+                            try:
+                                if not hasattr(ch, "width"):
+                                    continue
+                                pm = ""
+                                p = ch.pixmap() if hasattr(ch, "pixmap") else None
+                                if p is not None and not p.isNull():
+                                    pm = " pm=%dx%d" % (p.width(), p.height())
+                                parts.append("C%d:%s %dx%d%s" % (d, ch.__class__.__name__, ch.width(), ch.height(), pm))
+                                if d < 2:
+                                    _wk(ch, d + 1)
+                            except Exception:
+                                pass
+                    _wk(c, 0)
+            except Exception:
+                pass
+            rows.append("dev=%s cen=%s | %s" % (no, c.__class__.__name__ if c is not None else "None", " ; ".join(parts[:26])))
+            if len(rows) >= 2:
+                break
+        if rows:
+            _TSV2_DONE[0] = True
+            _log("live2 probe >>> " + " ;; ".join(rows))
+    except Exception:
+        pass
+
+
+try:
+    _T4 = globals().get("_T")
+    _tm4 = _T4.get("timer") if isinstance(_T4, dict) else None
+    if _tm4 is not None:
+        _tm4.timeout.connect(_mh_probe_live2)
+    _mh_probe_live2()
+except Exception:
+    pass
+
+# ==== 大屏拉图耗时统计 ====
+def _mh_fetch_timer_patch():
+    try:
+        from PySide6.QtWidgets import QApplication as _QVF
+    except Exception:
+        return
+    try:
+        app = _QVF.instance()
+        if app is None:
+            return
+        import time as _tf
+        for w in app.allWidgets():
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+            if getattr(w, "_mh_ftw", False):
+                continue
+            f = getattr(w, "fetch", None)
+            if f is None or not callable(f):
+                continue
+            try:
+                w._mh_ftw = True
+                _orig_f = f
+
+                def _wrap(*a, _f=_orig_f, _w=w, **k):
+                    _t0 = _tf.time()
+                    try:
+                        return _f(*a, **k)
+                    finally:
+                        try:
+                            _dt = (_tf.time() - _t0) * 1000.0
+                            _n = getattr(_w, "_mh_ftn", 0) + 1
+                            _w._mh_ftn = _n
+                            if _n <= 12 or (_n % 40) == 0:
+                                _log("fetch ms=%.0f n=%d" % (_dt, _n))
+                        except Exception:
+                            pass
+                w.fetch = _wrap
+                _log("fetch probe hooked")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+try:
+    _T5 = globals().get("_T")
+    _tm5 = _T5.get("timer") if isinstance(_T5, dict) else None
+    if _tm5 is not None:
+        _tm5.timeout.connect(_mh_fetch_timer_patch)
+    _mh_fetch_timer_patch()
+except Exception:
+    pass
+
+
+# ============ 小屏磁贴「角色总数」扫描减负 ============
+# 原逻辑每 2 秒遍历全部磁贴：每个都 adjustSize/show/raise/findChild/写日志，
+# 130 台时主线程每 2 秒卡 300~600ms（滑动/开大屏都卡）。这里改成：
+# 8 秒一次，只对数量或可见状态真的变化的磁贴调用原绘制函数，其余直接跳过。
+def _mh_role_fast_patch():
+    try:
+        import sys as _s, time as _t
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+        _target = None
+        _rt = None
+        for _mn, _mod in list(_s.modules.items()):
+            try:
+                _d = getattr(_mod, "__dict__", None)
+                if isinstance(_d, dict) and isinstance(_d.get("_ROLE_TILE"), dict):
+                    _r = _d.get("_ROLE_TILE")
+                    if _r.get("timer") is not None:
+                        _target, _rt = _mod, _r
+                        break
+            except Exception:
+                continue
+        if _rt is None or _target is None:
+            _log("role fast patch: _ROLE_TILE not found")
+            return
+        _tm = _rt.get("timer")
+        if _tm is None or getattr(_tm, "_mh_role_fast", False):
+            return
+        try:
+            _tm.timeout.disconnect()
+        except Exception:
+            pass
+        _one = getattr(_target, "_role_tile_one", None)
+        _utr = _s.modules.get("ui_tweak")
+        if _one is None or _utr is None:
+            return
+
+        def _fast_scan():
+            try:
+                _mp = _utr._role_total_refresh()
+                _show = _utr._role_show_enabled()
+                _tiles = list(_rt.get("tiles") or [])
+                _alive = []
+                _changed = 0
+                for _tile in _tiles:
+                    try:
+                        _w = int(_tile.width())
+                        _alive.append(_tile)
+                    except Exception:
+                        continue
+                    try:
+                        _lb = getattr(_tile, "_role_total_lb", None)
+                        if _lb is None:
+                            continue
+                        if not _show:
+                            if _lb.isVisible():
+                                _lb.hide()
+                            continue
+                        _dev = _utr._live_dev_no(_tile)
+                        _n = int(_mp.get(_utr._bind_match_key(_dev), 0) or 0)
+                        _txt = "%d个角色" % _n
+                        if _lb.text() != _txt or not _lb.isVisible():
+                            _one(_tile)
+                            _changed += 1
+                    except Exception:
+                        continue
+                if _alive:
+                    _rt["tiles"] = _alive[-400:]
+                if _changed:
+                    _log("role fast scan updated=%d" % _changed)
+            except Exception as _e:
+                try:
+                    _log("role fast scan err %r" % (_e,))
+                except Exception:
+                    pass
+
+        _tm.timeout.connect(_fast_scan)
+        _tm.setInterval(8000)
+        _tm.start()
+        _tm._mh_role_fast = True
+        _log("role fast patch installed (timer 8s, changed-only)")
+    except Exception as _e:
+        try:
+            _log("role fast patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_role_fast_patch()
+    _T6 = globals().get("_T")
+    _tm6 = _T6.get("timer") if isinstance(_T6, dict) else None
+    if _tm6 is not None:
+        _tm6.timeout.connect(_mh_role_fast_patch)
+except Exception:
+    pass
+
+
+# ============ 主线程减负：摘掉每 400ms 的全控件树扫描 ============
+def _mh_perf_fix():
+    try:
+        import sys as _spf, time as _tpf, math as _mpf
+        from PySide6.QtWidgets import QApplication as _Qpf
+        _u = _spf.modules.get("ui_tweak")
+        _Tt = globals().get("_T")
+        _tmo = _Tt.get("timer") if isinstance(_Tt, dict) else None
+        if _tmo is None or getattr(_tmo, "_mh_perf_fixed", False):
+            return
+        try:
+            _tmo.timeout.disconnect()
+        except Exception:
+            pass
+        _dct = _u.__dict__ if _u is not None else globals()
+        for _m in (globals(), _dct):
+            for _k in ("_mh_fetch_timer_patch", "_mh_probe_live_view", "_mh_probe_live2", "_mh_limit_live_view"):
+                try:
+                    _m[_k] = lambda *a, **k: None
+                except Exception:
+                    pass
+        try:
+            _dct["_TSV_DONE"][0] = True
+            _dct["_TSV2_DONE"][0] = True
+        except Exception:
+            pass
+
+        def _nav_fast():
+            try:
+                app = _Qpf.instance()
+                if app is None:
+                    return
+                for w in app.topLevelWidgets():
+                    if w.__class__.__name__ != "LiveWindow":
+                        continue
+                    lock = getattr(w, "b_lock", None)
+                    if lock is None:
+                        continue
+                    prev = getattr(w, "b_prev", None)
+                    nxt = getattr(w, "b_next", None)
+                    if prev is None or nxt is None:
+                        continue
+                    side = getattr(w, "_side", None) or lock.parentWidget()
+                    if side is None:
+                        continue
+                    g = lock.geometry()
+                    h = g.height() if g.height() > 10 else 28
+                    y = g.y()
+                    wd = 24
+                    for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                           (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                        try:
+                            if b.parentWidget() is not side:
+                                b.setParent(side)
+                            if b.width() != wd or b.height() != h:
+                                b.setFixedSize(wd, h)
+                            if b.text() != txt:
+                                b.setText(txt)
+                            cur = b.geometry()
+                            if cur.x() != x or cur.y() != y:
+                                b.setGeometry(x, y, wd, h)
+                            if b.isHidden():
+                                b.show()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        _st = {"n": 0}
+
+        def _tick():
+            try:
+                _st["n"] += 1
+                n = _st["n"]
+                if _u is not None:
+                    try:
+                        _u._scan()
+                    except Exception:
+                        pass
+                if n % 3 == 1:
+                    _nav_fast()
+                if n % 12 == 1 and _u is not None:
+                    for _fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                        try:
+                            f = getattr(_u, _fn, None)
+                            if callable(f):
+                                f()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        _tmo.setInterval(900)
+        _tmo.timeout.connect(_tick)
+        _tmo.start()
+        _tmo._mh_perf_fixed = True
+        _log("perf fix installed: timer 900ms, drop allWidgets probes")
+    except Exception as _e:
+        try:
+            _log("perf fix err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_perf_fix()
+except Exception:
+    pass
+
+
+# ============ 彻底移除小屏磁贴「角色总数」浮层 ============
+def _mh_remove_role_overlay():
+    try:
+        import sys as _sro
+        from PySide6.QtWidgets import QApplication as _Qro
+        _u = _sro.modules.get("ui_tweak")
+        _target = None
+        _rt = None
+        for _mn, _mod in list(_sro.modules.items()):
+            try:
+                _d = getattr(_mod, "__dict__", None)
+                if isinstance(_d, dict) and isinstance(_d.get("_ROLE_TILE"), dict):
+                    _target, _rt = _mod, _d["_ROLE_TILE"]
+                    break
+            except Exception:
+                continue
+        if _target is None:
+            _log("remove role overlay: module not found")
+            return
+
+        def _clean_tile(tile):
+            try:
+                lb = getattr(tile, "_role_total_lb", None)
+                if lb is not None:
+                    try:
+                        lb.hide()
+                        lb.setParent(None)
+                        lb.deleteLater()
+                    except Exception:
+                        pass
+                    try:
+                        tile._role_total_lb = None
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        _tm = _rt.get("timer")
+        if _tm is not None:
+            try:
+                _tm.stop()
+                _tm.timeout.disconnect()
+            except Exception:
+                pass
+            try:
+                _tm.deleteLater()
+            except Exception:
+                pass
+        _rt["timer"] = None
+        _rt["removed"] = True
+        for _tile in list(_rt.get("tiles") or []):
+            _clean_tile(_tile)
+        _rt["tiles"] = []
+        # 以后 style patch 再调也只会清理，不再创建
+        _target.__dict__["_role_tile_one"] = lambda tile=None: _clean_tile(tile)
+        _target.__dict__["_role_tile_boot"] = lambda: None
+        _target.__dict__["_role_tile_scan"] = lambda: None
+        _target.__dict__["_role_tile_lb"] = lambda tile=None: None
+        try:
+            _orig_cb = _target.__dict__.get("_orig_open_settings2")
+            _dc = _target.__dict__.get("dc")
+            if _orig_cb is not None and _dc is not None:
+                _dc.MainWindow.open_settings = _orig_cb
+        except Exception:
+            pass
+        # 扫一次现存控件，把已有浮层删干净
+        app = _Qro.instance()
+        if app is not None:
+            try:
+                for _w in app.allWidgets():
+                    try:
+                        if _w.objectName() == "tileRoleTotal":
+                            _w.hide()
+                            _w.setParent(None)
+                            _w.deleteLater()
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        try:
+            _u._log("role overlay removed: timer stopped, labels deleted")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            _log("remove role overlay err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_remove_role_overlay()
+    _T7 = globals().get("_T")
+    _tm7 = _T7.get("timer") if isinstance(_T7, dict) else None
+    if _tm7 is not None:
+        _tm7.timeout.connect(_mh_remove_role_overlay)
+except Exception:
+    pass
+
+
+# ============ 主线程安全生效：云端热载入在后台线程，QTimer 必须回到 GUI 线程启动 ============
+def _mh_ui_mainthread_fix():
+    try:
+        import sys as _smt
+        from PySide6.QtCore import QObject as _QOmt, Signal as _SIGmt, Slot as _SLmt, Qt as _Qtm
+        from PySide6.QtWidgets import QApplication as _QAmt
+        app = _QAmt.instance()
+        if app is None:
+            return
+        _u = _smt.modules.get("ui_tweak")
+
+        def _apply():
+            try:
+                if _u is None:
+                    return
+                _T = _u.__dict__.get("_T") or globals().get("_T") or {}
+                t = _T.get("timer")
+                if t is not None and not getattr(t, "_mh_gui_fixed", False):
+                    try:
+                        t.timeout.disconnect()
+                    except Exception:
+                        pass
+                    st = {"n": [0]}
+
+                    def _tick():
+                        try:
+                            st["n"][0] += 1
+                            n = st["n"][0]
+                            try:
+                                _u._scan()
+                            except Exception:
+                                pass
+                            if n % 3 == 1:
+                                try:
+                                    # 新开的 LiveWindow 立即补侧栏按钮（只遍历顶层窗口，不做 allWidgets）
+                                    for w in app.topLevelWidgets():
+                                        if w.__class__.__name__ == "LiveWindow" and not getattr(w, "_mh_side_ready", False):
+                                            w._mh_side_ready = False
+                                            w._mh_side_dirty = True
+                                    _scan_new_live_windows()
+                                except Exception:
+                                    pass
+                            if n % 12 == 1:
+                                for fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                                    try:
+                                        f = getattr(_u, fn, None)
+                                        if callable(f):
+                                            f()
+                                    except Exception:
+                                        pass
+                        except Exception:
+                            pass
+
+                    def _scan_new_live_windows():
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                if getattr(w, "_mh_side_dirty", False) or not getattr(w, "_mh_side_ready", False):
+                                    b = getattr(w, "b_rot", None)
+                                    if b is not None:
+                                        _u._patch_rot_button(w)
+                                        w._mh_side_ready = True
+                                        w._mh_side_dirty = False
+                                    else:
+                                        w._mh_side_dirty = True
+                            except Exception:
+                                pass
+
+                    t.setInterval(800)
+                    t.timeout.connect(_tick)
+                    t.start()
+                    t._mh_gui_fixed = True
+                    t._mh_perf_fixed = True
+                    try:
+                        _u._log("ui timer restarted in GUI thread 800ms")
+                    except Exception:
+                        pass
+                    try:
+                        _mh_remove_role_overlay()
+                    except Exception:
+                        pass
+                    try:
+                        _scan_new_live_windows()
+                    except Exception:
+                        pass
+            except Exception as _e:
+                try:
+                    _u._log("ui mainthread apply err %r" % (_e,))
+                except Exception:
+                    pass
+
+        class _Bridge(_QOmt):
+            sig = _SIGmt()
+
+            def __init__(self, fn):
+                super().__init__()
+                self._fn = fn
+                self.sig.connect(self._go)
+
+            @_SLmt()
+            def _go(self):
+                try:
+                    self._fn()
+                except Exception:
+                    pass
+
+        br = _Bridge(_apply)
+        br.moveToThread(app.thread())
+        try:
+            _u.__dict__["_mh_ui_bridge"] = br
+        except Exception:
+            globals()["_mh_ui_bridge"] = br
+        br.sig.emit()
+    except Exception as _e:
+        try:
+            import sys as _s2
+            _u2 = _s2.modules.get("ui_tweak")
+            if _u2 is not None:
+                _u2._log("ui mainthread bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_ui_mainthread_fix()
+except Exception:
+    pass
+
+
+# ============ 强制恢复侧栏按钮并在 GUI 线程重启巡检 ============
+def _mh_sidebar_restore():
+    try:
+        import sys as _ssr, threading as _thsr
+        from PySide6.QtCore import QObject as _QOsr, Slot as _SLsr, Qt as _Qtsr, QMetaObject as _QMsr
+        from PySide6.QtWidgets import QApplication as _QAsr
+        app = _QAsr.instance()
+        if app is None:
+            return
+        _u = _ssr.modules.get("ui_tweak")
+
+        class _B(_QOsr):
+            @_SLsr()
+            def run(self):
+                try:
+                    _u._log("sidebar restore in gui thread=%s" % _thsr.get_ident())
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            b = getattr(w, "b_rot", None)
+                            if b is not None:
+                                _u._patch_rot_button(w)
+                                w._mh_side_ready = True
+                                w._mh_side_dirty = False
+                                n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar restored n=%d" % n)
+                    _T = _u.__dict__.get("_T") or {}
+                    t = _T.get("timer")
+                    if t is not None:
+                        try:
+                            t.timeout.disconnect()
+                        except Exception:
+                            pass
+                        cnt = [0]
+
+                        def _tick():
+                            try:
+                                cnt[0] += 1
+                                try:
+                                    _u._scan()
+                                except Exception:
+                                    pass
+                                if cnt[0] % 2 == 1:
+                                    for w in app.topLevelWidgets():
+                                        if w.__class__.__name__ != "LiveWindow":
+                                            continue
+                                        try:
+                                            if getattr(w, "_mh_side_dirty", False) or not getattr(w, "_mh_side_ready", False):
+                                                bb = getattr(w, "b_rot", None)
+                                                if bb is not None:
+                                                    _u._patch_rot_button(w)
+                                                    w._mh_side_ready = True
+                                                    w._mh_side_dirty = False
+                                        except Exception:
+                                            pass
+                                if cnt[0] % 10 == 1:
+                                    for fn in ("_mh_rawdir_install", "_mh_pull_lamp_install", "_mh_fix_side_stack"):
+                                        try:
+                                            f = getattr(_u, fn, None)
+                                            if callable(f):
+                                                f()
+                                        except Exception:
+                                            pass
+                            except Exception:
+                                pass
+
+                        t.setInterval(700)
+                        t.timeout.connect(_tick)
+                        t.start()
+                        t._mh_gui_fixed = True
+                        t._mh_perf_fixed = True
+                        _u._log("timer running in gui thread=%s active=%s" % (_thsr.get_ident(), t.isActive()))
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar restore err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _B()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_bridge"] = b
+        _QMsr.invokeMethod(b, "run", _Qtsr.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s3
+            _s3.modules["ui_tweak"]._log("sidebar bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_restore()
+    try:
+        _mh_remove_role_overlay()
+    except Exception:
+        pass
+except Exception:
+    pass
+
+
+# ============ 恢复侧栏「上一台 / 下一台」箭头（GUI 线程，轻量遍历顶层窗口） ============
+def _mh_nav_arrows_fix():
+    try:
+        import sys as _sna
+        from PySide6.QtCore import QObject as _QOna, Slot as _SLna, Qt as _Qtna, QMetaObject as _QMna, QTimer as _QTna
+        from PySide6.QtWidgets import QApplication as _QAa
+        app = _QAa.instance()
+        if app is None:
+            return
+        _u = _sna.modules.get("ui_tweak")
+
+        class _BN(_QOna):
+            @_SLna()
+            def run(self):
+                try:
+                    _u._log("nav arrows fix in gui thread")
+
+                    def _apply_nav():
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            lock = getattr(w, "b_lock", None)
+                            if lock is None:
+                                continue
+                            prev = getattr(w, "b_prev", None)
+                            nxt = getattr(w, "b_next", None)
+                            if prev is None or nxt is None:
+                                continue
+                            side = getattr(w, "_side", None) or lock.parentWidget()
+                            if side is None:
+                                continue
+                            try:
+                                lay = side.layout()
+                                if lay is not None:
+                                    for b in (prev, nxt):
+                                        if lay.indexOf(b) >= 0:
+                                            lay.removeWidget(b)
+                            except Exception:
+                                pass
+                            g = lock.geometry()
+                            h = g.height() if g.height() > 10 else 28
+                            y = g.y()
+                            wd = 24
+                            for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                                   (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                                try:
+                                    if b.parentWidget() is not side:
+                                        b.setParent(side)
+                                    if b.width() != wd or b.height() != h:
+                                        b.setFixedSize(wd, h)
+                                    if b.text() != txt:
+                                        b.setText(txt)
+                                    if b.toolTip() != tip:
+                                        b.setToolTip(tip)
+                                    cur = b.geometry()
+                                    if cur.x() != x or cur.y() != y:
+                                        b.setGeometry(x, y, wd, h)
+                                    if b.isHidden():
+                                        b.show()
+                                    b.raise_()
+                                except Exception:
+                                    pass
+                            n += 1
+                        return n
+
+                    try:
+                        cnt = _apply_nav()
+                        _u._log("nav arrows applied n=%d" % cnt)
+                    except Exception as _e:
+                        _u._log("nav arrows apply err %r" % (_e,))
+                    if getattr(self, "_nt", None) is None:
+                        nt = _QTna(app)
+                        nt.setInterval(1200)
+                        nt.timeout.connect(lambda: _apply_nav())
+                        nt.start()
+                        self._nt = nt
+                        _u.__dict__["_mh_nav_timer"] = nt
+                except Exception as _e:
+                    try:
+                        _u._log("nav arrows run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bn = _BN()
+        bn.moveToThread(app.thread())
+        _u.__dict__["_mh_nav_bridge"] = bn
+        _QMna.invokeMethod(bn, "run", _Qtna.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s4
+            _s4.modules["ui_tweak"]._log("nav arrows bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_nav_arrows_fix()
+except Exception:
+    pass
+
+
+# ============ 去掉大屏「已上传并安装」成功弹窗 + 缩略图刷新提速 + 端口检测不卡主线程 ============
+def _mh_popup_and_perf():
+    try:
+        import sys as _spp, json as _jpp, threading as _tjpp, socket as _skpp, time as _tpp
+        # 1) 大屏上传成功弹窗静默
+        for _mn, _mod in list(_spp.modules.items()):
+            try:
+                _cls = getattr(_mod, "LiveWindow", None)
+                if _cls is None or not hasattr(_cls, "_up_ok"):
+                    continue
+                if getattr(_cls, "_mh_up_quiet", False):
+                    continue
+                _orig_up = _cls._up_ok
+
+                def _up_quiet(self, txt, _o=_orig_up):
+                    try:
+                        j = _jpp.loads(txt)
+                        if isinstance(j, dict) and j.get("open_ok"):
+                            b = getattr(self, "b_up", None)
+                            if b is not None:
+                                b.setEnabled(True)
+                                b.setText("⤒")
+                            return
+                    except Exception:
+                        pass
+                    return _o(self, txt)
+
+                _cls._up_ok = _up_quiet
+                _cls._mh_up_quiet = True
+            except Exception:
+                continue
+        # 2) 小屏缩略图刷新率提高
+        for _mn, _mod in list(_spp.modules.items()):
+            try:
+                _mw = getattr(_mod, "MainWindow", None)
+                if _mw is None or not hasattr(_mw, "RATE"):
+                    continue
+                try:
+                    _mw.RATE = max(int(getattr(_mw, "RATE", 0) or 0), 260)
+                except Exception:
+                    pass
+                try:
+                    _mw.MAX_PAR = max(int(getattr(_mw, "MAX_PAR", 0) or 0), 14)
+                except Exception:
+                    pass
+                _pool = getattr(_mod, "POOL", None)
+                if _pool is not None:
+                    try:
+                        _pool.setMaxThreadCount(14)
+                    except Exception:
+                        pass
+            except Exception:
+                continue
+        # 3) 19520/19530 端口检测改后台缓存，不在 GUI 线程阻塞 connect
+        try:
+            if not getattr(_skpp, "_mh_port_cache_patch", False):
+                _real_cc = _skpp.create_connection
+                _cache = {19520: True, 19530: True}
+                _lockp = _tjpp.Lock()
+
+                class _Dummy:
+                    def close(self):
+                        pass
+
+                def _bg_ports():
+                    while True:
+                        for _p in (19520, 19530):
+                            try:
+                                _s = _real_cc(("127.0.0.1", _p), 0.3)
+                                _s.close()
+                                _ok = True
+                            except Exception:
+                                _ok = False
+                            with _lockp:
+                                _cache[_p] = _ok
+                        _tpp.sleep(3.0)
+
+                _tjpp.Thread(target=_bg_ports, daemon=True, name="mh_port_cache").start()
+
+                def _cc_fast(addr, timeout=None, source_address=None, *a, **k):
+                    try:
+                        if isinstance(addr, tuple) and len(addr) >= 2 and str(addr[0]) == "127.0.0.1" and int(addr[1]) in (19520, 19530) and timeout == 0.5:
+                            with _lockp:
+                                _ok = _cache.get(int(addr[1]), False)
+                            if _ok:
+                                return _Dummy()
+                            raise ConnectionRefusedError("port closed (cached)")
+                    except ConnectionRefusedError:
+                        raise
+                    except Exception:
+                        pass
+                    return _real_cc(addr, timeout, source_address, *a, **k)
+
+                _skpp.create_connection = _cc_fast
+                _skpp._mh_port_cache_patch = True
+        except Exception:
+            pass
+        try:
+            import sys as _s5
+            _s5.modules["ui_tweak"]._log("popup quiet + tile rate raised + port check cached")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s6
+            _s6.modules["ui_tweak"]._log("popup/perf fix err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_popup_and_perf()
+except Exception:
+    pass
+
+
+# ============ 打开大屏去卡顿：show 时不再同步跑全量 _scan，改为合并延迟执行 ============
+def _mh_open_debounce_fix():
+    try:
+        import sys as _sod
+        from PySide6.QtCore import QObject as _QOod, Slot as _SLod, Qt as _Qtod, QMetaObject as _QMod, QTimer as _QTod
+        from PySide6.QtWidgets import QApplication as _QAod
+        app = _QAod.instance()
+        if app is None:
+            return
+        _u = _sod.modules.get("ui_tweak")
+
+        class _BO(_QOod):
+            @_SLod()
+            def run(self):
+                try:
+                    if _u is None or getattr(_u, "_mh_scan_debounced", False):
+                        return
+                    orig = _u.__dict__.get("_scan")
+                    if not callable(orig):
+                        return
+                    st = {"pending": False}
+
+                    def _scan_later():
+                        if st["pending"]:
+                            return
+                        st["pending"] = True
+
+                        def _do():
+                            st["pending"] = False
+                            try:
+                                orig()
+                            except Exception:
+                                pass
+
+                        try:
+                            _QTod.singleShot(180, _do)
+                        except Exception:
+                            _do()
+
+                    _u.__dict__["_scan"] = _scan_later
+                    _u._mh_scan_debounced = True
+                    try:
+                        _T = _u.__dict__.get("_T") or {}
+                        t = _T.get("timer")
+                        if t is not None:
+                            t.setInterval(1000)
+                    except Exception:
+                        pass
+                    try:
+                        _u._log("open debounce installed: scan deferred 180ms, timer 1000ms")
+                    except Exception:
+                        pass
+                except Exception as _e:
+                    try:
+                        _u._log("open debounce err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bo = _BO()
+        bo.moveToThread(app.thread())
+        _u.__dict__["_mh_open_bridge"] = bo
+        _QMod.invokeMethod(bo, "run", _Qtod.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s7
+            _s7.modules["ui_tweak"]._log("open debounce bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_open_debounce_fix()
+except Exception:
+    pass
+
+
+# ============ 回退：恢复小屏原有刷新/并发，避免抢大屏解码资源 ============
+def _mh_revert_rate():
+    try:
+        import sys as _srr
+        _u = _srr.modules.get("ui_tweak")
+        for _mn, _mod in list(_srr.modules.items()):
+            try:
+                _mw = getattr(_mod, "MainWindow", None)
+                if _mw is None or not hasattr(_mw, "RATE"):
+                    continue
+                try:
+                    _mw.RATE = 120
+                except Exception:
+                    pass
+                try:
+                    _mw.MAX_PAR = 10
+                except Exception:
+                    pass
+                _pool = getattr(_mod, "POOL", None)
+                if _pool is not None:
+                    try:
+                        _pool.setMaxThreadCount(10)
+                    except Exception:
+                        pass
+            except Exception:
+                continue
+        try:
+            _u._log("rate reverted 120/10, pool 10")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s8
+            _s8.modules["ui_tweak"]._log("revert rate err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_revert_rate()
+except Exception:
+    pass
+
+
+# ============ 进一步降低大屏卡顿：全量扫描限频，新窗口补按钮仍走轻量巡检 ============
+def _mh_scan_throttle_install():
+    try:
+        import sys as _sst, time as _tst
+        _u = _sst.modules.get("ui_tweak")
+        if _u is None or getattr(_u, "_mh_scan_throttle", False):
+            return
+        prev = _u.__dict__.get("_scan")
+        if not callable(prev):
+            return
+        st = {"last": 0.0}
+
+        def _scan_slow():
+            now = _tst.time()
+            if now - st["last"] < 2.5:
+                return
+            st["last"] = now
+            try:
+                prev()
+            except Exception:
+                pass
+
+        _u.__dict__["_scan"] = _scan_slow
+        _u._mh_scan_throttle = True
+        try:
+            _T = _u.__dict__.get("_T") or {}
+            t = _T.get("timer")
+            if t is not None:
+                t.setInterval(1000)
+        except Exception:
+            pass
+        try:
+            nt = _u.__dict__.get("_mh_nav_timer")
+            if nt is not None:
+                nt.setInterval(2500)
+        except Exception:
+            pass
+        try:
+            _u._log("scan throttle installed: full scan >=2.5s, nav 2.5s")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s9
+            _s9.modules["ui_tweak"]._log("scan throttle err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_revert_rate()
+    _mh_scan_throttle_install()
+except Exception:
+    pass
+
+
+# ============ 侧栏兜底：独立 GUI 定时器直接补 LiveWindow 侧栏按钮 ============
+def _mh_sidebar_watchdog():
+    return  # 已停用：不再反复改侧栏
+    try:
+        import sys as _swd
+        from PySide6.QtCore import QObject as _QOwd, Slot as _SLwd, Qt as _QtWD, QMetaObject as _QMwd, QTimer as _QTwd
+        from PySide6.QtWidgets import QApplication as _QAwd
+        app = _QAwd.instance()
+        if app is None:
+            return
+        _u = _swd.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BW(_QOwd):
+            @_SLwd()
+            def run(self):
+                try:
+                    def _fix_all(tag=""):
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                need = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
+                                        or getattr(w, "b_rot", None) is None or str(getattr(getattr(w, "b_rot", None), "text", lambda: "")()) != "登录")
+                                if not need:
+                                    continue
+                                w._mh_side_ready = False
+                                w._mh_side_dirty = True
+                                if getattr(w, "b_rot", None) is not None:
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar wd one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        if n or tag:
+                            try:
+                                _u._log("sidebar watchdog fixed n=%d %s" % (n, tag))
+                            except Exception:
+                                pass
+
+                    _fix_all("initial")
+                    if getattr(self, "_wt", None) is None:
+                        wt = _QTwd(app)
+                        wt.setInterval(900)
+                        wt.timeout.connect(lambda: _fix_all(""))
+                        wt.start()
+                        self._wt = wt
+                        _u.__dict__["_mh_sidebar_watchdog_timer"] = wt
+                        _u._log("sidebar watchdog timer started")
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar watchdog run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bw = _BW()
+        bw.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_wd_bridge"] = bw
+        _QMwd.invokeMethod(bw, "run", _QtWD.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s10
+            _s10.modules["ui_tweak"]._log("sidebar watchdog bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_watchdog()
+except Exception:
+    pass
+
+
+# ============ 强制补回当前可见大屏侧栏（即使属性存在但被隐藏/未布局） ============
+def _mh_sidebar_force_restore():
+    return  # 已停用：不再反复改侧栏
+    try:
+        import sys as _sfr
+        from PySide6.QtCore import QObject as _QOfr, Slot as _SLfr, Qt as _Qtf, QMetaObject as _QMfr, QTimer as _QTfr
+        from PySide6.QtWidgets import QApplication as _QAf
+        app = _QAf.instance()
+        if app is None:
+            return
+        _u = _sfr.modules.get("ui_tweak")
+
+        class _BF(_QOfr):
+            @_SLfr()
+            def run(self):
+                try:
+                    def _force(tag=""):
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                if not w.isVisible():
+                                    continue
+                                b = getattr(w, "b_rot", None)
+                                if b is None:
+                                    continue
+                                need = (not b.isVisible()) or (str(b.text()) != "登录")
+                                for attr in ("b_gold", "b_ip"):
+                                    bb = getattr(w, attr, None)
+                                    if bb is None or not bb.isVisible():
+                                        need = True
+                                if need or tag == "initial":
+                                    w._mh_side_ready = False
+                                    w._mh_side_dirty = True
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar force one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        try:
+                            _u._log("sidebar force fixed n=%d %s" % (n, tag))
+                        except Exception:
+                            pass
+
+                    _force("initial")
+                    if getattr(self, "_ft", None) is None:
+                        ft = _QTfr(app)
+                        ft.setInterval(1500)
+                        ft.timeout.connect(lambda: _force(""))
+                        ft.start()
+                        self._ft = ft
+                        _u.__dict__["_mh_sidebar_force_timer"] = ft
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar force run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bf = _BF()
+        bf.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_force_bridge"] = bf
+        _QMfr.invokeMethod(bf, "run", _Qtf.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s11
+            _s11.modules["ui_tweak"]._log("sidebar force bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_force_restore()
+except Exception:
+    pass
+
+
+# ============ 一次全量兜底：不管窗口是否在 topLevelWidgets，只要有 b_rot 就补侧栏 ============
+def _mh_sidebar_deep_restore():
+    return  # 已停用：不再反复改侧栏
+    try:
+        import sys as _sdr
+        from PySide6.QtCore import QObject as _QOdr, Slot as _SLdr, Qt as _Qtdr, QMetaObject as _QMdr, QTimer as _QTdr
+        from PySide6.QtWidgets import QApplication as _QAdr
+        app = _QAdr.instance()
+        if app is None:
+            return
+        _u = _sdr.modules.get("ui_tweak")
+
+        class _BD(_QOdr):
+            @_SLdr()
+            def run(self):
+                try:
+                    def _deep(tag=""):
+                        seen = set()
+                        n = 0
+                        try:
+                            ws = list(app.topLevelWidgets()) + list(app.allWidgets())
+                        except Exception:
+                            ws = []
+                        for w in ws:
+                            try:
+                                if id(w) in seen:
+                                    continue
+                                seen.add(id(w))
+                                if not hasattr(w, "b_rot") or getattr(w, "b_rot", None) is None:
+                                    continue
+                                if not hasattr(w, "b_gold") and not hasattr(w, "b_lock"):
+                                    continue
+                                need = tag == "initial"
+                                b = getattr(w, "b_rot", None)
+                                if b is not None and (not b.isVisible() or str(b.text()) != "登录"):
+                                    need = True
+                                for attr in ("b_gold", "b_ip"):
+                                    bb = getattr(w, attr, None)
+                                    if bb is None or not bb.isVisible():
+                                        need = True
+                                if need:
+                                    w._mh_side_ready = False
+                                    w._mh_side_dirty = True
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar deep one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        try:
+                            _u._log("sidebar deep fixed n=%d %s" % (n, tag))
+                        except Exception:
+                            pass
+
+                    _deep("initial")
+                    if getattr(self, "_dt", None) is None:
+                        dt = _QTdr(app)
+                        dt.setInterval(5000)
+                        dt.timeout.connect(lambda: _deep(""))
+                        dt.start()
+                        self._dt = dt
+                        _u.__dict__["_mh_sidebar_deep_timer"] = dt
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar deep run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bd = _BD()
+        bd.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_deep_bridge"] = bd
+        _QMdr.invokeMethod(bd, "run", _Qtdr.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s12
+            _s12.modules["ui_tweak"]._log("sidebar deep bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_deep_restore()
+except Exception:
+    pass
+
+
+# ============ 撤掉所有额外的侧栏兜底定时器，恢复只由原巡检维护 ============
+def _mh_stop_extra_sidebar_timers():
+    try:
+        import sys as _sx
+        _u = _sx.modules.get("ui_tweak")
+        names = ("_mh_sidebar_watchdog_timer", "_mh_sidebar_force_timer", "_mh_sidebar_deep_timer")
+        for nm in names:
+            try:
+                t = _u.__dict__.get(nm)
+                if t is not None:
+                    try:
+                        t.stop()
+                        t.timeout.disconnect()
+                        t.deleteLater()
+                    except Exception:
+                        pass
+                    _u.__dict__[nm] = None
+            except Exception:
+                pass
+        for nm in ("_mh_sidebar_bridge", "_mh_sidebar_wd_bridge", "_mh_sidebar_force_bridge", "_mh_sidebar_deep_bridge"):
+            try:
+                _u.__dict__[nm] = None
+            except Exception:
+                pass
+        try:
+            _u._log("extra sidebar watchdog timers stopped")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _sx2
+            _sx2.modules["ui_tweak"]._log("stop sidebar timers err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_stop_extra_sidebar_timers()
+except Exception:
+    pass
+
+
+# ============ 一次性补回侧栏按钮（不装任何定时器，不反复改） ============
+def _mh_sidebar_once():
+    try:
+        import sys as _so
+        from PySide6.QtCore import QObject as _QOo, Slot as _SLo, Qt as _Qto, QMetaObject as _QMo
+        from PySide6.QtWidgets import QApplication as _QAo
+        app = _QAo.instance()
+        if app is None:
+            return
+        _u = _so.modules.get("ui_tweak")
+
+        class _BOnce(_QOo):
+            @_SLo()
+            def run(self):
+                n = 0
+                try:
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if getattr(w, "b_rot", None) is None:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar once one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar once restored n=%d" % n)
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar once err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _BOnce()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_once_bridge"] = b
+        _QMo.invokeMethod(b, "run", _Qto.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s13
+            _s13.modules["ui_tweak"]._log("sidebar once bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_once()
+except Exception:
+    pass
+
+
+# ============ 一次性补回所有窗口（含非顶层/后台窗口）的侧栏功能按钮 ============
+def _mh_sidebar_once_all():
+    try:
+        import sys as _soa
+        from PySide6.QtCore import QObject as _QOa2, Slot as _SLa2, Qt as _Qta2, QMetaObject as _QMa2
+        from PySide6.QtWidgets import QApplication as _QAa2
+        app = _QAa2.instance()
+        if app is None:
+            return
+        _u = _soa.modules.get("ui_tweak")
+
+        class _BA(_QOa2):
+            @_SLa2()
+            def run(self):
+                n = 0
+                seen = set()
+                try:
+                    for w in list(app.topLevelWidgets()) + list(app.allWidgets()):
+                        try:
+                            if id(w) in seen:
+                                continue
+                            seen.add(id(w))
+                            if getattr(w, "b_rot", None) is None or getattr(w, "b_lock", None) is None:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar all one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar all restored n=%d" % n)
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar all err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _BA()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_all_bridge"] = b
+        _QMa2.invokeMethod(b, "run", _Qta2.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s14
+            _s14.modules["ui_tweak"]._log("sidebar all bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_once_all()
+except Exception:
+    pass
+
+
+# ============ 新开大屏才补一次侧栏（已补过的不动） ============
+def _mh_sidebar_new_only():
+    try:
+        import sys as _sn
+        from PySide6.QtCore import QObject as _QOn, Slot as _SLn, Qt as _Qtn, QMetaObject as _QMn, QTimer as _QTn
+        from PySide6.QtWidgets import QApplication as _QAn
+        app = _QAn.instance()
+        if app is None:
+            return
+        _u = _sn.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BN2(_QOn):
+            @_SLn()
+            def run(self):
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            b = getattr(w, "b_rot", None)
+                            if b is None:
+                                continue
+                            missing = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
+                                       or str(b.text()) != "登录")
+                            if not missing:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            try:
+                                _u._log("sidebar new fixed dev=%s" % _u._live_dev_no(w))
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+
+                _chk()
+                if getattr(self, "_nt2", None) is None:
+                    t = _QTn(app)
+                    t.setInterval(1200)
+                    t.timeout.connect(_chk)
+                    t.start()
+                    self._nt2 = t
+                    _u.__dict__["_mh_sidebar_new_timer"] = t
+                    _u._log("sidebar new-window fix timer started")
+
+        bn = _BN2()
+        bn.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new_bridge"] = bn
+        _QMn.invokeMethod(bn, "run", _Qtn.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s15
+            _s15.modules["ui_tweak"]._log("sidebar new bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_only()
+except Exception:
+    pass
+
+
+# ============ 停止重复补丁，只给真正新开的窗口补一次 ============
+def _mh_sidebar_new_fix2():
+    try:
+        import sys as _sx
+        from PySide6.QtCore import QObject as _QOx, Slot as _SLx, Qt as _Qtx, QMetaObject as _QMx, QTimer as _QTx
+        from PySide6.QtWidgets import QApplication as _QAx
+        app = _QAx.instance()
+        if app is None:
+            return
+        _u = _sx.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BX(_QOx):
+            @_SLx()
+            def run(self):
+                for nm in ("_mh_sidebar_new_timer", "_mh_nav_timer"):
+                    t = _u.__dict__.get(nm)
+                    if t is not None:
+                        try:
+                            t.stop()
+                        except Exception:
+                            pass
+                for w in app.topLevelWidgets():
+                    if w.__class__.__name__ == "LiveWindow":
+                        try:
+                            w._mh_sidebar_new_seen = True
+                        except Exception:
+                            pass
+
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if getattr(w, "_mh_sidebar_new_seen", False):
+                                continue
+                            b = getattr(w, "b_rot", None)
+                            if b is None:
+                                continue
+                            w._mh_sidebar_new_seen = True
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            try:
+                                _u._log("sidebar new2 patched dev=%s" % (getattr(w, "dev", {}) or {}).get("no", "?"))
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+
+                _chk()
+                t2 = _QTx(app)
+                t2.setInterval(900)
+                t2.timeout.connect(_chk)
+                t2.start()
+                _u.__dict__["_mh_sidebar_new2_timer"] = t2
+                _u._log("sidebar new2 timer started")
+
+        bx = _BX()
+        bx.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new2_bridge"] = bx
+        _QMx.invokeMethod(bx, "run", _Qtx.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s16
+            _s16.modules["ui_tweak"]._log("sidebar new2 bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_fix2()
+except Exception:
+    pass
+
+
+# ============ 补回侧栏「号」「IP」按钮（只补缺失，不重建已有） ============
+def _mh_ensure_coin_ip(w, _u):
+    from PySide6.QtCore import Qt as _Qtci
+    from PySide6.QtGui import QIcon as _QIci
+    from PySide6.QtWidgets import QPushButton as _QPci
+    btn = getattr(w, "b_home", None)
+    if btn is None:
+        return 0
+    CSZ = _u.SIZE - 4
+    side = getattr(w, "_side", None) or btn.parentWidget() or w
+    made = 0
+    cb = getattr(w, "b_gold", None)
+    if not isinstance(cb, _QPci):
+        cb = _QPci(side)
+        cb.setObjectName("b_gold")
+        cb.setCursor(_Qtci.PointingHandCursor)
+        cb.setFixedSize(CSZ, CSZ)
+        cb.setToolTip("打开这台设备的绑定数据")
+        cb.clicked.connect(lambda _=False, ww=w: _u._open_bind_for(ww))
+        lay = side.layout() if side is not None else None
+        if lay is not None:
+            idx = lay.indexOf(btn)
+            if idx >= 0:
+                lay.insertWidget(idx + 1, cb, 0, _Qtci.AlignHCenter)
+            else:
+                lay.addWidget(cb, 0, _Qtci.AlignHCenter)
+        w.b_gold = cb
+        cb.setText("号")
+        _u._smooth_paint_btn(cb, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
+        cb.show(); cb.raise_()
+        made += 1
+        _u._log("coin added dev=%s" % _u._live_dev_no(w))
+    ib = getattr(w, "b_ip", None)
+    if not isinstance(ib, _QPci):
+        ib = _QPci("IP", side)
+        ib.setObjectName("b_ip")
+        ib.setCursor(_Qtci.PointingHandCursor)
+        ib.setFixedSize(CSZ, CSZ)
+        ib.setToolTip("打开该窗口对应线路的小卡片（线路名 / 启用断开 / 改IP）")
+        ib.clicked.connect(lambda _=False, ww=w, bb=ib: _u._live_ip_clicked(ww, bb))
+        lay = side.layout() if side is not None else None
+        if lay is not None:
+            idx = lay.indexOf(cb)
+            if idx >= 0:
+                lay.insertWidget(idx + 1, ib, 0, _Qtci.AlignHCenter)
+            else:
+                lay.addWidget(ib, 0, _Qtci.AlignHCenter)
+        w.b_ip = ib
+        _u._smooth_paint_btn(ib, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
+        ib.show(); ib.raise_()
+        made += 1
+        _u._log("ip button added dev=%s" % _u._live_dev_no(w))
+    return made
+
+
+def _mh_sidebar_new_fix3():
+    try:
+        import sys as _sy
+        from PySide6.QtCore import QObject as _QOy, Slot as _SLy, Qt as _Qty, QMetaObject as _QMy, QTimer as _QTy
+        from PySide6.QtWidgets import QApplication as _QAy
+        app = _QAy.instance()
+        _u = _sy.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BY(_QOy):
+            @_SLy()
+            def run(self):
+                old = _u.__dict__.get("_mh_sidebar_new2_timer")
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:
+                        pass
+
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if not getattr(w, "_mh_sidebar_new_seen", False):
+                                b = getattr(w, "b_rot", None)
+                                if b is None:
+                                    continue
+                                w._mh_sidebar_new_seen = True
+                                w._mh_side_ready = False
+                                w._mh_side_dirty = True
+                                _u._patch_rot_button(w)
+                                w._mh_side_ready = True
+                                w._mh_side_dirty = False
+                            _mh_ensure_coin_ip(w, _u)
+                        except Exception as _e2:
+                            try:
+                                _u._log("sidebar new3 one err %r" % (_e2,))
+                            except Exception:
+                                pass
+
+                _chk()
+                t3 = _QTy(app)
+                t3.setInterval(1200)
+                t3.timeout.connect(_chk)
+                t3.start()
+                _u.__dict__["_mh_sidebar_new3_timer"] = t3
+                _u._log("sidebar new3 timer started")
+
+        by = _BY()
+        by.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new3_bridge"] = by
+        _QMy.invokeMethod(by, "run", _Qty.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s17
+            _s17.modules["ui_tweak"]._log("sidebar new3 bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_fix3()
+except Exception:
+    pass
+
+
+# ============ 重新挂上「上一台 / 下一台」箭头（放在所有停定时器补丁之后） ============
+try:
+    _mh_nav_arrows_fix()
+except Exception:
+    pass
+
+
+# ============ 上一台/下一台箭头：常驻轻量重排（放在最后，不被前面的停表影响） ============
+def _mh_nav_fix_final():
+    try:
+        import sys as _sz
+        from PySide6.QtCore import QObject as _QOz, Slot as _SLz, Qt as _Qtz, QMetaObject as _QMz, QTimer as _QTz
+        from PySide6.QtWidgets import QApplication as _QAz
+        app = _QAz.instance()
+        _u = _sz.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BZ(_QOz):
+            @_SLz()
+            def run(self):
+                old = _u.__dict__.get("_mh_nav2_timer")
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:
+                        pass
+
+                def _place():
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        lock = getattr(w, "b_lock", None)
+                        if lock is None:
+                            continue
+                        prev = getattr(w, "b_prev", None)
+                        nxt = getattr(w, "b_next", None)
+                        if prev is None or nxt is None:
+                            continue
+                        side = getattr(w, "_side", None) or lock.parentWidget()
+                        if side is None:
+                            continue
+                        try:
+                            lay = side.layout()
+                            if lay is not None:
+                                for b in (prev, nxt):
+                                    if lay.indexOf(b) >= 0:
+                                        lay.removeWidget(b)
+                        except Exception:
+                            pass
+                        g = lock.geometry()
+                        h = g.height() if g.height() > 10 else 28
+                        y = g.y()
+                        wd = 24
+                        for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                               (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                            try:
+                                if b.parentWidget() is not side:
+                                    b.setParent(side)
+                                if b.width() != wd or b.height() != h:
+                                    b.setFixedSize(wd, h)
+                                if b.text() != txt:
+                                    b.setText(txt)
+                                if b.toolTip() != tip:
+                                    b.setToolTip(tip)
+                                cur = b.geometry()
+                                if cur.x() != x or cur.y() != y:
+                                    b.setGeometry(x, y, wd, h)
+                                if b.isHidden():
+                                    b.show()
+                                b.raise_()
+                            except Exception:
+                                pass
+                        n += 1
+                    return n
+
+                c = _place()
+                t = _QTz(app)
+                t.setInterval(1500)
+                t.timeout.connect(lambda: _place())
+                t.start()
+                _u.__dict__["_mh_nav2_timer"] = t
+                _u._log("nav final timer started n=%d" % c)
+
+        bz = _BZ()
+        bz.moveToThread(app.thread())
+        _u.__dict__["_mh_nav2_bridge"] = bz
+        _QMz.invokeMethod(bz, "run", _Qtz.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s18
+            _s18.modules["ui_tweak"]._log("nav final bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_nav_fix_final()
+except Exception:
+    pass
+
+
+# ============ 主界面「批量上传」前加「批量重启」（勾选窗口弹窗） ============
+def _mh_batch_reboot_patch():
+    try:
+        import sys as _sb
+        from PySide6.QtCore import QObject as _QOb, Slot as _SLb, Qt as _Qtb, QMetaObject as _QMb, QTimer as _QTb
+        from PySide6.QtWidgets import QApplication as _QAb
+        app = _QAb.instance()
+        if app is None:
+            return
+
+        class _BB(_QOb):
+            @_SLb()
+            def run(self):
+                from PySide6.QtWidgets import (QPushButton, QDialog, QVBoxLayout, QHBoxLayout,
+                                               QCheckBox, QLabel, QScrollArea, QWidget, QMessageBox)
+                import threading as _thb, json as _jb, urllib.request as _ub
+
+                def _send_reboot(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jb.dumps({"cmd": cmd}).encode()
+                            req = _ub.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ub.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _open_dialog(mw):
+                    try:
+                        dlg = QDialog(mw)
+                        dlg.setWindowTitle("勾选重启窗口")
+                        dlg.resize(360, 520)
+                        root = QVBoxLayout(dlg)
+                        tip = QLabel("勾选要重启的窗口：")
+                        root.addWidget(tip)
+                        hb = QHBoxLayout()
+                        b_all = QPushButton("全选")
+                        b_none = QPushButton("全不选")
+                        hb.addWidget(b_all); hb.addWidget(b_none); root.addLayout(hb)
+                        sc = QScrollArea(dlg)
+                        sc.setWidgetResizable(True)
+                        box = QWidget(); vl = QVBoxLayout(box)
+                        try:
+                            devs = list(mw.filtered())
+                        except Exception:
+                            devs = []
+                        try:
+                            sel = set(mw.selected())
+                        except Exception:
+                            sel = set()
+                        checks = []
+                        for d in devs:
+                            try:
+                                k = mw.key_of(d)
+                                name = str(d.get("name") or d.get("host") or k)
+                                host = str(d.get("host") or "")
+                                lb = (name + "  " + host).strip()
+                                c = QCheckBox(lb)
+                                c._dev = d
+                                c.setChecked(k in sel)
+                                vl.addWidget(c)
+                                checks.append(c)
+                            except Exception:
+                                pass
+                        vl.addStretch(1)
+                        sc.setWidget(box)
+                        root.addWidget(sc, 1)
+                        br = QHBoxLayout()
+                        okb = QPushButton("确定重启")
+                        cancel = QPushButton("取消")
+                        br.addStretch(1); br.addWidget(okb); br.addWidget(cancel); root.addLayout(br)
+
+                        def _all():
+                            for c in checks: c.setChecked(True)
+
+                        def _none():
+                            for c in checks: c.setChecked(False)
+
+                        def _do():
+                            picked = [c._dev for c in checks if c.isChecked()]
+                            if not picked:
+                                QMessageBox.information(dlg, "批量重启", "先勾选要重启的窗口。")
+                                return
+                            dlg.accept()
+                            try:
+                                mw.notify("批量重启", "正在发送重启指令… %d 台" % len(picked))
+                            except Exception:
+                                pass
+
+                            def _work():
+                                okn = 0
+                                fails = []
+                                for d in picked:
+                                    ok, msg = _send_reboot(d)
+                                    if ok:
+                                        okn += 1
+                                    else:
+                                        fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                                txt = "批量重启完成 · 成功 %d/%d" % (okn, len(picked))
+                                if fails:
+                                    txt += "\n失败：" + "；".join(fails[:6])
+                                try:
+                                    QMetaObject.invokeMethod(mw, "_mh_batch_reboot_done", Qt.QueuedConnection,
+                                                             __import__("PySide6.QtCore", fromlist=["Q_ARG"]).Q_ARG(str, txt)) if False else None
+                                except Exception:
+                                    pass
+                                # 用 QTimer 在 GUI 线程弹通知
+                                try:
+                                    QTimer.singleShot(0, lambda: mw.notify("批量重启", txt))
+                                except Exception:
+                                    pass
+
+                            _thb.Thread(target=_work, daemon=True).start()
+
+                        b_all.clicked.connect(_all)
+                        b_none.clicked.connect(_none)
+                        okb.clicked.connect(_do)
+                        cancel.clicked.connect(dlg.reject)
+                        dlg.exec()
+                    except Exception as e:
+                        try:
+                            mw.notify("批量重启", "打开弹窗失败：%s" % e)
+                        except Exception:
+                            pass
+
+                def _inject():
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        try:
+                            if getattr(w, "_mh_batch_reboot_btn", None) is not None:
+                                continue
+                            up = None
+                            for b in w.findChildren(QPushButton):
+                                if str(b.text()).strip() == "批量上传":
+                                    up = b
+                                    break
+                            if up is None:
+                                continue
+                            btn = QPushButton("批量重启", up.parentWidget())
+                            btn.setObjectName("mh_batch_reboot")
+                            btn.setFixedHeight(32)
+                            btn.setCursor(Qt.PointingHandCursor)
+                            btn.setToolTip("勾选要重启的窗口并批量发送重启指令")
+                            lay = up.parentWidget().layout() if up.parentWidget() is not None else None
+                            if lay is not None:
+                                idx = lay.indexOf(up)
+                                if idx >= 0:
+                                    lay.insertWidget(idx, btn)
+                                else:
+                                    lay.addWidget(btn)
+                            else:
+                                btn.move(max(0, up.x() - 90), up.y())
+                                btn.show()
+                            btn.clicked.connect(lambda _=False, ww=w: _open_dialog(ww))
+                            w._mh_batch_reboot_btn = btn
+                            n += 1
+                            try:
+                                _sb.modules["ui_tweak"]._log("batch reboot button inserted")
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+                    return n
+
+                _inject()
+                t = _QTb(app)
+                t.setInterval(2500)
+                t.timeout.connect(_inject)
+                t.start()
+                _sb.modules["ui_tweak"].__dict__["_mh_batch_reboot_timer"] = t
+
+        bb = _BB()
+        bb.moveToThread(app.thread())
+        _sb.modules["ui_tweak"].__dict__["_mh_batch_reboot_bridge"] = bb
+        _QMb.invokeMethod(bb, "run", _Qtb.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s19
+            _s19.modules["ui_tweak"]._log("batch reboot bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_patch()
+except Exception:
+    pass
+
+
+# ============ 批量重启按钮注入（诊断并直接按文字包含匹配） ============
+def _mh_batch_reboot_patch2():
+    try:
+        import sys as _sc
+        from PySide6.QtCore import QObject as _QOc, Slot as _SLc, Qt as _Qtc, QMetaObject as _QMc, QTimer as _QTc
+        from PySide6.QtWidgets import QApplication as _QAc, QPushButton as _QPc
+        app = _QAc.instance()
+        _u = _sc.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BC(_QOc):
+            @_SLc()
+            def run(self):
+                txts = []
+                for w in app.topLevelWidgets():
+                    for b in w.findChildren(_QPc):
+                        t = str(b.text()).strip()
+                        if "上传" in t or "批量" in t:
+                            txts.append(w.__class__.__name__ + ":" + t)
+                _u._log("batch reboot diag " + " | ".join(txts[:20]))
+                for w in app.topLevelWidgets():
+                    if getattr(w, "_mh_batch_reboot_btn", None) is not None:
+                        continue
+                    up = None
+                    for b in w.findChildren(_QPc):
+                        if "批量上传" in str(b.text()):
+                            up = b
+                            break
+                    if up is None:
+                        continue
+                    btn = _QPc("批量重启", up.parentWidget())
+                    btn.setFixedHeight(32)
+                    btn.setCursor(_Qtc.PointingHandCursor)
+                    btn.setToolTip("勾选要重启的窗口并批量发送重启指令")
+                    par = up.parentWidget()
+                    lay = par.layout() if par is not None else None
+                    if lay is not None:
+                        idx = lay.indexOf(up)
+                        if idx >= 0:
+                            lay.insertWidget(idx, btn)
+                        else:
+                            lay.addWidget(btn)
+                    bn = getattr(w, "_mh_batch_reboot_fn", None)
+                    if bn is not None:
+                        btn.clicked.connect(lambda _=False, f=bn: f())
+                    w._mh_batch_reboot_btn = btn
+                    _u._log("batch reboot2 inserted into " + w.__class__.__name__)
+
+        bc = _BC()
+        bc.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_reboot2_bridge"] = bc
+        _QMc.invokeMethod(bc, "run", _Qtc.QueuedConnection)
+    except Exception as _e:
+        try:
+            _u._log("batch reboot2 err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_patch2()
+except Exception:
+    pass
+
+
+# ============ 批量重启按钮：清理重复项，只保留一个，并绑定勾选窗口弹窗 ============
+def _mh_batch_reboot_patch3():
+    try:
+        import sys as _sd
+        from PySide6.QtCore import QObject as _QOd, Slot as _SLd, Qt as _Qtd, QMetaObject as _QMd, QTimer as _QTd, Signal as _Sig
+        from PySide6.QtWidgets import (QApplication as _QAd, QPushButton as _QPd, QDialog as _QDd,
+                                       QVBoxLayout as _QVd, QHBoxLayout as _QHd, QCheckBox as _QCd,
+                                       QLabel as _QLd, QScrollArea as _QSd, QWidget as _QWd, QMessageBox as _QMbd)
+        app = _QAd.instance()
+        _u = _sd.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _Bridge(_QOd):
+            @_SLd()
+            def run(self):
+                import threading as _thd, json as _jd, urllib.request as _ud
+
+                class _SigBox(_QOd):
+                    sig = _Sig(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jd.dumps({"cmd": cmd}).encode()
+                            req = _ud.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ud.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _open_dialog(mw):
+                    dlg = _QDd(mw)
+                    dlg.setWindowTitle("勾选重启窗口")
+                    dlg.resize(380, 540)
+                    root = _QVd(dlg)
+                    root.addWidget(_QLd("勾选要重启的窗口："))
+                    hb = _QHd()
+                    b_all = _QPd("全选"); b_none = _QPd("全不选")
+                    hb.addWidget(b_all); hb.addWidget(b_none); root.addLayout(hb)
+                    sc = _QSd(dlg); sc.setWidgetResizable(True)
+                    box = _QWd(); vl = _QVd(box)
+                    try:
+                        devs = list(mw.filtered())
+                    except Exception:
+                        devs = []
+                    try:
+                        sel = set(mw.selected())
+                    except Exception:
+                        sel = set()
+                    checks = []
+                    for d in devs:
+                        try:
+                            k = mw.key_of(d)
+                            name = str(d.get("name") or d.get("host") or k)
+                            host = str(d.get("host") or "")
+                            c = _QCd((name + "  " + host).strip())
+                            c._dev = d
+                            c.setChecked(k in sel)
+                            vl.addWidget(c)
+                            checks.append(c)
+                        except Exception:
+                            pass
+                    vl.addStretch(1)
+                    sc.setWidget(box); root.addWidget(sc, 1)
+                    br = _QHd(); okb = _QPd("确定重启"); cancel = _QPd("取消")
+                    br.addStretch(1); br.addWidget(okb); br.addWidget(cancel); root.addLayout(br)
+                    b_all.clicked.connect(lambda: [c.setChecked(True) for c in checks])
+                    b_none.clicked.connect(lambda: [c.setChecked(False) for c in checks])
+
+                    sigbox = _SigBox()
+                    def _done(txt):
+                        try:
+                            mw.notify("批量重启", txt)
+                        except Exception:
+                            pass
+                    sigbox.sig.connect(_done)
+
+                    def _do():
+                        picked = [c._dev for c in checks if c.isChecked()]
+                        if not picked:
+                            _QMbd.information(dlg, "批量重启", "先勾选要重启的窗口。")
+                            return
+                        dlg.accept()
+                        try:
+                            mw.notify("批量重启", "正在发送重启指令… %d 台" % len(picked))
+                        except Exception:
+                            pass
+
+                        def _work():
+                            okn = 0; fails = []
+                            for d in picked:
+                                ok, msg = _send(d)
+                                if ok:
+                                    okn += 1
+                                else:
+                                    fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                            txt = "批量重启完成 · 成功 %d/%d" % (okn, len(picked))
+                            if fails:
+                                txt += "\n失败：" + "；".join(fails[:6])
+                            try:
+                                sigbox.sig.emit(txt)
+                            except Exception:
+                                pass
+
+                        _thd.Thread(target=_work, daemon=True).start()
+
+                    okb.clicked.connect(_do)
+                    cancel.clicked.connect(dlg.reject)
+                    dlg.exec()
+
+                def _inject():
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        try:
+                            up = None
+                            for b in w.findChildren(_QPd):
+                                if "批量上传" in str(b.text()):
+                                    up = b
+                                    break
+                            if up is None:
+                                continue
+                            par = up.parentWidget()
+                            lay = par.layout() if par is not None else None
+                            if lay is None:
+                                continue
+                            # 清理同一工具条里重复的批量重启
+                            for i in range(lay.count() - 1, -1, -1):
+                                it = lay.itemAt(i)
+                                wb = it.widget() if it is not None else None
+                                if isinstance(wb, _QPd) and str(wb.text()).strip() == "批量重启":
+                                    if wb is getattr(w, "_mh_batch_top_ok", None):
+                                        continue
+                                    lay.removeWidget(wb)
+                                    wb.setParent(None)
+                                    wb.deleteLater()
+                            ok = getattr(w, "_mh_batch_top_ok", None)
+                            if ok is None:
+                                ok = _QPd("批量重启", par)
+                                ok.setFixedHeight(32)
+                                ok.setCursor(_Qtd.PointingHandCursor)
+                                ok.setToolTip("勾选要重启的窗口并批量发送重启指令")
+                                ok.clicked.connect(lambda _=False, ww=w: _open_dialog(ww))
+                                w._mh_batch_top_ok = ok
+                            idx = lay.indexOf(up)
+                            if idx >= 0:
+                                lay.insertWidget(idx, ok)
+                            else:
+                                lay.addWidget(ok)
+                            ok.show()
+                            n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("batch reboot3 one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    return n
+
+                _inject()
+                oldt = _u.__dict__.get("_mh_batch_top_timer")
+                if oldt is not None:
+                    try:
+                        oldt.stop()
+                    except Exception:
+                        pass
+                t = _QTd(app)
+                t.setInterval(2000)
+                t.timeout.connect(lambda: _inject())
+                t.start()
+                _u.__dict__["_mh_batch_top_timer"] = t
+                _u._log("batch reboot3 ready")
+
+        br = _Bridge()
+        br.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_reboot3_bridge"] = br
+        _QMd.invokeMethod(br, "run", _Qtd.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s20
+            _s20.modules["ui_tweak"]._log("batch reboot3 bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_patch3()
+except Exception:
+    pass
+
+
+# ============ 批量重启按钮：不再弹窗，直接重启主界面已勾选的窗口 ============
+def _mh_batch_reboot_direct():
+    try:
+        import sys as _se
+        from PySide6.QtCore import QObject as _QOe, Slot as _SLe, Qt as _Qte, QMetaObject as _QMe, QTimer as _QTe, Signal as _Sige
+        from PySide6.QtWidgets import QApplication as _QAe, QPushButton as _QPe
+        app = _QAe.instance()
+        _u = _se.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BE(_QOe):
+            @_SLe()
+            def run(self):
+                import threading as _the, json as _je, urllib.request as _ue
+
+                class _SigBox(_QOe):
+                    sig = _Sige(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _je.dumps({"cmd": cmd}).encode()
+                            req = _ue.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ue.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _direct_reboot(mw):
+                    try:
+                        keys = set(mw.selected())
+                        devs = [d for d in mw.filtered() if mw.key_of(d) in keys]
+                    except Exception:
+                        devs = []
+                    if not devs:
+                        try:
+                            mw.notify("批量重启", "先勾选要重启的窗口。")
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
+                    except Exception:
+                        pass
+                    sb = _SigBox()
+                    def _done(txt):
+                        try:
+                            mw.notify("批量重启", txt)
+                        except Exception:
+                            pass
+                    sb.sig.connect(_done)
+
+                    def _work():
+                        okn = 0; fails = []
+                        for d in devs:
+                            ok, msg = _send(d)
+                            if ok:
+                                okn += 1
+                            else:
+                                fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                        txt = "批量重启完成 · 成功 %d/%d" % (okn, len(devs))
+                        if fails:
+                            txt += "\n失败：" + "；".join(fails[:6])
+                        try:
+                            sb.sig.emit(txt)
+                        except Exception:
+                            pass
+
+                    _the.Thread(target=_work, daemon=True).start()
+
+                def _wire():
+                    for w in app.topLevelWidgets():
+                        try:
+                            up = None
+                            for b in w.findChildren(_QPe):
+                                if "批量上传" in str(b.text()):
+                                    up = b
+                                    break
+                            if up is None:
+                                continue
+                            par = up.parentWidget()
+                            lay = par.layout() if par is not None else None
+                            if lay is None:
+                                continue
+                            # 清理重复按钮
+                            keep = getattr(w, "_mh_batch_top_ok", None)
+                            for i in range(lay.count() - 1, -1, -1):
+                                it = lay.itemAt(i)
+                                wb = it.widget() if it is not None else None
+                                if isinstance(wb, _QPe) and str(wb.text()).strip() == "批量重启" and wb is not keep:
+                                    lay.removeWidget(wb)
+                                    wb.setParent(None)
+                                    wb.deleteLater()
+                            if keep is None:
+                                keep = _QPe("批量重启", par)
+                                keep.setFixedHeight(32)
+                                keep.setCursor(_Qte.PointingHandCursor)
+                                keep.setToolTip("重启主界面已勾选的窗口")
+                                w._mh_batch_top_ok = keep
+                            try:
+                                keep.clicked.disconnect()
+                            except Exception:
+                                pass
+                            keep.clicked.connect(lambda _=False, ww=w: _direct_reboot(ww))
+                            idx = lay.indexOf(up)
+                            if idx >= 0:
+                                lay.insertWidget(idx, keep)
+                            else:
+                                lay.addWidget(keep)
+                            keep.show()
+                        except Exception:
+                            pass
+
+                _wire()
+                oldt = _u.__dict__.get("_mh_batch_direct_timer")
+                if oldt is not None:
+                    try:
+                        oldt.stop()
+                    except Exception:
+                        pass
+                t = _QTe(app)
+                t.setInterval(2000)
+                t.timeout.connect(lambda: _wire())
+                t.start()
+                _u.__dict__["_mh_batch_direct_timer"] = t
+                _u._log("batch reboot direct ready")
+
+        be = _BE()
+        be.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_direct_bridge"] = be
+        _QMe.invokeMethod(be, "run", _Qte.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s21
+            _s21.modules["ui_tweak"]._log("batch reboot direct bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_direct()
+except Exception:
+    pass
+
+
+# ============ 停掉反复重排按钮的定时器，只固定放一次 ============
+def _mh_batch_reboot_stop_jump():
+    try:
+        import sys as _sf
+        from PySide6.QtCore import QObject as _QOf, Slot as _SLf, Qt as _Qtf, QMetaObject as _QMf, Signal as _Sigf
+        from PySide6.QtWidgets import QApplication as _QAf, QPushButton as _QPf
+        app = _QAf.instance()
+        _u = _sf.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BF(_QOf):
+            @_SLf()
+            def run(self):
+                import threading as _thf, json as _jf, urllib.request as _uf
+                for nm in ("_mh_batch_top_timer", "_mh_batch_direct_timer"):
+                    t = _u.__dict__.get(nm)
+                    if t is not None:
+                        try:
+                            t.stop()
+                        except Exception:
+                            pass
+
+                class _SigBox(_QOf):
+                    sig = _Sigf(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jf.dumps({"cmd": cmd}).encode()
+                            req = _uf.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _uf.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _direct(mw):
+                    try:
+                        keys = set(mw.selected())
+                        devs = [d for d in mw.filtered() if mw.key_of(d) in keys]
+                    except Exception:
+                        devs = []
+                    if not devs:
+                        try:
+                            mw.notify("批量重启", "先勾选要重启的窗口。")
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
+                    except Exception:
+                        pass
+                    sb = _SigBox()
+                    sb.sig.connect(lambda txt: mw.notify("批量重启", txt))
+                    def _work():
+                        okn = 0; fails = []
+                        for d in devs:
+                            ok, msg = _send(d)
+                            if ok:
+                                okn += 1
+                            else:
+                                fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                        txt = "批量重启完成 · 成功 %d/%d" % (okn, len(devs))
+                        if fails:
+                            txt += "\n失败：" + "；".join(fails[:6])
+                        sb.sig.emit(txt)
+                    _thf.Thread(target=_work, daemon=True).start()
+
+                for w in app.topLevelWidgets():
+                    try:
+                        up = None
+                        for b in w.findChildren(_QPf):
+                            if "批量上传" in str(b.text()):
+                                up = b
+                                break
+                        if up is None:
+                            continue
+                        par = up.parentWidget()
+                        lay = par.layout() if par is not None else None
+                        if lay is None:
+                            continue
+                        keep = getattr(w, "_mh_batch_top_ok", None)
+                        for i in range(lay.count() - 1, -1, -1):
+                            it = lay.itemAt(i)
+                            wb = it.widget() if it is not None else None
+                            if isinstance(wb, _QPf) and str(wb.text()).strip() == "批量重启" and wb is not keep:
+                                lay.removeWidget(wb); wb.setParent(None); wb.deleteLater()
+                        if keep is None:
+                            keep = _QPf("批量重启", par)
+                            keep.setFixedHeight(32)
+                            keep.setCursor(_Qtf.PointingHandCursor)
+                            keep.setToolTip("重启主界面已勾选的窗口")
+                            w._mh_batch_top_ok = keep
+                        try:
+                            keep.clicked.disconnect()
+                        except Exception:
+                            pass
+                        keep.clicked.connect(lambda _=False, ww=w: _direct(ww))
+                        iu = lay.indexOf(up)
+                        ik = lay.indexOf(keep)
+                        if ik != iu - 1:
+                            lay.removeWidget(keep)
+                            lay.insertWidget(iu if iu >= 0 else lay.count(), keep)
+                        keep.show()
+                    except Exception:
+                        pass
+                _u._log("batch reboot jump fixed")
+
+        bf = _BF()
+        bf.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_stop_bridge"] = bf
+        _QMf.invokeMethod(bf, "run", _Qtf.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s22
+            _s22.modules["ui_tweak"]._log("batch reboot jump err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_stop_jump()
+except Exception:
+    pass
+
+
+# ============ 修复读取已勾选窗口：selected 是集合不是方法 ============
+def _mh_batch_reboot_fix_sel():
+    try:
+        import sys as _sg
+        from PySide6.QtCore import QObject as _QOg, Slot as _SLg, Qt as _Qtg, QMetaObject as _QMg, Signal as _Sigg
+        from PySide6.QtWidgets import QApplication as _QAg, QPushButton as _QPg
+        app = _QAg.instance()
+        _u = _sg.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BG(_QOg):
+            @_SLg()
+            def run(self):
+                import threading as _thg, json as _jg, urllib.request as _ug
+
+                class _SigBox(_QOg):
+                    sig = _Sigg(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jg.dumps({"cmd": cmd}).encode()
+                            req = _ug.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ug.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _direct(mw):
+                    try:
+                        raw = getattr(mw, "selected", None)
+                        keys = set(raw() if callable(raw) else (raw or []))
+                        devs = [d for d in mw.filtered() if mw.key_of(d) in keys]
+                    except Exception as _e:
+                        _u._log("batch reboot sel err %r" % (_e,))
+                        devs = []
+                    if not devs:
+                        try:
+                            mw.notify("批量重启", "先勾选要重启的窗口。")
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
+                    except Exception:
+                        pass
+                    sb = _SigBox()
+                    sb.sig.connect(lambda txt: mw.notify("批量重启", txt))
+                    def _work():
+                        okn = 0; fails = []
+                        for d in devs:
+                            ok, msg = _send(d)
+                            if ok:
+                                okn += 1
+                            else:
+                                fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                        txt = "批量重启完成 · 成功 %d/%d" % (okn, len(devs))
+                        if fails:
+                            txt += "\n失败：" + "；".join(fails[:6])
+                        sb.sig.emit(txt)
+                    _thg.Thread(target=_work, daemon=True).start()
+
+                for w in app.topLevelWidgets():
+                    for b in w.findChildren(_QPg):
+                        if "批量上传" in str(b.text()):
+                            par = b.parentWidget()
+                            lay = par.layout() if par is not None else None
+                            if lay is None:
+                                continue
+                            keep = getattr(w, "_mh_batch_top_ok", None)
+                            if keep is None:
+                                continue
+                            try:
+                                keep.clicked.disconnect()
+                            except Exception:
+                                pass
+                            keep.clicked.connect(lambda _=False, ww=w: _direct(ww))
+                            _u._log("batch reboot sel fixed")
+                            return
+
+        bg = _BG()
+        bg.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_sel_bridge"] = bg
+        _QMg.invokeMethod(bg, "run", _Qtg.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s23
+            _s23.modules["ui_tweak"]._log("batch reboot sel bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_fix_sel()
+except Exception:
+    pass
+
+
+# ============ 小屏滚轮缩放防卡顿：合并连续滚轮，停一下再统一重排 ============
+def _mh_small_wheel_zoom_smooth():
+    try:
+        import sys as _sh
+        _u = _sh.modules.get("ui_tweak")
+        mods = [m for n, m in _sh.modules.items() if m is not None and "device_center" in str(getattr(m, "__name__", "")) and hasattr(m, "MainWindow")]
+        for mod in mods:
+            MW = mod.MainWindow
+            if getattr(MW, "_mh_wheel_debounced", False):
+                continue
+            def _wheel_zoom_smooth(self, dy):
+                try:
+                    from PySide6.QtCore import QTimer as _QZ
+                    cur = getattr(self, "_mh_zoom_pending_w", None)
+                    if cur is None:
+                        cur = int(self.cfg.get("tile_w") or 290)
+                    step = 12 if dy > 0 else -12
+                    w = max(120, min(640, cur + step))
+                    self._mh_zoom_pending_w = w
+                    if hasattr(self, "sl_size"):
+                        self.sl_size.blockSignals(True)
+                        self.sl_size.setValue(w)
+                        self.sl_size.blockSignals(False)
+                    t = getattr(self, "_mh_zoom_timer", None)
+                    if t is None:
+                        t = _QZ(self)
+                        t.setSingleShot(True)
+                        self._mh_zoom_timer = t
+                    try:
+                        t.timeout.disconnect()
+                    except Exception:
+                        pass
+                    def _apply():
+                        try:
+                            ww = int(getattr(self, "_mh_zoom_pending_w", w))
+                            self._mh_zoom_pending_w = None
+                            self.on_size(ww)
+                            self.update_counts()
+                        except Exception:
+                            pass
+                    t.timeout.connect(_apply)
+                    t.start(140)
+                except Exception as _e:
+                    try:
+                        _u._log("wheel zoom smooth err %r" % (_e,))
+                    except Exception:
+                        pass
+            MW.wheel_zoom = _wheel_zoom_smooth
+            MW._mh_wheel_debounced = True
+            try:
+                _u._log("small wheel zoom debounced")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s24
+            _s24.modules["ui_tweak"]._log("small wheel zoom patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_small_wheel_zoom_smooth()
+except Exception:
+    pass
+
+
+# ============ 小屏滚轮缩放：逐帧平滑缩放，重活分批收尾 ============
+def _mh_small_wheel_zoom_anim():
+    try:
+        import sys as _si
+        from PySide6.QtCore import QTimer as _QZi
+        _u = _si.modules.get("ui_tweak")
+        mods = [m for n, m in _si.modules.items() if m is not None and "device_center" in str(getattr(m, "__name__", "")) and hasattr(m, "MainWindow") and hasattr(m, "Tile")]
+        for mod in mods:
+            MW = mod.MainWindow
+            Tile = mod.Tile
+            if not getattr(Tile, "_mh_fast_zoom_patched", False):
+                orig_setw = Tile.set_tile_width
+                Tile._mh_orig_set_tile_width = orig_setw
+
+                def _fast_setw(self, w, *a, **k):
+                    if not _u.__dict__.get("_mh_fast_zoom", False):
+                        return orig_setw(self, w, *a, **k)
+                    try:
+                        self._w = int(w)
+                        self._last = None
+                        self._apply_size()
+                        self.head.setGeometry(2, 2, self._w - 2 * self.CARD, self.HEAD - 4)
+                        self.video.setGeometry(self.CARD, self.HEAD, self._w - 2 * self.CARD, self._h - self.HEAD - self.CARD)
+                        self.img.setGeometry(0, 0, self._w - 2 * self.CARD, self._h - self.HEAD - self.CARD)
+                        if getattr(self, "_hov", None):
+                            self._apply_hover(self._hov)
+                    except Exception:
+                        return orig_setw(self, w, *a, **k)
+
+                Tile.set_tile_width = _fast_setw
+                Tile._mh_fast_zoom_patched = True
+
+            class _Zoomer:
+                pass
+
+            def _wheel_zoom_anim(self, dy):
+                try:
+                    cur = getattr(self, "_mh_zoom_target", None)
+                    if cur is None:
+                        cur = int(self.cfg.get("tile_w") or 290)
+                    step = 12 if dy > 0 else -12
+                    w = max(120, min(640, int(cur) + step))
+                    self._mh_zoom_target = w
+                    if hasattr(self, "sl_size"):
+                        try:
+                            self.sl_size.blockSignals(True)
+                            self.sl_size.setValue(w)
+                            self.sl_size.blockSignals(False)
+                        except Exception:
+                            pass
+                    if getattr(self, "_mh_zoom_cur", None) is None:
+                        self._mh_zoom_cur = int(self.cfg.get("tile_w") or 290)
+                    # 动画定时器
+                    tm = getattr(self, "_mh_zoom_anim_timer", None)
+                    if tm is None:
+                        tm = _QZi(self)
+                        tm.setInterval(22)
+                        self._mh_zoom_anim_timer = tm
+                        def _tick():
+                            try:
+                                target = int(getattr(self, "_mh_zoom_target", self._mh_zoom_cur))
+                                curw = float(getattr(self, "_mh_zoom_cur", target))
+                                diff = target - curw
+                                if abs(diff) <= 1.2:
+                                    curw = float(target)
+                                else:
+                                    curw += diff * 0.38
+                                curi = int(round(curw))
+                                self._mh_zoom_cur = curi
+                                _u.__dict__["_mh_fast_zoom"] = True
+                                self.cfg["tile_w"] = curi
+                                for t in getattr(self, "tiles", []):
+                                    try:
+                                        t.set_tile_width(curi)
+                                    except Exception:
+                                        pass
+                                try:
+                                    self.wall_host.adjustSize()
+                                except Exception:
+                                    pass
+                                if hasattr(self, "sl_size"):
+                                    try:
+                                        self.sl_size.blockSignals(True)
+                                        self.sl_size.setValue(curi)
+                                        self.sl_size.blockSignals(False)
+                                    except Exception:
+                                        pass
+                                if curi == target:
+                                    tm.stop()
+                                    self._mh_zoom_target = None
+                                    # 收尾：恢复样式/图片/播放器尺寸，分批处理避免一次性卡顿
+                                    st = getattr(self, "_mh_zoom_settle_timer", None)
+                                    if st is None:
+                                        st = _QZi(self)
+                                        st.setSingleShot(True)
+                                        self._mh_zoom_settle_timer = st
+                                    try:
+                                        st.timeout.disconnect()
+                                    except Exception:
+                                        pass
+                                    def _settle():
+                                        try:
+                                            _u.__dict__["_mh_fast_zoom"] = False
+                                            tiles = list(getattr(self, "tiles", []))
+                                            orig = getattr(Tile, "_mh_orig_set_tile_width", None)
+                                            final_w = int(getattr(self, "_mh_zoom_cur", curi))
+                                            idx = [0]
+                                            def _batch():
+                                                try:
+                                                    end = min(len(tiles), idx[0] + 6)
+                                                    for j in range(idx[0], end):
+                                                        try:
+                                                            if orig is not None:
+                                                                orig(tiles[j], final_w)
+                                                            else:
+                                                                tiles[j].set_tile_width(final_w)
+                                                        except Exception:
+                                                            pass
+                                                    idx[0] = end
+                                                    if end < len(tiles):
+                                                        _QZi.singleShot(0, _batch)
+                                                    else:
+                                                        try:
+                                                            self.wall_host.adjustSize()
+                                                            self.save_config()
+                                                            self.update_counts()
+                                                        except Exception:
+                                                            pass
+                                                except Exception:
+                                                    pass
+                                            _batch()
+                                        except Exception:
+                                            _u.__dict__["_mh_fast_zoom"] = False
+                                    st.timeout.connect(_settle)
+                                    st.start(90)
+                            except Exception as _e1:
+                                try:
+                                    _u.__dict__["_mh_fast_zoom"] = False
+                                    tm.stop()
+                                except Exception:
+                                    pass
+                        tm.timeout.connect(_tick)
+                    if not tm.isActive():
+                        tm.start()
+                except Exception as _e:
+                    try:
+                        _u._log("wheel zoom anim err %r" % (_e,))
+                    except Exception:
+                        pass
+
+            MW.wheel_zoom = _wheel_zoom_anim
+            MW._mh_wheel_anim = True
+            try:
+                _u._log("small wheel zoom anim ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s25
+            _s25.modules["ui_tweak"]._log("small wheel zoom anim patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_small_wheel_zoom_anim()
+except Exception:
+    pass
+
+
+# ============ 大屏窗口尺寸上限：离线/异常比例时不让窗口超出屏幕导致卡顿 ============
+def _mh_live_window_size_cap():
+    try:
+        import sys as _sj
+        _u = _sj.modules.get("ui_tweak")
+        mods = [m for n, m in _sj.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_size_cap", False):
+                continue
+            orig_fit = LW._fit_window
+            def _fit_cap(self):
+                try:
+                    orig_fit(self)
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtWidgets import QApplication as _QAm
+                    app = _QAm.instance()
+                    scr = app.primaryScreen().availableGeometry() if app is not None and app.primaryScreen() is not None else None
+                    if scr is None:
+                        return
+                    maxw = int(scr.width() * 0.92)
+                    maxh = int(scr.height() * 0.92)
+                    w, h = self.width(), self.height()
+                    if w > maxw or h > maxh or w <= 20 or h <= 20:
+                        r = min(maxw / max(1, w), maxh / max(1, h))
+                        nw, nh = max(200, int(w * r)), max(200, int(h * r))
+                        self.resize(nw, nh)
+                        try:
+                            self.move(scr.x() + (scr.width() - nw) // 2, scr.y() + (scr.height() - nh) // 2)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            LW._fit_window = _fit_cap
+            def _do_fit_cap(self):
+                try:
+                    self.setUpdatesEnabled(False)
+                    _fit_cap(self)
+                finally:
+                    try:
+                        self.setUpdatesEnabled(True)
+                    except Exception:
+                        pass
+                    try:
+                        self.update()
+                    except Exception:
+                        pass
+            LW._do_fit = _do_fit_cap
+            LW._mh_size_cap = True
+            try:
+                _u._log("live window size cap ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s26
+            _s26.modules["ui_tweak"]._log("live window size cap err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_window_size_cap()
+except Exception:
+    pass
+
+
+# ============ 大屏打开不再闪现「正在连接实时画面…」 ============
+def _mh_live_no_connecting_text():
+    try:
+        import sys as _sk
+        _u = _sk.modules.get("ui_tweak")
+        mods = [m for n, m in _sk.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "Canvas")]
+        for mod in mods:
+            CV = mod.Canvas
+            if getattr(CV, "_mh_no_conn_text", False):
+                continue
+            orig_paint = CV.paintEvent
+            def _paint(self, ev):
+                try:
+                    if getattr(self, "img", None) is None:
+                        from PySide6.QtGui import QPainter, QPainterPath, QColor
+                        from PySide6.QtCore import QRectF
+                        p = QPainter(self)
+                        p.setRenderHint(QPainter.Antialiasing, True)
+                        try:
+                            if getattr(self, "_radius", 0) > 0:
+                                path = QPainterPath()
+                                path.addRoundedRect(QRectF(self.rect()), self._radius, self._radius)
+                                p.setClipPath(path)
+                        except Exception:
+                            pass
+                        p.fillRect(self.rect(), QColor("#000"))
+                        return
+                    return orig_paint(self, ev)
+                except Exception:
+                    try:
+                        return orig_paint(self, ev)
+                    except Exception:
+                        pass
+            CV.paintEvent = _paint
+            CV._mh_no_conn_text = True
+            try:
+                _u._log("live connecting text removed")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s27
+            _s27.modules["ui_tweak"]._log("live connecting text err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_no_connecting_text()
+except Exception:
+    pass
+
+
+# ============ 大屏等第一帧到了才显示，彻底不要黑屏/连接中闪现 ============
+def _mh_live_wait_first_frame():
+    try:
+        import sys as _sl
+        _u = _sl.modules.get("ui_tweak")
+        mods = [m for n, m in _sl.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_wait_frame", False):
+                continue
+            orig_init = LW.__init__
+            def _init(self, *a, **k):
+                orig_init(self, *a, **k)
+                try:
+                    from PySide6.QtCore import QTimer as _QZw, QElapsedTimer as _QEl
+                    from PySide6.QtWidgets import QApplication as _QAw
+                    self.setWindowOpacity(0.0)
+                    t = _QZw(self)
+                    t.setInterval(25)
+                    et = _QEl(); et.start()
+                    def _poll():
+                        try:
+                            cv = getattr(self, "canvas", None)
+                            if cv is None:
+                                return
+                            if getattr(cv, "img", None) is not None:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                                return
+                            # 用主界面小屏已经缓存的那张画面先顶上，避免黑屏
+                            try:
+                                dev = getattr(self, "dev", {}) or {}
+                                host = str(dev.get("host") or "")
+                                app = _QAw.instance()
+                                for mw in app.topLevelWidgets():
+                                    for tl in getattr(mw, "tiles", []) or []:
+                                        td = getattr(tl, "dev", {}) or {}
+                                        if host and str(td.get("host") or "") == host:
+                                            im = getattr(tl, "_img", None)
+                                            if im is not None and not im.isNull():
+                                                cv.img = im.copy()
+                                                cv.update()
+                                                self.setWindowOpacity(1.0)
+                                                t.stop()
+                                                return
+                            except Exception:
+                                pass
+                            if et.elapsed() > 2500:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                        except Exception:
+                            try:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                            except Exception:
+                                pass
+                    t.timeout.connect(_poll)
+                    t.start()
+                    self._mh_reveal_timer = t
+                    _poll()
+                except Exception:
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+            LW.__init__ = _init
+            LW._mh_wait_frame = True
+            try:
+                _u._log("live wait first frame ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s28
+            _s28.modules["ui_tweak"]._log("live wait frame err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    pass  # tsh33 disabled: 回退大屏到 tsh32 状态
+except Exception:
+    pass
+
+
+# ============ 大屏打开直接用主界面小屏当前画面顶上，窗口直接出来 ============
+def _mh_live_direct_preload():
+    try:
+        import sys as _sm
+        _u = _sm.modules.get("ui_tweak")
+        mods = [m for n, m in _sm.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_direct_preload", False):
+                continue
+            prev_init = LW.__init__
+            def _init(self, *a, **k):
+                prev_init(self, *a, **k)
+                try:
+                    from PySide6.QtWidgets import QApplication as _QAx2
+                    cv = getattr(self, "canvas", None)
+                    if cv is not None and getattr(cv, "img", None) is None:
+                        try:
+                            dev = getattr(self, "dev", {}) or {}
+                            host = str(dev.get("host") or "")
+                            app = _QAx2.instance()
+                            for mw in app.topLevelWidgets():
+                                for tl in getattr(mw, "tiles", []) or []:
+                                    td = getattr(tl, "dev", {}) or {}
+                                    if host and str(td.get("host") or "") == host:
+                                        im = getattr(tl, "_img", None)
+                                        if im is None or im.isNull():
+                                            try:
+                                                if getattr(tl, "_img", None) is not None:
+                                                    im = tl._img
+                                            except Exception:
+                                                im = None
+                                        if im is not None and not im.isNull():
+                                            cv.img = im.copy()
+                                            cv.update()
+                                            break
+                                else:
+                                    continue
+                                break
+                        except Exception:
+                            pass
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    t = getattr(self, "_mh_reveal_timer", None)
+                    if t is not None:
+                        try:
+                            t.stop()
+                        except Exception:
+                            pass
+                except Exception:
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+            LW.__init__ = _init
+            LW._mh_direct_preload = True
+            try:
+                _u._log("live direct preload ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s29
+            _s29.modules["ui_tweak"]._log("live direct preload err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    pass  # tsh34 disabled: 回退大屏到 tsh32 状态
+except Exception:
+    pass
+
+
+# ============ 回退大屏“等首帧/缓存预载”包装，恢复原始打开逻辑 ============
+def _mh_live_direct_preload_revert():
+    try:
+        import sys as _sn, inspect as _insn
+        from PySide6.QtCore import QObject as _QOn3, Slot as _SLn3, Qt as _Qtn3, QMetaObject as _QMn3
+        from PySide6.QtWidgets import QApplication as _QAn3
+        mods = [m for n, m in _sn.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            fn = LW.__init__
+            orig = None
+            seen = set()
+            cur = fn
+            # 顺着闭包找最底层原始 __init__
+            for _ in range(8):
+                if cur is None or id(cur) in seen:
+                    break
+                seen.add(id(cur))
+                if getattr(cur, "__name__", "") == "__init__":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is None:
+                # 备用：从 closure 里找最深的函数
+                cur = fn; cands = []
+                for _ in range(8):
+                    found = None
+                    try:
+                        for c in (cur.__closure__ or ()):
+                            v = c.cell_contents
+                            if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                                found = v; break
+                    except Exception:
+                        pass
+                    if found is None: break
+                    cands.append(found); cur = found
+                orig = cands[-1] if cands else None
+            if orig is not None:
+                LW.__init__ = orig
+            for attr in ("_mh_wait_frame", "_mh_direct_preload"):
+                try:
+                    delattr(LW, attr)
+                except Exception:
+                    pass
+
+        app = _QAn3.instance()
+        if app is not None:
+            class _BR(_QOn3):
+                @_SLn3()
+                def run(self):
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ == "LiveWindow":
+                            try:
+                                t = getattr(w, "_mh_reveal_timer", None)
+                                if t is not None:
+                                    t.stop()
+                            except Exception:
+                                pass
+                            try:
+                                w.setWindowOpacity(1.0)
+                            except Exception:
+                                pass
+                    try:
+                        _sn.modules["ui_tweak"]._log("live direct preload reverted, orig=%s" % (orig.__qualname__ if orig else None))
+                    except Exception:
+                        pass
+            br = _BR()
+            br.moveToThread(app.thread())
+            _sn.modules["ui_tweak"].__dict__["_mh_revert_live_bridge"] = br
+            _QMn3.invokeMethod(br, "run", _Qtn3.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s30
+            _s30.modules["ui_tweak"]._log("live revert err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_direct_preload_revert()
+except Exception:
+    pass
+
+
+# ============ 同步回退 Canvas 无“连接中”改动，恢复原始画布绘制 ============
+try:
+    import sys as _s31
+    for _m in list(_s31.modules.values()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "Canvas"):
+            CV = _m.Canvas
+            cur = CV.paintEvent
+            seen = set()
+            orig = None
+            for _ in range(6):
+                if cur is None or id(cur) in seen:
+                    break
+                seen.add(id(cur))
+                if getattr(cur, "__name__", "") == "paintEvent":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("paintEvent", "_paint"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is not None:
+                CV.paintEvent = orig
+            try:
+                delattr(CV, "_mh_no_conn_text")
+            except Exception:
+                pass
+            try:
+                _s31.modules["ui_tweak"]._log("canvas paint reverted")
+            except Exception:
+                pass
+except Exception:
+    pass
+
+
+# ============ 强制恢复原始 LiveWindow.__init__ ============
+try:
+    import sys as _s32
+    _u32 = _s32.modules.get("ui_tweak")
+    for _m in list(_s32.modules.values()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "LiveWindow"):
+            LW = _m.LiveWindow
+            cur = LW.__init__
+            orig = None
+            for _ in range(10):
+                if cur is None:
+                    break
+                if getattr(cur, "__name__", "") == "__init__":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is not None:
+                LW.__init__ = orig
+                _u32._log("forced live init restored name=%s" % orig.__name__)
+            for a in ("_mh_wait_frame", "_mh_direct_preload"):
+                try:
+                    delattr(LW, a)
+                except Exception:
+                    pass
+except Exception as _e:
+    try:
+        _u32._log("forced live init err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# ============ 恢复被隐藏的大屏窗口 + 对时预勾选补齐磁贴已勾选状态 ============
+def _mh_fix_live_visible_and_ts_sel():
+    try:
+        import sys as _sq
+        from PySide6.QtCore import QObject as _QOq, Slot as _SLq, Qt as _Qtq, QMetaObject as _QMq
+        from PySide6.QtWidgets import QApplication as _QAq
+        app = _QAq.instance()
+        _u = _sq.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BQ(_QOq):
+            @_SLq()
+            def run(self):
+                try:
+                    from PySide6.QtWidgets import QPushButton as _QPq
+                    mx = None
+                    for w in getattr(app, "topLevelWidgets", lambda: [])():
+                        if w.__class__.__name__ == "LiveWindow":
+                            try:
+                                t = getattr(w, "_mh_reveal_timer", None)
+                                if t is not None:
+                                    t.stop()
+                            except Exception:
+                                pass
+                            try:
+                                w.setWindowOpacity(1.0)
+                            except Exception:
+                                pass
+                            try:
+                                if not w.isVisible():
+                                    w.show()
+                                w.raise_()
+                            except Exception:
+                                pass
+                            mx = w
+                        # 诊断/兜底：主界面的磁贴勾选状态写入 host/num 集合缓存
+                    hosts = set(); nums = set()
+                    for w in app.topLevelWidgets():
+                        for tl in getattr(w, "tiles", []) or []:
+                            try:
+                                sel = bool(getattr(tl, "selected", False))
+                                ck = getattr(tl, "check", None)
+                                if ck is not None:
+                                    try:
+                                        sel = sel or bool(ck.isChecked())
+                                    except Exception:
+                                        pass
+                                if sel:
+                                    td = getattr(tl, "dev", {}) or {}
+                                    hosts.add(str(td.get("host") or ""))
+                                    if td.get("num") is not None:
+                                        nums.add(str(td.get("num")))
+                            except Exception:
+                                pass
+                    _u.__dict__["_mh_checked_hosts_cache"] = hosts
+                    _u.__dict__["_mh_checked_nums_cache"] = nums
+                    _u._log("live visible fix + checked cache h=%d n=%d" % (len(hosts), len(nums)))
+                    if mx is not None:
+                        _u._log("live window raised %s" % mx.__class__.__name__)
+                except Exception as _e:
+                    try:
+                        _u._log("live visible fix err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bq = _BQ()
+        bq.moveToThread(app.thread())
+        _u.__dict__["_mh_fix_live_bridge"] = bq
+        _QMq.invokeMethod(bq, "run", _Qtq.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s33
+            _s33.modules["ui_tweak"]._log("live visible bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    pass  # tsh39 disabled: 不自动 show/raise 大屏
+except Exception:
+    pass
+
+
+
+# tsh44: 清理诊断定时器，大屏维持 tsh32 原始逻辑
+try:
+    import sys as _s37
+    _u37 = _s37.modules.get("ui_tweak")
+    for _k in ("_mh_livedbg_timer", "_mh_livedbg2", "_mh_livedbg3"):
+        _o = _u37.__dict__.get(_k)
+        try:
+            if _o is not None and hasattr(_o, "stop"):
+                _o.stop()
+            if _o is not None and hasattr(_o, "t") and _o.t is not None:
+                _o.t.stop()
+        except Exception:
+            pass
+    try:
+        _u37._log("tsh44 live reverted to tsh32 baseline")
+    except Exception:
+        pass
+except Exception:
+    pass
+
+
+# tsh45 read-only diagnostics for big screen open
+try:
+    import sys as _s45, traceback as _tb45
+    _u45 = _s45.modules.get("ui_tweak")
+    _dc45 = None
+    for _n, _m in list(_s45.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc45 = _m
+            break
+    if _dc45 is not None and not getattr(_dc45.MainWindow, "_mh_diag45", False):
+        _o45 = _dc45.MainWindow._open_live
+        def _open_live_diag(self, *a, **k):
+            try:
+                _u45._log("OPENLIVE call args=%r kwargs=%r" % (a, k))
+            except Exception:
+                pass
+            try:
+                r = _o45(self, *a, **k)
+                try:
+                    _u45._log("OPENLIVE ok live_wins=%d" % len(getattr(self, "_live_wins", {}) or {}))
+                except Exception:
+                    pass
+                return r
+            except Exception as _e:
+                try:
+                    _u45._log("OPENLIVE EXC %r\n%s" % (_e, _tb45.format_exc()))
+                except Exception:
+                    pass
+                raise
+        _dc45.MainWindow._open_live = _open_live_diag
+        _dc45.MainWindow._mh_diag45 = True
+    from PySide6.QtCore import QObject as _QO45, Slot as _SL45, Qt as _Qt45, QMetaObject as _QM45, QTimer as _QT45
+    from PySide6.QtWidgets import QApplication as _QA45
+    _app45 = _QA45.instance()
+    class _D45(_QO45):
+        def __init__(self):
+            super().__init__(); self.t = None
+        @_SL45()
+        def start(self):
+            self.t = _QT45(self); self.t.setInterval(700); self.t.timeout.connect(self.bl); self.t.start(); self.bl()
+        @_SL45()
+        def bl(self):
+            try:
+                rows = []
+                for w in _app45.allWidgets():
+                    if w.__class__.__name__ == "LiveWindow":
+                        g = w.geometry()
+                        rows.append("vis=%s hid=%s op=%.2f geo=%d,%d %dx%d top=%s par=%s flags=%s" % (w.isVisible(), w.isHidden(), w.windowOpacity(), g.x(), g.y(), g.width(), g.height(), w.isWindow(), w.parent().__class__.__name__ if w.parent() else None, int(w.windowFlags())))
+                _u45._log("LIVESTATE " + ("; ".join(rows) if rows else "none"))
+            except Exception as _e:
+                _u45._log("LIVESTATE err %r" % (_e,))
+    _d45 = _D45(); _d45.moveToThread(_app45.thread())
+    _u45.__dict__["_mh_diag45"] = _d45
+    _QM45.invokeMethod(_d45, "start", _Qt45.QueuedConnection)
+except Exception as _e:
+    try:
+        _u45._log("DIAG45 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh46: 打开大屏返回后强制显示/不透明（修复已存在但隐藏的大屏被 _open_live 提前 return 不 show）
+try:
+    import sys as _s46, traceback as _tb46
+    _u46 = _s46.modules.get("ui_tweak")
+    _dc46 = None
+    for _n, _m in list(_s46.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc46 = _m; break
+    if _dc46 is not None and not getattr(_dc46.MainWindow, "_mh_openfix46", False):
+        _o46 = _dc46.MainWindow._open_live
+        def _open_live_fix46(self, dev, *a, **k):
+            try:
+                win = _o46(self, dev, *a, **k)
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 EXC %r\n%s" % (_e, _tb46.format_exc()))
+                except Exception:
+                    pass
+                raise
+            try:
+                _u46._log("OPEN46 ret=%s" % (win.__class__.__name__ if win is not None else None))
+                if win is not None:
+                    try:
+                        win.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    try:
+                        if not win.isVisible():
+                            win.show()
+                    except Exception:
+                        pass
+                    try:
+                        win.raise_(); win.activateWindow()
+                    except Exception:
+                        pass
+                    try:
+                        g = win.geometry()
+                        _u46._log("OPEN46 win vis=%s op=%.2f geo=%d,%d %dx%d" % (win.isVisible(), win.windowOpacity(), g.x(), g.y(), g.width(), g.height()))
+                    except Exception:
+                        pass
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 post err %r" % (_e,))
+                except Exception:
+                    pass
+            return win
+        _dc46.MainWindow._open_live = _open_live_fix46
+        _dc46.MainWindow._mh_openfix46 = True
+        try:
+            _u46._log("OPEN46 installed")
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u46._log("OPEN46 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh47: 用原版 pyc 的 code object + 目标类 __class__ cell 重建每个 LiveWindow/Canvas 的原始方法，修复 super() 类型不匹配
+try:
+    import sys as _s47, types as _t47, os as _os47, importlib.util as _iu47
+    _u47 = _s47.modules.get("ui_tweak")
+    _orig_mod47 = None
+    for _n, _m in list(_s47.modules.items()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "LiveWindow"):
+            fp = getattr(_m, "__file__", None) or r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            if not _os47.path.isfile(fp):
+                fp = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            try:
+                spec = _iu47.spec_from_file_location("_mh_orig_rtclive47", fp)
+                om = _iu47.module_from_spec(spec)
+                _s47.modules["_mh_orig_rtclive47"] = om
+                spec.loader.exec_module(om)
+                _orig_mod47 = om
+                break
+            except Exception as _e:
+                try: _u47._log("TSH47 load orig err %r" % (_e,))
+                except Exception: pass
+    def _mk47(code, moddict, cls):
+        fv = code.co_freevars
+        if fv:
+            cells = tuple((lambda c=cls: (lambda: c))() for _ in fv)
+            cells = tuple(type((lambda: None).__closure__[0])(cls) if False else (lambda c=cls: (lambda: c))().__closure__[0] for _ in fv)
+            return _t47.FunctionType(code, moddict, "__init__", None, cells)
+        return _t47.FunctionType(code, moddict, "__init__")
+    if _orig_mod47 is not None:
+        oLW = _orig_mod47.LiveWindow
+        oCV = getattr(_orig_mod47, "Canvas", None)
+        for _n, _m in list(_s47.modules.items()):
+            if _m is None or _m is _orig_mod47 or "rtclive" not in str(getattr(_m, "__name__", "")):
+                continue
+            L = getattr(_m, "LiveWindow", None)
+            if L is not None and L is not oLW:
+                code = oLW.__init__.__code__
+                fv = code.co_freevars
+                cl = ()
+                if fv:
+                    cell = (lambda c: (lambda: c))(L).__closure__[0]
+                    cl = tuple(cell for _ in fv)
+                L.__init__ = _t47.FunctionType(code, _m.__dict__, "__init__", None, cl)
+                for _a in ("_mh_wait_frame", "_mh_direct_preload"):
+                    try: delattr(L, _a)
+                    except Exception: pass
+            C = getattr(_m, "Canvas", None)
+            if C is not None and oCV is not None and C is not oCV:
+                pc = oCV.paintEvent.__code__
+                pfv = pc.co_freevars
+                pcl = ()
+                if pfv:
+                    pcell = (lambda c: (lambda: c))(C).__closure__[0]
+                    pcl = tuple(pcell for _ in pfv)
+                try:
+                    C.paintEvent = _t47.FunctionType(pc, _m.__dict__, "paintEvent", None, pcl)
+                except Exception:
+                    pass
+        try:
+            _u47._log("TSH47 init rebuilt from pyc orig=%s" % (oLW.__init__.__qualname__,))
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u47._log("TSH47 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh48: 补回重建 __init__ 丢失的默认参数(parent=None 等)
+try:
+    import sys as _s48, os as _os48, importlib.util as _iu48
+    _u48 = _s48.modules.get("ui_tweak")
+    _om48 = None
+    fp48 = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+    spec48 = _iu48.spec_from_file_location("_mh_orig_rtclive48", fp48)
+    _om48 = _iu48.module_from_spec(spec48); _s48.modules["_mh_orig_rtclive48"] = _om48
+    spec48.loader.exec_module(_om48)
+    oi48 = _om48.LiveWindow.__init__
+    _def48 = oi48.__defaults__
+    _kw48 = oi48.__kwdefaults__
+    for _n, _m in list(_s48.modules.items()):
+        if _m is None or _m is _om48 or "rtclive" not in str(getattr(_m, "__name__", "")):
+            continue
+        L = getattr(_m, "LiveWindow", None)
+        if L is not None:
+            try:
+                L.__init__.__defaults__ = _def48
+                L.__init__.__kwdefaults__ = _kw48
+            except Exception:
+                pass
+        C = getattr(_m, "Canvas", None)
+        oC = getattr(_om48, "Canvas", None)
+        if C is not None and oC is not None:
+            try:
+                C.paintEvent.__defaults__ = oC.paintEvent.__defaults__
+                C.paintEvent.__kwdefaults__ = oC.paintEvent.__kwdefaults__
+            except Exception:
+                pass
+    _u48._log("TSH48 defaults restored %r" % (_def48,))
+except Exception as _e:
+    try:
+        _u48._log("TSH48 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh49: 停掉诊断轮询定时器，避免 700ms 一次的界面卡顿
+try:
+    import sys as _s49
+    _u49 = _s49.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO49, Slot as _SL49, Qt as _Qt49, QMetaObject as _QM49
+    from PySide6.QtWidgets import QApplication as _QA49
+    _app49 = _QA49.instance()
+    class _STOP49(_QO49):
+        @_SL49()
+        def run(self):
+            for _k in ("_mh_diag45", "_mh_livedbg3", "_mh_livedbg2", "_mh_livedbg_timer", "_mh_livedbg2_timer"):
+                _o = _u49.__dict__.get(_k)
+                if _o is None:
+                    continue
+                try:
+                    _t = getattr(_o, "t", None) or _o
+                    if _t is not None and hasattr(_t, "stop"):
+                        _t.stop()
+                    if hasattr(_o, "stop"):
+                        _o.stop()
+                except Exception:
+                    pass
+            try:
+                _u49._log("TSH49 diag timers stopped")
+            except Exception:
+                pass
+    st49 = _STOP49(); st49.moveToThread(_app49.thread())
+    _u49.__dict__["_mh_stop49"] = st49
+    _QM49.invokeMethod(st49, "run", _Qt49.QueuedConnection)
+except Exception as _e:
+    try:
+        _u49._log("TSH49 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh50: 停掉全部历史诊断 QTimer（多次热更累积的 700ms 轮询）
+try:
+    import sys as _s50, gc as _gc50
+    _u50 = _s50.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO50, Slot as _SL50, Qt as _Qt50, QMetaObject as _QM50, QTimer as _QT50
+    from PySide6.QtWidgets import QApplication as _QA50
+    _app50 = _QA50.instance()
+    class _STOP50(_QO50):
+        @_SL50()
+        def run(self):
+            n = 0
+            for o in list(_gc50.get_objects()):
+                try:
+                    if isinstance(o, _QT50) and o.isActive():
+                        par = o.parent()
+                        pn = par.__class__.__name__ if par is not None else ""
+                        if pn in ("_D45", "_DBG35", "_DBG36", "_STOP49") or "livedbg" in str(getattr(o, "objectName", "")):
+                            o.stop(); n += 1
+                except Exception:
+                    pass
+            try:
+                _u50._log("TSH50 stopped diag timers n=%d" % n)
+            except Exception:
+                pass
+    st50 = _STOP50(); st50.moveToThread(_app50.thread())
+    _u50.__dict__["_mh_stop50"] = st50
+    _QM50.invokeMethod(st50, "run", _Qt50.QueuedConnection)
+except Exception as _e:
+    try:
+        _u50._log("TSH50 err %r" % (_e,))
+    except Exception:
+        pass
