@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh16"
+FLOW_VER = "2026-12-24tsh17"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8237,5 +8237,73 @@ def _mh_sidebar_once_all():
 
 try:
     _mh_sidebar_once_all()
+except Exception:
+    pass
+
+
+# ============ 新开大屏才补一次侧栏（已补过的不动） ============
+def _mh_sidebar_new_only():
+    try:
+        import sys as _sn
+        from PySide6.QtCore import QObject as _QOn, Slot as _SLn, Qt as _Qtn, QMetaObject as _QMn, QTimer as _QTn
+        from PySide6.QtWidgets import QApplication as _QAn
+        app = _QAn.instance()
+        if app is None:
+            return
+        _u = _sn.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BN2(_QOn):
+            @_SLn()
+            def run(self):
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            b = getattr(w, "b_rot", None)
+                            if b is None:
+                                continue
+                            missing = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
+                                       or str(b.text()) != "登录")
+                            if not missing:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            try:
+                                _u._log("sidebar new fixed dev=%s" % _u._live_dev_no(w))
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+
+                _chk()
+                if getattr(self, "_nt2", None) is None:
+                    t = _QTn(app)
+                    t.setInterval(1200)
+                    t.timeout.connect(_chk)
+                    t.start()
+                    self._nt2 = t
+                    _u.__dict__["_mh_sidebar_new_timer"] = t
+                    _u._log("sidebar new-window fix timer started")
+
+        bn = _BN2()
+        bn.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new_bridge"] = bn
+        _QMn.invokeMethod(bn, "run", _Qtn.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s15
+            _s15.modules["ui_tweak"]._log("sidebar new bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_only()
 except Exception:
     pass
