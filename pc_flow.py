@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh58"
+FLOW_VER = "2026-12-24tsh59"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10789,5 +10789,137 @@ def _mh_boot58():
 
 try:
     _mh_boot58()
+except Exception:
+    pass
+
+
+
+# ================= tsh59: 从实例反推真实类 + 诊断 =================
+def _mh_log59(s):
+    try:
+        _log(s)
+    except Exception:
+        pass
+
+
+def _mh_T59():
+    try:
+        return _T
+    except Exception:
+        return {}
+
+
+def _mh_fill59(w):
+    """对一个顶层大屏窗口，在显示前把侧栏补齐。"""
+    import time as _t
+    _t0 = _t.time()
+    has_home = getattr(w, "b_home", None) is not None
+    try:
+        if has_home:
+            _patch_rot_button(w)
+    except Exception as _e:
+        _mh_log59("[side59] rot err %r" % (_e,))
+    try:
+        _scan()
+    except Exception as _e:
+        _mh_log59("[side59] scan err %r" % (_e,))
+    try:
+        w._mh_side_dirty = True
+    except Exception:
+        pass
+    _mh_log59("[side59] 预补 %.0fms home=%s coin=%s ip=%s num=%s" % (
+        (_t.time() - _t0) * 1000.0, has_home,
+        getattr(w, "b_gold", None) is not None,
+        getattr(w, "b_ip", None) is not None,
+        str(getattr(w, "num", "") or "")))
+
+
+def _mh_install59(cls):
+    try:
+        if cls is None:
+            return False
+        if getattr(cls, "_mh59_done", False):
+            return True
+        prev = cls.__init__
+
+        def _init59(self, *a, **k):
+            prev(self, *a, **k)
+            try:
+                _top = False
+                try:
+                    _top = self.isWindow() and self.parent() is None
+                except Exception:
+                    _top = self.parent() is None
+                if not _top:
+                    return
+                _mh_fill59(self)
+            except Exception as _e:
+                _mh_log59("[side59] init err %r" % (_e,))
+
+        cls.__init__ = _init59
+        cls._mh59_done = True
+        try:
+            _mh_log59("[side59] patched cls=%s module=%s id=%d" % (
+                cls.__name__, getattr(cls, "__module__", "?"), id(cls)))
+        except Exception:
+            pass
+        return True
+    except Exception as _e:
+        _mh_log59("[side59] install err %r" % (_e,))
+        return False
+
+
+def _mh_live_init59():
+    try:
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+        n = 0
+        for w in list(app.topLevelWidgets()):
+            try:
+                if w.__class__.__name__ == "LiveWindow":
+                    n += 1
+                    _mh_install59(type(w))
+            except Exception:
+                continue
+        if n and not _mh_T59().get("_mh59_seen_%d" % n):
+            _mh_T59()["_mh59_seen_%d" % n] = True
+            _mh_log59("[side59] 顶层大屏实例 %d 个" % n)
+        cls = _mh_live_cls58()
+        _mh_install59(cls)
+    except Exception as _e:
+        _mh_log59("[side59] probe err %r" % (_e,))
+
+
+def _mh_boot59():
+    try:
+        from PySide6.QtCore import QObject as _QO, Slot as _SL, Qt as _Qt, QMetaObject as _QM, QTimer as _QT
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+
+        class _B59(_QO):
+            @_SL()
+            def run(self):
+                _mh_live_init59()
+                t = _QT(self)
+                t.setInterval(1500)
+                t.timeout.connect(_mh_live_init59)
+                t.start()
+                self._t59 = t
+
+        b = _B59()
+        b.moveToThread(app.thread())
+        _mh_T59()["_mh_boot59"] = b
+        _QM.invokeMethod(b, "run", _Qt.QueuedConnection)
+        _mh_log59("[boot59] invoked")
+    except Exception as _e:
+        _mh_log59("[boot59] err %r" % (_e,))
+
+
+try:
+    _mh_boot59()
 except Exception:
     pass
