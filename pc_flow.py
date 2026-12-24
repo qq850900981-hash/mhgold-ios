@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224i"
+FLOW_VER = "2026-12-24tsh69fix1224j"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11974,10 +11974,12 @@ except Exception:
 _LIAN_PATCH_1224H = "2026-12-24-8"
 
 def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
-    """e61：点完登录必须等到「标题页（区服名 + 登录游戏按钮）」出现才算进入。
-    - 「正在连接……」转圈：继续等，每看到一次再顺延 2 分钟，绝不当失败
-    - 验证码页：自动识别六位码 → 发码 → 点已发送
-    - 设备风险 / 安全验证 / 人脸弹窗 / 温馨提示：按异常返回
+    """点完登录必须等到「标题页（登录游戏按钮 + 区服名）」出现才算进入。
+    ★ 2026-12-24 J：登录过程中遇到哪个界面就识别哪个界面，立刻按该界面继续：
+      - 人脸识别验证弹窗（绿色「同意并开始进行人脸识别」/文字「人脸识别验证」）→ 立刻按人脸异常返回
+      - 登录安全验证（6位验证码）→ 识别验证码并自动发送
+      - 设备风险 / 安全验证 / 温馨提示 → 立刻按异常返回
+      - 正在连接…→ 继续等；标题页 → 成功
     """
     t0 = _time.monotonic()
     deadline = t0 + max(45.0, float(timeout))
@@ -12013,9 +12015,35 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
         if img is None:
             _time.sleep(0.8)
             continue
+        q = img
+        try:
+            from PySide6.QtGui import QImage as _QJ
+            if q.format() != _QJ.Format_RGB888:
+                q = q.convertToFormat(_QJ.Format_RGB888)
+        except Exception:
+            pass
+
+        # 0) ★ 遇到哪个界面就先认哪个界面：人脸识别验证弹窗 → 立刻转异常处理（绝不傻等超时）
+        try:
+            if _ocr_find_green_btn_rgb(q) is not None:
+                _log("lian enter: 人脸识别验证弹窗 -> 转异常处理")
+                _st("当前界面是人脸识别验证弹窗，按人脸异常账号处理…")
+                return False
+        except Exception as _c0:
+            _log("lian enter face check err %r" % (_c0,))
+        if polls % 2 == 0:
+            try:
+                _ft = _flow_ocr_text(q, False)
+                if ("人脸识别" in _ft) or ("人脸验证" in _ft) or ("开始进行人脸" in _ft):
+                    _log("lian enter: OCR 到人脸识别验证弹窗 -> 转异常处理")
+                    _st("当前界面是人脸识别验证弹窗，按人脸异常账号处理…")
+                    return False
+            except Exception:
+                pass
+
         # 1) 正在连接转圈：等，并顺延
         try:
-            if _flow_is_connecting_page(img):
+            if _flow_is_connecting_page(q):
                 conn += 1
                 if conn in (1, 3) or conn % 30 == 0:
                     _log("lian enter: 正在连接…第%d次，继续等" % conn)
@@ -12025,32 +12053,19 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                 continue
         except Exception as _c1:
             _log("lian enter conn check err %r" % (_c1,))
-        # 1.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
-        try:
-            _stq = None
-            try:
-                _stq = _ocr_login_state_q(img)
-            except Exception:
-                _stq = None
-            if _stq in ("in_game", "menu"):
-                _log("lian enter: 已在游戏内（%s）-> 进入" % _stq)
-                _st("已在游戏内，继续绑定…")
-                _time.sleep(0.8)
-                return True
-        except Exception as _c15:
-            _log("lian enter in_game check err %r" % (_c15,))
+
         # 2) 标题页：出现「登录游戏」按钮（其上方即区服名）就算进入
         _btn_hit = False
         try:
-            if _ocr_find_login_game_btn_rgb(img) is not None:
+            if _ocr_find_login_game_btn_rgb(q) is not None:
                 _btn_hit = True
         except Exception as _c2:
             _log("lian enter title check err %r" % (_c2,))
-        # 2.1) 区服条显示具体区服名（如「三阳开泰」）＝登录成功；「未选择服务器」不算
+        # 2.1) 区服条显示具体区服名 ＝ 登录成功；「未选择服务器」不算
         if not _btn_hit and polls % 2 == 0:
             try:
                 _sn_txt = ""
-                for _it in (_ocr_region_q(img, 0.26, 0.47, 0.62, 0.63) or []):
+                for _it in (_ocr_region_q(q, 0.26, 0.47, 0.62, 0.63) or []):
                     _sn_txt += str(_it.get("text") or "")
                 _sn_txt = _sn_txt.replace(" ", "").replace("\u3000", "")
                 _bad_sn = ("未选择", "选择服务器", "登录游戏", "游戏下载", "客服", "发送",
@@ -12058,7 +12073,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                            "同意", "立即", "提示", "尊敬")
                 if (2 <= len(_sn_txt) <= 12
                         and not any(_b in _sn_txt for _b in _bad_sn)
-                        and not _mh_is_verify_code_page_1224f(img)):
+                        and not _mh_is_verify_code_page_1224f(q)):
                     _log("lian enter: 区服条已显示区服名「%s」-> 进入" % _sn_txt)
                     _st("区服名已显示（%s），继续绑定…" % _sn_txt)
                     _time.sleep(1.0)
@@ -12068,7 +12083,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
         # 2.2) RGB 没命中时，每 3 轮 OCR 兜底：读到「登录游戏」四字＝标题页已就绪
         if not _btn_hit and polls % 3 == 0:
             try:
-                _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(img) or []))
+                _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(q) or []))
                 _otxt = _otxt.replace(" ", "").replace("\u3000", "")
                 if "登录游戏" in _otxt:
                     _log("lian enter: OCR 读到标题页「登录游戏」-> 进入")
@@ -12080,6 +12095,19 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
             _st("标题页已出现，继续绑定…")
             _time.sleep(1.0)
             return True
+
+        # 2.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
+        if polls % 3 == 0:
+            try:
+                _stq = _ocr_login_state_q(q)
+                if _stq in ("in_game", "menu"):
+                    _log("lian enter: 已在游戏内（%s）-> 进入" % _stq)
+                    _st("已在游戏内，继续绑定…")
+                    _time.sleep(0.8)
+                    return True
+            except Exception:
+                pass
+
         # 3) 验证码页：自动发码
         st = None
         try:
@@ -12111,18 +12139,16 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                         _verify_tap_sent_retry(w, status_fn, 2)
                     except Exception:
                         pass
-        # 4) 风险/人脸/提示
+
+        # 4) 设备风险 / 安全验证 / 温馨提示
         try:
-            if _is_device_risk_page(img):
+            if _is_device_risk_page(q):
                 _log("lian enter: 设备风险页 -> 停止")
                 return "device_risk"
-            if _is_safe_verify_page(img) or _is_account_risk_page(img):
+            if _is_safe_verify_page(q) or _is_account_risk_page(q):
                 _log("lian enter: 安全验证/账号风险页 -> 异常")
                 return "safe_verify"
-            if _ocr_find_green_btn_rgb(img) is not None:
-                _log("lian enter: 人脸弹窗 -> 异常")
-                return False
-            if _ocr_is_tips_q(img):
+            if _ocr_is_tips_q(q):
                 _log("lian enter: 温馨提示弹窗 -> 异常")
                 return False
         except Exception as _c4:
@@ -12188,5 +12214,232 @@ def _is_safe_verify_page(img):
 
 try:
     _log("fix1224i loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 J _LIAN_PATCH_1224J ====================
+# ① 「明明是人脸账号却说不是人脸」：异常原因先被“人脸验证”设为 人脸识别，又被后面
+#    温馨提示弹窗的文案覆盖成 温馨提示 → 用户中心判成“不是人脸、不移入无效”。
+#    这里锁定：只要有“人脸”字样（除“不是人脸”本身）原因就固定为 人脸识别，后续不再覆盖。
+# ② 一键连等待标题页：遇到人脸识别验证弹窗 / 安全验证 / 温馨提示 / 设备风险等界面，
+#    立刻识别该界面并转对应流程，不再傻等 200 秒超时。
+# ③ 人脸弹窗检测：统一先转 RGB888 再找绿按钮，并加 OCR 文案兜底（人脸识别/人脸验证/开始进行人脸）。
+_LIAN_PATCH_1224J = "2026-12-24-10"
+
+
+def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
+    try:
+        _flow_inv_reason_set("")
+    except Exception:
+        pass
+    _seen_face = [False]
+
+    def _stf_(s_):
+        t = str(s_ or "")
+        if ("人脸" in t) and ("不是人脸" not in t):
+            _seen_face[0] = True
+            _flow_inv_reason_set("人脸识别")
+        elif not _seen_face[0]:
+            if "安全验证" in t:
+                _flow_inv_reason_set("安全验证")
+            elif "温馨提示" in t:
+                _flow_inv_reason_set("温馨提示")
+        if status_fn is not None:
+            try:
+                status_fn(s_)
+            except Exception:
+                pass
+
+    return _invalid_account_flow_orig(w, stop_fn=stop_fn, status_fn=_stf_, acct=acct)
+
+
+def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
+    """点完登录必须等到「标题页（登录游戏按钮 + 区服名）」出现才算进入。
+    ★ 2026-12-24 J：登录过程中遇到哪个界面就识别哪个界面，立刻按该界面继续：
+      - 人脸识别验证弹窗（绿色「同意并开始进行人脸识别」/文字「人脸识别验证」）→ 立刻按人脸异常返回
+      - 登录安全验证（6位验证码）→ 识别验证码并自动发送
+      - 设备风险 / 安全验证 / 温馨提示 → 立刻按异常返回
+      - 正在连接…→ 继续等；标题页 → 成功
+    """
+    t0 = _time.monotonic()
+    deadline = t0 + max(45.0, float(timeout))
+    hard_max = t0 + 900.0
+    _time.sleep(2.4)
+    polls = 0
+    last_code = ""
+    conn = 0
+
+    def _st(msg):
+        if status_fn is not None:
+            try:
+                status_fn(msg)
+            except Exception:
+                pass
+
+    while True:
+        now = _time.monotonic()
+        if stop_fn():
+            return False
+        if now > hard_max:
+            _log("lian enter: 兜底 15 分钟到，仍未出现标题页 -> 失败")
+            return False
+        if now > deadline:
+            _log("lian enter: 超时未出现标题页 -> 失败")
+            return False
+        img = None
+        try:
+            img = _dev_shot_image(w)
+        except Exception:
+            img = None
+        polls += 1
+        if img is None:
+            _time.sleep(0.8)
+            continue
+        q = img
+        try:
+            from PySide6.QtGui import QImage as _QJ
+            if q.format() != _QJ.Format_RGB888:
+                q = q.convertToFormat(_QJ.Format_RGB888)
+        except Exception:
+            pass
+
+        # 0) ★ 遇到哪个界面就先认哪个界面：人脸识别验证弹窗 → 立刻转异常处理（绝不傻等超时）
+        try:
+            if _ocr_find_green_btn_rgb(q) is not None:
+                _log("lian enter: 人脸识别验证弹窗 -> 转异常处理")
+                _st("当前界面是人脸识别验证弹窗，按人脸异常账号处理…")
+                return False
+        except Exception as _c0:
+            _log("lian enter face check err %r" % (_c0,))
+        if polls % 2 == 0:
+            try:
+                _ft = _flow_ocr_text(q, False)
+                if ("人脸识别" in _ft) or ("人脸验证" in _ft) or ("开始进行人脸" in _ft):
+                    _log("lian enter: OCR 到人脸识别验证弹窗 -> 转异常处理")
+                    _st("当前界面是人脸识别验证弹窗，按人脸异常账号处理…")
+                    return False
+            except Exception:
+                pass
+
+        # 1) 正在连接转圈：等，并顺延
+        try:
+            if _flow_is_connecting_page(q):
+                conn += 1
+                if conn in (1, 3) or conn % 30 == 0:
+                    _log("lian enter: 正在连接…第%d次，继续等" % conn)
+                    _st("游戏正在连接…继续等")
+                deadline = max(deadline, _time.monotonic() + 120.0)
+                _time.sleep(1.0)
+                continue
+        except Exception as _c1:
+            _log("lian enter conn check err %r" % (_c1,))
+
+        # 2) 标题页：出现「登录游戏」按钮（其上方即区服名）就算进入
+        _btn_hit = False
+        try:
+            if _ocr_find_login_game_btn_rgb(q) is not None:
+                _btn_hit = True
+        except Exception as _c2:
+            _log("lian enter title check err %r" % (_c2,))
+        # 2.1) 区服条显示具体区服名 ＝ 登录成功；「未选择服务器」不算
+        if not _btn_hit and polls % 2 == 0:
+            try:
+                _sn_txt = ""
+                for _it in (_ocr_region_q(q, 0.26, 0.47, 0.62, 0.63) or []):
+                    _sn_txt += str(_it.get("text") or "")
+                _sn_txt = _sn_txt.replace(" ", "").replace("\u3000", "")
+                _bad_sn = ("未选择", "选择服务器", "登录游戏", "游戏下载", "客服", "发送",
+                           "验证", "风险", "协议", "隐私", "下一步", "网易邮箱", "快速游戏",
+                           "同意", "立即", "提示", "尊敬")
+                if (2 <= len(_sn_txt) <= 12
+                        and not any(_b in _sn_txt for _b in _bad_sn)
+                        and not _mh_is_verify_code_page_1224f(q)):
+                    _log("lian enter: 区服条已显示区服名「%s」-> 进入" % _sn_txt)
+                    _st("区服名已显示（%s），继续绑定…" % _sn_txt)
+                    _time.sleep(1.0)
+                    return True
+            except Exception as _c22:
+                _log("lian enter server name err %r" % (_c22,))
+        # 2.2) RGB 没命中时，每 3 轮 OCR 兜底：读到「登录游戏」四字＝标题页已就绪
+        if not _btn_hit and polls % 3 == 0:
+            try:
+                _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(q) or []))
+                _otxt = _otxt.replace(" ", "").replace("\u3000", "")
+                if "登录游戏" in _otxt:
+                    _log("lian enter: OCR 读到标题页「登录游戏」-> 进入")
+                    _btn_hit = True
+            except Exception as _c25:
+                _log("lian enter ocr title err %r" % (_c25,))
+        if _btn_hit:
+            _log("lian enter: 标题页已出现（登录游戏/区服名）-> 进入")
+            _st("标题页已出现，继续绑定…")
+            _time.sleep(1.0)
+            return True
+
+        # 2.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
+        if polls % 3 == 0:
+            try:
+                _stq = _ocr_login_state_q(q)
+                if _stq in ("in_game", "menu"):
+                    _log("lian enter: 已在游戏内（%s）-> 进入" % _stq)
+                    _st("已在游戏内，继续绑定…")
+                    _time.sleep(0.8)
+                    return True
+            except Exception:
+                pass
+
+        # 3) 验证码页：自动发码
+        st = None
+        try:
+            st = _dev_shot_stats(w)
+        except Exception:
+            st = None
+        if st is not None and st.get("center_white", 0.0) >= 0.35 and st.get("luma", 0.0) >= 45.0:
+            info = None
+            try:
+                info = _ocr_verify_screen(w)
+            except Exception:
+                info = None
+            if info and info.get("code"):
+                if info["code"] != last_code:
+                    last_code = info["code"]
+                    _st("识别到验证码%s，自动发送…" % last_code)
+                    ok = False
+                    try:
+                        ok = _verify_auto_worker(w, stop_fn, status_fn, True)
+                    except Exception as _v1:
+                        _log("lian enter verify err %r" % (_v1,))
+                    if ok:
+                        _time.sleep(1.2)
+                        deadline = max(deadline, _time.monotonic() + 120.0)
+                        continue
+                elif polls % 4 == 0:
+                    _log("lian enter: 验证码页还在 code=%s 补点已发送" % last_code)
+                    try:
+                        _verify_tap_sent_retry(w, status_fn, 2)
+                    except Exception:
+                        pass
+
+        # 4) 设备风险 / 安全验证 / 温馨提示
+        try:
+            if _is_device_risk_page(q):
+                _log("lian enter: 设备风险页 -> 停止")
+                return "device_risk"
+            if _is_safe_verify_page(q) or _is_account_risk_page(q):
+                _log("lian enter: 安全验证/账号风险页 -> 异常")
+                return "safe_verify"
+            if _ocr_is_tips_q(q):
+                _log("lian enter: 温馨提示弹窗 -> 异常")
+                return False
+        except Exception as _c4:
+            _log("lian enter risk check err %r" % (_c4,))
+        _time.sleep(0.8)
+
+
+
+
+try:
+    _log("fix1224j loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
