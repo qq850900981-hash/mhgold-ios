@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh53"
+FLOW_VER = "2026-12-24tsh50"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4587,148 +4587,6 @@ try:
             pass
 except Exception as _e_rd:
     _log("rawdir err %r" % (_e_rd,))
-
-
-# ============ 收货面板：每轮比对都刷新，重复命中也要显示 ============
-# 原来 _on_auto_done 只在「首次比对」或「出现没见过的 (收购人,账号,区服)」时才重绘，
-# 同一人对同一个区重复报价时 new 恒为空，界面就定格在上一轮，看着像助手不干活。
-# 这里在原方法之后再补一次渲染：只要命中条数/时间有变化就重绘，不再受去重影响。
-def _mh_auto_refresh_install_v2():
-    import sys as _s
-    _gp2 = _s.modules.get("gold_panel")
-    if _gp2 is None:
-        return
-    _RP2 = getattr(_gp2, "RecvPanel", None)
-    _hb = getattr(_gp2, "_rcv_hits_block", None)
-    if _RP2 is None or _hb is None or not hasattr(_RP2, "_on_auto_done"):
-        return
-    _v = str(globals().get("FLOW_VER", ""))
-    if str(getattr(_gp2, "_mh_ar_ver", "") or "") == _v:
-        return
-    _cur2 = _RP2._on_auto_done
-    _orig2 = getattr(_cur2, "_mh_prev", None) or _cur2
-
-    def _on_auto_done(self, p):
-        try:
-            _orig2(self, p)
-        except Exception as _e0:
-            _log("auto orig err %r" % (_e0,))
-        try:
-            if not p or not p.get("ok"):
-                return
-            import time as _t3
-            res = p.get("res") or []
-            gl = p.get("gl") or []
-            _n = 0
-            _max_at = ""
-            for _r in res:
-                for _h in (_r.get("hits") or []):
-                    _n += 1
-                    _a = str(_r.get("at") or "")
-                    if _a > _max_at:
-                        _max_at = _a
-            if not _n:
-                return
-            _sig = (_n, _max_at)
-            if _sig == getattr(self, "_mh_ar_sig", None):
-                return
-            self._mh_ar_sig = _sig
-            _gmap = {str(g.get("who") or ""): str(g.get("group") or "") for g in gl}
-            blocks, brief_blocks, data, tot, ng = [], [], [], 0, 0
-            for _r in res:
-                _hits = _r.get("hits") or []
-                if not _hits:
-                    continue
-                _blk = {"who": _r.get("who") or "", "at": _r.get("at") or "",
-                        "hits": _hits,
-                        "group": _r.get("group") or _gmap.get(str(_r.get("who") or ""), "")}
-                try:
-                    if self._is_block_sold(_blk):
-                        continue
-                    _fb = self._filter_sold_hits(_blk)
-                except Exception:
-                    _fb = _blk
-                if not _fb:
-                    continue
-                _blk = _fb
-                _hits = _blk.get("hits") or []
-                ng += 1
-                tot += len(_hits)
-                _rt = self.ed_ratio.text().strip() if hasattr(self, "ed_ratio") else ""
-                blocks.append(_hb(_r.get("who") or "", _r.get("at") or "", _hits, ratio=_rt))
-                brief_blocks.append(_hb(_r.get("who") or "", _r.get("at") or "", _hits,
-                                        brief=True, ratio=_rt))
-                data.append(_blk)
-            _head = "微信群收货 · 全量比对 · 可出 %d 条（%d 人）" % (tot, ng)
-            self._res = {"hits": [], "items": [], "zones": 0, "who": "",
-                         "time": _t3.strftime("%m-%d %H:%M"), "ratio": ""}
-            self._res_text = _head + "\n\n" + ("\n\n".join(brief_blocks) if brief_blocks else "没有达标的账号")
-            self._render(data, _head)
-            try:
-                self.btn_copy.setEnabled(True)
-            except Exception:
-                pass
-            self._save_last()
-            try:
-                self.lab_stat.setText("自动拉取 %s · 全量比对：%d 人，可出 %d 条" % (
-                    _t3.strftime("%H:%M"), ng, tot))
-            except Exception:
-                pass
-            _log("auto refresh n=%d tot=%d ng=%d" % (_n, tot, ng))
-        except Exception as _e1:
-            _log("auto refresh err %r" % (_e1,))
-
-    _on_auto_done._mh_prev = _orig2
-    _on_auto_done._mh_ar_ver = _v
-    _RP2._on_auto_done = _on_auto_done
-    _gp2._mh_ar_ver = _v
-    # 热载入重建类后，屏幕上那个实例还挂在旧类上：给真正在用的类也装上
-    # 注意信号 auto_done 里存的是建类时绑定的旧方法对象，只换类属性不会改已连接的槽，
-    # 必须把信号重新连到新方法上，否则补丁永不触发。
-    try:
-        from PySide6.QtWidgets import QApplication as _QA2
-        _nn = 0
-        _cand = 0
-        _relink = 0
-        for _w in _QA2.allWidgets():
-            try:
-                if not hasattr(_w, "_on_auto_done"):
-                    continue
-                _cand += 1
-                _cc = type(_w)
-                _ff = getattr(_cc, "_on_auto_done", None)
-                if getattr(_ff, "_mh_ar_ver", "") != _v:
-                    _cc._on_auto_done = _on_auto_done
-                    _nn += 1
-                _sig_obj = getattr(_w, "auto_done", None)
-                if _sig_obj is not None:
-                    try:
-                        _sig_obj.disconnect()
-                    except Exception:
-                        pass
-                    try:
-                        _sig_obj.connect(_w._on_auto_done)
-                        _relink += 1
-                    except Exception as _e3l:
-                        _log("auto relink err %r" % (_e3l,))
-            except Exception:
-                pass
-        _log("auto refresh rebound n=%d cand=%d relink=%d ver=%s" % (_nn, _cand, _relink, _v))
-    except Exception as _e2:
-        _log("auto refresh rebind err %r" % (_e2,))
-
-
-try:
-    _mh_auto_refresh_install_v2()
-    _T2 = globals().get("_T")
-    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
-    if _tm2 is not None:
-        try:
-            _tm2.timeout.connect(_mh_auto_refresh_install_v2)
-        except Exception:
-            pass
-except Exception as _e_ar:
-    _log("auto refresh install err %r" % (_e_ar,))
 
 
 # ============ 收货助手：在 读/发 灯正上方再加一个「面板」灯 ============
@@ -10490,3 +10348,299 @@ try:
         pass
 except Exception:
     pass
+
+
+# tsh45 read-only diagnostics for big screen open
+try:
+    import sys as _s45, traceback as _tb45
+    _u45 = _s45.modules.get("ui_tweak")
+    _dc45 = None
+    for _n, _m in list(_s45.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc45 = _m
+            break
+    if _dc45 is not None and not getattr(_dc45.MainWindow, "_mh_diag45", False):
+        _o45 = _dc45.MainWindow._open_live
+        def _open_live_diag(self, *a, **k):
+            try:
+                _u45._log("OPENLIVE call args=%r kwargs=%r" % (a, k))
+            except Exception:
+                pass
+            try:
+                r = _o45(self, *a, **k)
+                try:
+                    _u45._log("OPENLIVE ok live_wins=%d" % len(getattr(self, "_live_wins", {}) or {}))
+                except Exception:
+                    pass
+                return r
+            except Exception as _e:
+                try:
+                    _u45._log("OPENLIVE EXC %r\n%s" % (_e, _tb45.format_exc()))
+                except Exception:
+                    pass
+                raise
+        _dc45.MainWindow._open_live = _open_live_diag
+        _dc45.MainWindow._mh_diag45 = True
+    from PySide6.QtCore import QObject as _QO45, Slot as _SL45, Qt as _Qt45, QMetaObject as _QM45, QTimer as _QT45
+    from PySide6.QtWidgets import QApplication as _QA45
+    _app45 = _QA45.instance()
+    class _D45(_QO45):
+        def __init__(self):
+            super().__init__(); self.t = None
+        @_SL45()
+        def start(self):
+            self.t = _QT45(self); self.t.setInterval(700); self.t.timeout.connect(self.bl); self.t.start(); self.bl()
+        @_SL45()
+        def bl(self):
+            try:
+                rows = []
+                for w in _app45.allWidgets():
+                    if w.__class__.__name__ == "LiveWindow":
+                        g = w.geometry()
+                        rows.append("vis=%s hid=%s op=%.2f geo=%d,%d %dx%d top=%s par=%s flags=%s" % (w.isVisible(), w.isHidden(), w.windowOpacity(), g.x(), g.y(), g.width(), g.height(), w.isWindow(), w.parent().__class__.__name__ if w.parent() else None, int(w.windowFlags())))
+                _u45._log("LIVESTATE " + ("; ".join(rows) if rows else "none"))
+            except Exception as _e:
+                _u45._log("LIVESTATE err %r" % (_e,))
+    _d45 = _D45(); _d45.moveToThread(_app45.thread())
+    _u45.__dict__["_mh_diag45"] = _d45
+    _QM45.invokeMethod(_d45, "start", _Qt45.QueuedConnection)
+except Exception as _e:
+    try:
+        _u45._log("DIAG45 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh46: 打开大屏返回后强制显示/不透明（修复已存在但隐藏的大屏被 _open_live 提前 return 不 show）
+try:
+    import sys as _s46, traceback as _tb46
+    _u46 = _s46.modules.get("ui_tweak")
+    _dc46 = None
+    for _n, _m in list(_s46.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc46 = _m; break
+    if _dc46 is not None and not getattr(_dc46.MainWindow, "_mh_openfix46", False):
+        _o46 = _dc46.MainWindow._open_live
+        def _open_live_fix46(self, dev, *a, **k):
+            try:
+                win = _o46(self, dev, *a, **k)
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 EXC %r\n%s" % (_e, _tb46.format_exc()))
+                except Exception:
+                    pass
+                raise
+            try:
+                _u46._log("OPEN46 ret=%s" % (win.__class__.__name__ if win is not None else None))
+                if win is not None:
+                    try:
+                        win.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    try:
+                        if not win.isVisible():
+                            win.show()
+                    except Exception:
+                        pass
+                    try:
+                        win.raise_(); win.activateWindow()
+                    except Exception:
+                        pass
+                    try:
+                        g = win.geometry()
+                        _u46._log("OPEN46 win vis=%s op=%.2f geo=%d,%d %dx%d" % (win.isVisible(), win.windowOpacity(), g.x(), g.y(), g.width(), g.height()))
+                    except Exception:
+                        pass
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 post err %r" % (_e,))
+                except Exception:
+                    pass
+            return win
+        _dc46.MainWindow._open_live = _open_live_fix46
+        _dc46.MainWindow._mh_openfix46 = True
+        try:
+            _u46._log("OPEN46 installed")
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u46._log("OPEN46 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh47: 用原版 pyc 的 code object + 目标类 __class__ cell 重建每个 LiveWindow/Canvas 的原始方法，修复 super() 类型不匹配
+try:
+    import sys as _s47, types as _t47, os as _os47, importlib.util as _iu47
+    _u47 = _s47.modules.get("ui_tweak")
+    _orig_mod47 = None
+    for _n, _m in list(_s47.modules.items()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "LiveWindow"):
+            fp = getattr(_m, "__file__", None) or r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            if not _os47.path.isfile(fp):
+                fp = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            try:
+                spec = _iu47.spec_from_file_location("_mh_orig_rtclive47", fp)
+                om = _iu47.module_from_spec(spec)
+                _s47.modules["_mh_orig_rtclive47"] = om
+                spec.loader.exec_module(om)
+                _orig_mod47 = om
+                break
+            except Exception as _e:
+                try: _u47._log("TSH47 load orig err %r" % (_e,))
+                except Exception: pass
+    def _mk47(code, moddict, cls):
+        fv = code.co_freevars
+        if fv:
+            cells = tuple((lambda c=cls: (lambda: c))() for _ in fv)
+            cells = tuple(type((lambda: None).__closure__[0])(cls) if False else (lambda c=cls: (lambda: c))().__closure__[0] for _ in fv)
+            return _t47.FunctionType(code, moddict, "__init__", None, cells)
+        return _t47.FunctionType(code, moddict, "__init__")
+    if _orig_mod47 is not None:
+        oLW = _orig_mod47.LiveWindow
+        oCV = getattr(_orig_mod47, "Canvas", None)
+        for _n, _m in list(_s47.modules.items()):
+            if _m is None or _m is _orig_mod47 or "rtclive" not in str(getattr(_m, "__name__", "")):
+                continue
+            L = getattr(_m, "LiveWindow", None)
+            if L is not None and L is not oLW:
+                code = oLW.__init__.__code__
+                fv = code.co_freevars
+                cl = ()
+                if fv:
+                    cell = (lambda c: (lambda: c))(L).__closure__[0]
+                    cl = tuple(cell for _ in fv)
+                L.__init__ = _t47.FunctionType(code, _m.__dict__, "__init__", None, cl)
+                for _a in ("_mh_wait_frame", "_mh_direct_preload"):
+                    try: delattr(L, _a)
+                    except Exception: pass
+            C = getattr(_m, "Canvas", None)
+            if C is not None and oCV is not None and C is not oCV:
+                pc = oCV.paintEvent.__code__
+                pfv = pc.co_freevars
+                pcl = ()
+                if pfv:
+                    pcell = (lambda c: (lambda: c))(C).__closure__[0]
+                    pcl = tuple(pcell for _ in pfv)
+                try:
+                    C.paintEvent = _t47.FunctionType(pc, _m.__dict__, "paintEvent", None, pcl)
+                except Exception:
+                    pass
+        try:
+            _u47._log("TSH47 init rebuilt from pyc orig=%s" % (oLW.__init__.__qualname__,))
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u47._log("TSH47 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh48: 补回重建 __init__ 丢失的默认参数(parent=None 等)
+try:
+    import sys as _s48, os as _os48, importlib.util as _iu48
+    _u48 = _s48.modules.get("ui_tweak")
+    _om48 = None
+    fp48 = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+    spec48 = _iu48.spec_from_file_location("_mh_orig_rtclive48", fp48)
+    _om48 = _iu48.module_from_spec(spec48); _s48.modules["_mh_orig_rtclive48"] = _om48
+    spec48.loader.exec_module(_om48)
+    oi48 = _om48.LiveWindow.__init__
+    _def48 = oi48.__defaults__
+    _kw48 = oi48.__kwdefaults__
+    for _n, _m in list(_s48.modules.items()):
+        if _m is None or _m is _om48 or "rtclive" not in str(getattr(_m, "__name__", "")):
+            continue
+        L = getattr(_m, "LiveWindow", None)
+        if L is not None:
+            try:
+                L.__init__.__defaults__ = _def48
+                L.__init__.__kwdefaults__ = _kw48
+            except Exception:
+                pass
+        C = getattr(_m, "Canvas", None)
+        oC = getattr(_om48, "Canvas", None)
+        if C is not None and oC is not None:
+            try:
+                C.paintEvent.__defaults__ = oC.paintEvent.__defaults__
+                C.paintEvent.__kwdefaults__ = oC.paintEvent.__kwdefaults__
+            except Exception:
+                pass
+    _u48._log("TSH48 defaults restored %r" % (_def48,))
+except Exception as _e:
+    try:
+        _u48._log("TSH48 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh49: 停掉诊断轮询定时器，避免 700ms 一次的界面卡顿
+try:
+    import sys as _s49
+    _u49 = _s49.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO49, Slot as _SL49, Qt as _Qt49, QMetaObject as _QM49
+    from PySide6.QtWidgets import QApplication as _QA49
+    _app49 = _QA49.instance()
+    class _STOP49(_QO49):
+        @_SL49()
+        def run(self):
+            for _k in ("_mh_diag45", "_mh_livedbg3", "_mh_livedbg2", "_mh_livedbg_timer", "_mh_livedbg2_timer"):
+                _o = _u49.__dict__.get(_k)
+                if _o is None:
+                    continue
+                try:
+                    _t = getattr(_o, "t", None) or _o
+                    if _t is not None and hasattr(_t, "stop"):
+                        _t.stop()
+                    if hasattr(_o, "stop"):
+                        _o.stop()
+                except Exception:
+                    pass
+            try:
+                _u49._log("TSH49 diag timers stopped")
+            except Exception:
+                pass
+    st49 = _STOP49(); st49.moveToThread(_app49.thread())
+    _u49.__dict__["_mh_stop49"] = st49
+    _QM49.invokeMethod(st49, "run", _Qt49.QueuedConnection)
+except Exception as _e:
+    try:
+        _u49._log("TSH49 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh50: 停掉全部历史诊断 QTimer（多次热更累积的 700ms 轮询）
+try:
+    import sys as _s50, gc as _gc50
+    _u50 = _s50.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO50, Slot as _SL50, Qt as _Qt50, QMetaObject as _QM50, QTimer as _QT50
+    from PySide6.QtWidgets import QApplication as _QA50
+    _app50 = _QA50.instance()
+    class _STOP50(_QO50):
+        @_SL50()
+        def run(self):
+            n = 0
+            for o in list(_gc50.get_objects()):
+                try:
+                    if isinstance(o, _QT50) and o.isActive():
+                        par = o.parent()
+                        pn = par.__class__.__name__ if par is not None else ""
+                        if pn in ("_D45", "_DBG35", "_DBG36", "_STOP49") or "livedbg" in str(getattr(o, "objectName", "")):
+                            o.stop(); n += 1
+                except Exception:
+                    pass
+            try:
+                _u50._log("TSH50 stopped diag timers n=%d" % n)
+            except Exception:
+                pass
+    st50 = _STOP50(); st50.moveToThread(_app50.thread())
+    _u50.__dict__["_mh_stop50"] = st50
+    _QM50.invokeMethod(st50, "run", _Qt50.QueuedConnection)
+except Exception as _e:
+    try:
+        _u50._log("TSH50 err %r" % (_e,))
+    except Exception:
+        pass
