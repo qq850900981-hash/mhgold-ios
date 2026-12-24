@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh54"
+FLOW_VER = "2026-12-24tsh58"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10674,3 +10674,120 @@ except Exception as _e:
         _u50._log("TSH50 err %r" % (_e,))
     except Exception:
         pass
+
+
+
+# ================= tsh58: 大屏构造完立刻补侧栏（show 前就齐） =================
+def _mh_T58():
+    try:
+        return _T
+    except Exception:
+        return {}
+
+
+def _mh_log58(s):
+    try:
+        _log(s)
+    except Exception:
+        pass
+
+
+def _mh_live_cls58():
+    try:
+        import sys as _s
+        for nm in ("rt.rtclive", "rtclive"):
+            mod = _s.modules.get(nm)
+            if mod is not None:
+                c = getattr(mod, "LiveWindow", None)
+                if c is not None:
+                    return c
+        for nm in ("rt.rtclive", "rtclive"):
+            try:
+                mod = __import__(nm, fromlist=["LiveWindow"])
+                c = getattr(mod, "LiveWindow", None)
+                if c is not None:
+                    return c
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _mh_live_init58():
+    try:
+        if _mh_T58().get("_mh_init58_ok"):
+            return
+        cls = _mh_live_cls58()
+        if cls is None:
+            _mh_log58("[side58] no LiveWindow")
+            return
+        _prev = cls.__init__
+
+        def _init58(self, *a, **k):
+            _prev(self, *a, **k)
+            try:
+                _top = False
+                try:
+                    _top = self.isWindow() and self.parent() is None
+                except Exception:
+                    _top = self.parent() is None
+                if getattr(self, "b_home", None) is not None and _top:
+                    import time as _t
+                    _t0 = _t.time()
+                    try:
+                        _patch_rot_button(self)
+                    except Exception as _e:
+                        _mh_log58("[side58] rot err %r" % (_e,))
+                    try:
+                        _scan()
+                    except Exception as _e:
+                        _mh_log58("[side58] scan err %r" % (_e,))
+                    try:
+                        self._mh_side_dirty = True
+                    except Exception:
+                        pass
+                    _mh_log58("[side58] init 预补 %.0fms num=%s" % (
+                        (_t.time() - _t0) * 1000.0, str(getattr(self, "num", "") or "")))
+            except Exception as _e:
+                _mh_log58("[side58] prep err %r" % (_e,))
+
+        cls.__init__ = _init58
+        _mh_T58()["_mh_init58_ok"] = True
+        _mh_log58("[side58] LiveWindow.__init__ patched")
+    except Exception as _e:
+        _mh_log58("[side58] install err %r" % (_e,))
+
+
+def _mh_boot58():
+    try:
+        import sys as _s
+        from PySide6.QtCore import QObject as _QO, Slot as _SL, Qt as _Qt, QMetaObject as _QM, QTimer as _QT
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+
+        class _B58(_QO):
+            @_SL()
+            def run(self):
+                _mh_live_init58()
+                t = _QT(self)
+                t.setInterval(4000)
+                t.timeout.connect(_mh_live_init58)
+                t.start()
+                self._t58 = t
+
+        b = _B58()
+        b.moveToThread(app.thread())
+        _mh_T58()["_mh_boot58"] = b
+        _QM.invokeMethod(b, "run", _Qt.QueuedConnection)
+        _mh_log58("[boot58] invoked")
+    except Exception as _e:
+        _mh_log58("[boot58] err %r" % (_e,))
+
+
+try:
+    _mh_boot58()
+except Exception:
+    pass
