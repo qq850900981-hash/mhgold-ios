@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224g"
+FLOW_VER = "2026-12-24tsh69fix1224h"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11958,5 +11958,181 @@ def _ensure_login_email_page(w, stop_fn=None, status_fn=None, timeout=55.0, acct
 
 try:
     _log("fix1224g loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 H _LIAN_PATCH_1224H ====================
+# 等待标题页：区服名判定收紧，登录安全验证页不能被“客服。”当成区服名。
+_LIAN_PATCH_1224H = "2026-12-24-8"
+
+def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
+    """e61：点完登录必须等到「标题页（区服名 + 登录游戏按钮）」出现才算进入。
+    - 「正在连接……」转圈：继续等，每看到一次再顺延 2 分钟，绝不当失败
+    - 验证码页：自动识别六位码 → 发码 → 点已发送
+    - 设备风险 / 安全验证 / 人脸弹窗 / 温馨提示：按异常返回
+    """
+    t0 = _time.monotonic()
+    deadline = t0 + max(45.0, float(timeout))
+    hard_max = t0 + 900.0
+    _time.sleep(2.4)
+    polls = 0
+    last_code = ""
+    conn = 0
+
+    def _st(msg):
+        if status_fn is not None:
+            try:
+                status_fn(msg)
+            except Exception:
+                pass
+
+    while True:
+        now = _time.monotonic()
+        if stop_fn():
+            return False
+        if now > hard_max:
+            _log("lian enter: 兜底 15 分钟到，仍未出现标题页 -> 失败")
+            return False
+        if now > deadline:
+            _log("lian enter: 超时未出现标题页 -> 失败")
+            return False
+        img = None
+        try:
+            img = _dev_shot_image(w)
+        except Exception:
+            img = None
+        polls += 1
+        if img is None:
+            _time.sleep(0.8)
+            continue
+        # 1) 正在连接转圈：等，并顺延
+        try:
+            if _flow_is_connecting_page(img):
+                conn += 1
+                if conn in (1, 3) or conn % 30 == 0:
+                    _log("lian enter: 正在连接…第%d次，继续等" % conn)
+                    _st("游戏正在连接…继续等")
+                deadline = max(deadline, _time.monotonic() + 120.0)
+                _time.sleep(1.0)
+                continue
+        except Exception as _c1:
+            _log("lian enter conn check err %r" % (_c1,))
+        # 1.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
+        try:
+            _stq = None
+            try:
+                _stq = _ocr_login_state_q(img)
+            except Exception:
+                _stq = None
+            if _stq in ("in_game", "menu"):
+                _log("lian enter: 已在游戏内（%s）-> 进入" % _stq)
+                _st("已在游戏内，继续绑定…")
+                _time.sleep(0.8)
+                return True
+        except Exception as _c15:
+            _log("lian enter in_game check err %r" % (_c15,))
+        # 2) 标题页：出现「登录游戏」按钮（其上方即区服名）就算进入
+        _btn_hit = False
+        try:
+            if _ocr_find_login_game_btn_rgb(img) is not None:
+                _btn_hit = True
+        except Exception as _c2:
+            _log("lian enter title check err %r" % (_c2,))
+        # 2.1) 区服条显示具体区服名（如「三阳开泰」）＝登录成功；「未选择服务器」不算
+        if not _btn_hit and polls % 2 == 0:
+            try:
+                _sn_txt = ""
+                for _it in (_ocr_region_q(img, 0.26, 0.47, 0.62, 0.63) or []):
+                    _sn_txt += str(_it.get("text") or "")
+                _sn_txt = _sn_txt.replace(" ", "").replace("\u3000", "")
+                _bad_sn = ("未选择", "选择服务器", "登录游戏", "游戏下载", "客服", "发送",
+                           "验证", "风险", "协议", "隐私", "下一步", "网易邮箱", "快速游戏",
+                           "同意", "立即", "提示", "尊敬")
+                if (2 <= len(_sn_txt) <= 12
+                        and not any(_b in _sn_txt for _b in _bad_sn)
+                        and not _mh_is_verify_code_page_1224f(img)):
+                    _log("lian enter: 区服条已显示区服名「%s」-> 进入" % _sn_txt)
+                    _st("区服名已显示（%s），继续绑定…" % _sn_txt)
+                    _time.sleep(1.0)
+                    return True
+            except Exception as _c22:
+                _log("lian enter server name err %r" % (_c22,))
+        # 2.2) RGB 没命中时，每 3 轮 OCR 兜底：读到「登录游戏」四字＝标题页已就绪
+        if not _btn_hit and polls % 3 == 0:
+            try:
+                _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(img) or []))
+                _otxt = _otxt.replace(" ", "").replace("\u3000", "")
+                if "登录游戏" in _otxt:
+                    _log("lian enter: OCR 读到标题页「登录游戏」-> 进入")
+                    _btn_hit = True
+            except Exception as _c25:
+                _log("lian enter ocr title err %r" % (_c25,))
+        if _btn_hit:
+            _log("lian enter: 标题页已出现（登录游戏/区服名）-> 进入")
+            _st("标题页已出现，继续绑定…")
+            _time.sleep(1.0)
+            return True
+        # 3) 验证码页：自动发码
+        st = None
+        try:
+            st = _dev_shot_stats(w)
+        except Exception:
+            st = None
+        if st is not None and st.get("center_white", 0.0) >= 0.35 and st.get("luma", 0.0) >= 45.0:
+            info = None
+            try:
+                info = _ocr_verify_screen(w)
+            except Exception:
+                info = None
+            if info and info.get("code"):
+                if info["code"] != last_code:
+                    last_code = info["code"]
+                    _st("识别到验证码%s，自动发送…" % last_code)
+                    ok = False
+                    try:
+                        ok = _verify_auto_worker(w, stop_fn, status_fn, True)
+                    except Exception as _v1:
+                        _log("lian enter verify err %r" % (_v1,))
+                    if ok:
+                        _time.sleep(1.2)
+                        deadline = max(deadline, _time.monotonic() + 120.0)
+                        continue
+                elif polls % 4 == 0:
+                    _log("lian enter: 验证码页还在 code=%s 补点已发送" % last_code)
+                    try:
+                        _verify_tap_sent_retry(w, status_fn, 2)
+                    except Exception:
+                        pass
+        # 4) 风险/人脸/提示
+        try:
+            if _is_device_risk_page(img):
+                _log("lian enter: 设备风险页 -> 停止")
+                return "device_risk"
+            if _is_safe_verify_page(img) or _is_account_risk_page(img):
+                _log("lian enter: 安全验证/账号风险页 -> 异常")
+                return "safe_verify"
+            if _ocr_find_green_btn_rgb(img) is not None:
+                _log("lian enter: 人脸弹窗 -> 异常")
+                return False
+            if _ocr_is_tips_q(img):
+                _log("lian enter: 温馨提示弹窗 -> 异常")
+                return False
+        except Exception as _c4:
+            _log("lian enter risk check err %r" % (_c4,))
+        _time.sleep(0.8)
+
+
+# ==================== 一键对时按钮（放在「ip 绑定」左边） ====================
+# 本模块经 ui_tweak 的 flow 热载入 exec 进 ui_tweak 命名空间，覆盖同名函数即生效。
+_TS_BUNDLE = "com.mhgold.timesync"
+_TS_PORT = 8765
+_TS_WAIT = 14
+_TS_SRV = {"started": False}
+_TS_STATE = {"busy": False, "msg": "", "done": True}
+
+
+try:
+    _log("fix1224h loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
