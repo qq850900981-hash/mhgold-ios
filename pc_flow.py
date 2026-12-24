@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh24"
+FLOW_VER = "2026-12-24tsh25"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9083,5 +9083,165 @@ def _mh_batch_reboot_patch3():
 
 try:
     _mh_batch_reboot_patch3()
+except Exception:
+    pass
+
+
+# ============ 批量重启按钮：不再弹窗，直接重启主界面已勾选的窗口 ============
+def _mh_batch_reboot_direct():
+    try:
+        import sys as _se
+        from PySide6.QtCore import QObject as _QOe, Slot as _SLe, Qt as _Qte, QMetaObject as _QMe, QTimer as _QTe, Signal as _Sige
+        from PySide6.QtWidgets import QApplication as _QAe, QPushButton as _QPe
+        app = _QAe.instance()
+        _u = _se.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BE(_QOe):
+            @_SLe()
+            def run(self):
+                import threading as _the, json as _je, urllib.request as _ue
+
+                class _SigBox(_QOe):
+                    sig = _Sige(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _je.dumps({"cmd": cmd}).encode()
+                            req = _ue.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ue.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _direct_reboot(mw):
+                    try:
+                        keys = set(mw.selected())
+                        devs = [d for d in mw.filtered() if mw.key_of(d) in keys]
+                    except Exception:
+                        devs = []
+                    if not devs:
+                        try:
+                            mw.notify("批量重启", "先勾选要重启的窗口。")
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
+                    except Exception:
+                        pass
+                    sb = _SigBox()
+                    def _done(txt):
+                        try:
+                            mw.notify("批量重启", txt)
+                        except Exception:
+                            pass
+                    sb.sig.connect(_done)
+
+                    def _work():
+                        okn = 0; fails = []
+                        for d in devs:
+                            ok, msg = _send(d)
+                            if ok:
+                                okn += 1
+                            else:
+                                fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                        txt = "批量重启完成 · 成功 %d/%d" % (okn, len(devs))
+                        if fails:
+                            txt += "\n失败：" + "；".join(fails[:6])
+                        try:
+                            sb.sig.emit(txt)
+                        except Exception:
+                            pass
+
+                    _the.Thread(target=_work, daemon=True).start()
+
+                def _wire():
+                    for w in app.topLevelWidgets():
+                        try:
+                            up = None
+                            for b in w.findChildren(_QPe):
+                                if "批量上传" in str(b.text()):
+                                    up = b
+                                    break
+                            if up is None:
+                                continue
+                            par = up.parentWidget()
+                            lay = par.layout() if par is not None else None
+                            if lay is None:
+                                continue
+                            # 清理重复按钮
+                            keep = getattr(w, "_mh_batch_top_ok", None)
+                            for i in range(lay.count() - 1, -1, -1):
+                                it = lay.itemAt(i)
+                                wb = it.widget() if it is not None else None
+                                if isinstance(wb, _QPe) and str(wb.text()).strip() == "批量重启" and wb is not keep:
+                                    lay.removeWidget(wb)
+                                    wb.setParent(None)
+                                    wb.deleteLater()
+                            if keep is None:
+                                keep = _QPe("批量重启", par)
+                                keep.setFixedHeight(32)
+                                keep.setCursor(_Qte.PointingHandCursor)
+                                keep.setToolTip("重启主界面已勾选的窗口")
+                                w._mh_batch_top_ok = keep
+                            try:
+                                keep.clicked.disconnect()
+                            except Exception:
+                                pass
+                            keep.clicked.connect(lambda _=False, ww=w: _direct_reboot(ww))
+                            idx = lay.indexOf(up)
+                            if idx >= 0:
+                                lay.insertWidget(idx, keep)
+                            else:
+                                lay.addWidget(keep)
+                            keep.show()
+                        except Exception:
+                            pass
+
+                _wire()
+                oldt = _u.__dict__.get("_mh_batch_direct_timer")
+                if oldt is not None:
+                    try:
+                        oldt.stop()
+                    except Exception:
+                        pass
+                t = _QTe(app)
+                t.setInterval(2000)
+                t.timeout.connect(lambda: _wire())
+                t.start()
+                _u.__dict__["_mh_batch_direct_timer"] = t
+                _u._log("batch reboot direct ready")
+
+        be = _BE()
+        be.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_direct_bridge"] = be
+        _QMe.invokeMethod(be, "run", _Qte.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s21
+            _s21.modules["ui_tweak"]._log("batch reboot direct bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_direct()
 except Exception:
     pass
