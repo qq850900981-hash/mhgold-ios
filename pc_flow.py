@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh26"
+FLOW_VER = "2026-12-24tsh27"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9383,5 +9383,118 @@ def _mh_batch_reboot_stop_jump():
 
 try:
     _mh_batch_reboot_stop_jump()
+except Exception:
+    pass
+
+
+# ============ 修复读取已勾选窗口：selected 是集合不是方法 ============
+def _mh_batch_reboot_fix_sel():
+    try:
+        import sys as _sg
+        from PySide6.QtCore import QObject as _QOg, Slot as _SLg, Qt as _Qtg, QMetaObject as _QMg, Signal as _Sigg
+        from PySide6.QtWidgets import QApplication as _QAg, QPushButton as _QPg
+        app = _QAg.instance()
+        _u = _sg.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BG(_QOg):
+            @_SLg()
+            def run(self):
+                import threading as _thg, json as _jg, urllib.request as _ug
+
+                class _SigBox(_QOg):
+                    sig = _Sigg(str)
+
+                def _send(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jg.dumps({"cmd": cmd}).encode()
+                            req = _ug.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ug.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _direct(mw):
+                    try:
+                        raw = getattr(mw, "selected", None)
+                        keys = set(raw() if callable(raw) else (raw or []))
+                        devs = [d for d in mw.filtered() if mw.key_of(d) in keys]
+                    except Exception as _e:
+                        _u._log("batch reboot sel err %r" % (_e,))
+                        devs = []
+                    if not devs:
+                        try:
+                            mw.notify("批量重启", "先勾选要重启的窗口。")
+                        except Exception:
+                            pass
+                        return
+                    try:
+                        mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
+                    except Exception:
+                        pass
+                    sb = _SigBox()
+                    sb.sig.connect(lambda txt: mw.notify("批量重启", txt))
+                    def _work():
+                        okn = 0; fails = []
+                        for d in devs:
+                            ok, msg = _send(d)
+                            if ok:
+                                okn += 1
+                            else:
+                                fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                        txt = "批量重启完成 · 成功 %d/%d" % (okn, len(devs))
+                        if fails:
+                            txt += "\n失败：" + "；".join(fails[:6])
+                        sb.sig.emit(txt)
+                    _thg.Thread(target=_work, daemon=True).start()
+
+                for w in app.topLevelWidgets():
+                    for b in w.findChildren(_QPg):
+                        if "批量上传" in str(b.text()):
+                            par = b.parentWidget()
+                            lay = par.layout() if par is not None else None
+                            if lay is None:
+                                continue
+                            keep = getattr(w, "_mh_batch_top_ok", None)
+                            if keep is None:
+                                continue
+                            try:
+                                keep.clicked.disconnect()
+                            except Exception:
+                                pass
+                            keep.clicked.connect(lambda _=False, ww=w: _direct(ww))
+                            _u._log("batch reboot sel fixed")
+                            return
+
+        bg = _BG()
+        bg.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_sel_bridge"] = bg
+        _QMg.invokeMethod(bg, "run", _Qtg.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s23
+            _s23.modules["ui_tweak"]._log("batch reboot sel bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_fix_sel()
 except Exception:
     pass
