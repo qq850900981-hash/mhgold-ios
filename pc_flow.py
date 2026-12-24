@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop3"
+FLOW_VER = "2026-12-25cleanloop4"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -13844,7 +13844,7 @@ def _aux_panel_value(q, label_words):
 _ROLE_SCAN_TAP_REGION_FB = (0.455, 0.586)   # 标题页区服条兜底坐标（截图2 红圈位置）
 _ROLE_SCAN_TAP_EXIST_FB = (0.201, 0.319)    # 「已有角色」按钮兜底坐标（截图3 箭头位置）
 _ROLE_SCAN_TAP_CLOSE_X = (0.928, 0.072)     # 角色/区服面板右上角红色 X（截图7 箭头位置）
-_ROLE_SCAN_MIN_LEVEL = 55                   # 只识别 55 级及以上角色
+_ROLE_SCAN_MIN_LEVEL = 1                     # 角色数量按角色列表里识别到的全部角色算（不再只数 55 级以上）
 _ROLE_SCAN_BAD_SN = ("未选择", "选择服务器", "登录游戏", "游戏下载", "客服", "发送", "验证", "风险",
                      "协议", "隐私", "下一步", "网易邮箱", "快速游戏", "同意", "立即", "提示", "尊敬")
 
@@ -14087,27 +14087,34 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
         good = [v for v in levels if v >= _ROLE_SCAN_MIN_LEVEL]
 
         # 4) 点右上角红色 X（截图7）关闭角色/区服页，回到标题页
+        #    点一次常常关不掉（红 X 有热区偏移/动画），改成最多 4 次、每次确认角色页真的消失
         if role_page_seen or server_page_seen:
-            _st("点红色 X 关闭角色列表页")
-            _tapf(_ROLE_SCAN_TAP_CLOSE_X[0], _ROLE_SCAN_TAP_CLOSE_X[1])
             closed = False
-            for _j in range(5):
-                _time.sleep(0.5)
+            for _k in range(4):
                 if _stop():
                     break
-                qq = _role_scan_shot_q(w)
-                if qq is None:
-                    continue
-                top_t2 = _role_scan_ocr_text(qq, 0.30, 0.16, 0.95, 0.28)
-                ttl2 = _role_scan_ocr_text(qq, 0.30, 0.66, 0.68, 0.82)
-                still_role = ("隐藏" in top_t2) or ("级以下" in top_t2)
-                if ("登录游戏" in ttl2) or (not still_role and _role_scan_ocr_text(qq, 0.02, 0.14, 0.40, 0.46).find("已有角色") < 0):
-                    closed = True
-                    break
-            if not closed:
-                _st("红色 X 关闭未确认，补点一次")
+                _st("点红色 X 关闭角色列表页（第%d次）" % (_k + 1))
                 _tapf(_ROLE_SCAN_TAP_CLOSE_X[0], _ROLE_SCAN_TAP_CLOSE_X[1])
-                _time.sleep(0.7)
+                for _j in range(6):
+                    _time.sleep(0.4)
+                    if _stop():
+                        break
+                    qq = _role_scan_shot_q(w)
+                    if qq is None:
+                        continue
+                    top_t2 = _role_scan_ocr_text(qq, 0.30, 0.16, 0.95, 0.28)
+                    ttl2 = _role_scan_ocr_text(qq, 0.30, 0.66, 0.68, 0.82)
+                    still_role = ("隐藏" in top_t2) or ("级以下" in top_t2)
+                    left_has = _role_scan_ocr_text(qq, 0.02, 0.14, 0.40, 0.46)
+                    left_has = ("已有角色" in left_has) or ("新服推荐" in left_has) or ("正式服" in left_has)
+                    if ("登录游戏" in ttl2) or (not still_role and not left_has):
+                        closed = True
+                        break
+                if closed:
+                    break
+                _time.sleep(0.3)
+            if not closed:
+                _st("红色 X 点了 4 次仍未关闭角色页（继续后续流程）")
 
         if not role_page_seen:
             _st("未进入角色列表页，跳过角色识别（角色框保持默认）")
@@ -14120,7 +14127,7 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
             return ""
         n = len(good)
         role_str = "".join(str(i) for i in range(1, n + 1))
-        _st("识别到角色等级 %s，55级及以上共 %d 个 → 角色框填 %s" % (
+        _st("识别到角色等级 %s，共 %d 个角色 → 角色框填 %s" % (
             ",".join(str(x) for x in sorted(levels)), n, role_str))
         return role_str
     except Exception as _e:
