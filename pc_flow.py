@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh39"
+FLOW_VER = "2026-12-24tsh41"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5974,10 +5974,34 @@ def _ts_open(w):
                 pass
     except Exception:
         pass
+    try:
+        import sys as _systs
+        _uts = _systs.modules.get("ui_tweak")
+        _sel_hosts |= set(getattr(_uts, "_mh_checked_hosts_cache", set()) or set())
+        _sel_nums |= set(getattr(_uts, "_mh_checked_nums_cache", set()) or set())
+        from PySide6.QtWidgets import QApplication as _QAts
+        _appts = _QAts.instance()
+        if _appts is not None:
+            for _w in _appts.topLevelWidgets():
+                for _tl in getattr(_w, "tiles", []) or []:
+                    try:
+                        _sel = bool(getattr(_tl, "selected", False))
+                        _ck = getattr(_tl, "check", None)
+                        if _ck is not None:
+                            _sel = _sel or bool(_ck.isChecked())
+                        if _sel:
+                            _td = getattr(_tl, "dev", {}) or {}
+                            _sel_hosts.add(str(_td.get("host") or ""))
+                            if _td.get("num") is not None:
+                                _sel_nums.add(str(_td.get("num")))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     for num, note, host, port in devs:
         base = "%3s 号  {TIME}  %s  %s" % (num, note or "-", host)
         cb = QCheckBox(base.replace("{TIME}", "手机 --"))
-        cb.setChecked(bool(str(host) in _sel_hosts or (str(num) in _sel_nums and not _sel_hosts)))
+        cb.setChecked(bool(str(host) in _sel_hosts or str(num) in _sel_nums))
         cb.setProperty("mh_host", host)
         cb.setProperty("mh_port", port)
         cb.setProperty("mh_num", num)
@@ -10300,5 +10324,32 @@ def _mh_fix_live_visible_and_ts_sel():
 
 try:
     _mh_fix_live_visible_and_ts_sel()
+except Exception:
+    pass
+
+
+# ============ 只读诊断：记录 LiveWindow 是否可见/透明/位置 ============
+try:
+    import sys as _s34
+    _u34 = _s34.modules.get("ui_tweak")
+    from PySide6.QtCore import QTimer as _QT34
+    from PySide6.QtWidgets import QApplication as _QA34
+    _app34 = _QA34.instance()
+    def _bl():
+        try:
+            rows = []
+            for w in _app34.topLevelWidgets():
+                if w.__class__.__name__ == "LiveWindow":
+                    g = w.geometry()
+                    rows.append("vis=%s op=%.2f geo=%d,%d %dx%d shown=%s" % (w.isVisible(), w.windowOpacity(), g.x(), g.y(), g.width(), g.height(), w.isWindow()))
+            _u34._log("LIVEDBG " + ("; ".join(rows) if rows else "none"))
+        except Exception as _e:
+            _u34._log("LIVEDBG err %r" % (_e,))
+    t34 = _QT34(_app34)
+    t34.setInterval(1500)
+    t34.timeout.connect(_bl)
+    t34.start()
+    _u34.__dict__["_mh_livedbg_timer"] = t34
+    _bl()
 except Exception:
     pass
