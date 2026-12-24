@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh47"
+FLOW_VER = "2026-12-24tsh48"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10534,5 +10534,43 @@ try:
 except Exception as _e:
     try:
         _u47._log("TSH47 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh48: 补回重建 __init__ 丢失的默认参数(parent=None 等)
+try:
+    import sys as _s48, os as _os48, importlib.util as _iu48
+    _u48 = _s48.modules.get("ui_tweak")
+    _om48 = None
+    fp48 = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+    spec48 = _iu48.spec_from_file_location("_mh_orig_rtclive48", fp48)
+    _om48 = _iu48.module_from_spec(spec48); _s48.modules["_mh_orig_rtclive48"] = _om48
+    spec48.loader.exec_module(_om48)
+    oi48 = _om48.LiveWindow.__init__
+    _def48 = oi48.__defaults__
+    _kw48 = oi48.__kwdefaults__
+    for _n, _m in list(_s48.modules.items()):
+        if _m is None or _m is _om48 or "rtclive" not in str(getattr(_m, "__name__", "")):
+            continue
+        L = getattr(_m, "LiveWindow", None)
+        if L is not None:
+            try:
+                L.__init__.__defaults__ = _def48
+                L.__init__.__kwdefaults__ = _kw48
+            except Exception:
+                pass
+        C = getattr(_m, "Canvas", None)
+        oC = getattr(_om48, "Canvas", None)
+        if C is not None and oC is not None:
+            try:
+                C.paintEvent.__defaults__ = oC.paintEvent.__defaults__
+                C.paintEvent.__kwdefaults__ = oC.paintEvent.__kwdefaults__
+            except Exception:
+                pass
+    _u48._log("TSH48 defaults restored %r" % (_def48,))
+except Exception as _e:
+    try:
+        _u48._log("TSH48 err %r" % (_e,))
     except Exception:
         pass
