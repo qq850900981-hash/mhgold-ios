@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224h"
+FLOW_VER = "2026-12-24tsh69fix1224i"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4860,6 +4860,11 @@ def _mh_pull_lamp_install():
             _txt5, _st5, _kind = "面板 比对卡住", "slow", "比对卡住"
         elif _ncnt <= 0:
             _txt5, _st5, _kind = "面板 0条 · 拉空", "slow", "拉取到 0 条"
+        elif _taila > 2700:
+            # 抓取端彻底停了：原始数据最新一条已经 45 分钟没动，两路一起冻结时 _lag5 会是 0，光比差值会误报「齐」
+            _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "dead", "收货数据源停了"
+        elif _taila > 1200:
+            _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "slow", "收货数据源停了"
         elif _lag5 < 0:
             _txt5, _st5, _kind = "面板 %d条 · 未拉取" % _ncnt, "wait", ""
         elif _lag5 > 600:
@@ -4879,7 +4884,9 @@ def _mh_pull_lamp_install():
         # 灯变黄/红时，跟「新命中」一样在桌面上弹一张提示卡，同一类异常 10 分钟内只弹一次
         try:
             if _st5 in ("slow", "dead"):
-                _kind = "比对卡住" if "卡住" in _txt5 else ("面板拉取停了" if _st5 == "slow" else "面板彻底停了")
+                _kind = ("比对卡住" if "卡住" in _txt5
+                         else ("数据源停了" if "数据源停" in _txt5
+                               else ("面板拉取停了" if _st5 == "slow" else "面板彻底停了")))
                 _last5 = getattr(_w, "_mh_abn_kind", "")
                 _lastts5 = float(getattr(_w, "_mh_abn_ts", 0) or 0)
                 if _last5 != _kind or (_now5 - _lastts5) > 600:
@@ -12134,5 +12141,52 @@ _TS_STATE = {"busy": False, "msg": "", "done": True}
 
 try:
     _log("fix1224h loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 I _LIAN_PATCH_1224I ====================
+# 卡死/日志不动：等待标题页每轮在验证码页都要跑安全验证页的重型 OCR（RapidOCR），
+# 多线程一起跑把 GIL/CPU 占满，界面定时器拿不到时间→面板日志不刷新像卡死。
+# ① 没有蓝色「下一步」按钮的页面，不做安全验证页 OCR，只走便宜的旧判定；
+# ② _flow_verify_code_step 加 30 秒冷却，同一窗口不会反复识别→发送→点已发送死循环。
+_LIAN_PATCH_1224I = "2026-12-24-9"
+
+if not callable(globals().get("_flow_verify_code_step_base1224i")):
+    _flow_verify_code_step_base1224i = _flow_verify_code_step
+_VFSTEP_TS_1224I = {}
+
+
+def _flow_verify_code_step(w, stop_fn=None, status_fn=None, attempts=3):
+    try:
+        k = id(w)
+        now = _time.monotonic()
+        if now - float(_VFSTEP_TS_1224I.get(k, -9999.0)) < 30.0:
+            _time.sleep(1.0)
+            return True
+        _VFSTEP_TS_1224I[k] = now
+        if len(_VFSTEP_TS_1224I) > 64:
+            _VFSTEP_TS_1224I.clear()
+    except Exception:
+        pass
+    return _flow_verify_code_step_base1224i(w, stop_fn=stop_fn, status_fn=status_fn, attempts=attempts)
+
+
+if not callable(globals().get("_is_safe_verify_page_base1224i")):
+    _is_safe_verify_page_base1224i = _is_safe_verify_page
+
+
+def _is_safe_verify_page(img):
+    try:
+        if not _sv_blue_btn(img):
+            # 无蓝色下一步按钮的页面（验证码页/标题页/登录页等）：不走重型 OCR
+            return _is_safe_verify_page_orig(img)
+    except Exception:
+        pass
+    return _is_safe_verify_page_base1224i(img)
+
+
+try:
+    _log("fix1224i loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
