@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh63"
+FLOW_VER = "2026-12-24tsh64"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1135,6 +1135,8 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
                         _uc_done = False
                 if not _uc_acct:
                     _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                elif "人脸" not in _uc_reason:
+                    _st("用户中心：异常原因是「%s」不是人脸，不做移入无效" % (_uc_reason or "未知"))
                 elif _uc_done:
                     _st("用户中心：人脸账号 %s 已在用户中心移入过「盒子无效」，不再二次处理" % _uc_acct)
                 else:
@@ -2358,17 +2360,31 @@ def _lian_worker(w, btn, count):
                             _uc_face_moved = True
                 except Exception:
                     _uc_face_moved = False
+                _is_face_now = False
+                try:
+                    _is_face_now = "人脸" in str(_flow_inv_reason_get() or "")
+                except Exception:
+                    _is_face_now = False
                 if _uc_face_moved or _take_uc_moved(acct):
                     moved, mmsg = True, ""
                     set_status("第%d/%d号：账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动" % (step, count, acct))
+                elif not _is_face_now:
+                    moved, mmsg = True, ""
+                    set_status("第%d/%d号：账号 %s 不是人脸异常（%s），不写入「盒子无效」，直接下一号" % (
+                        step, count, acct, str(_flow_inv_reason_get() or _tag or "未进游戏")))
                 else:
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        return False
                     set_status("第%d/%d号：记入 WPS「盒子无效」…" % (step, count))
                     moved, mmsg = _wps_move_sync(acct, row_line, "invalid", reason=(_tag or _flow_inv_reason_get() or "异常账号"))
                 if not moved:
                     set_status("WPS 写入「盒子无效」失败：%s" % mmsg)
                     return False
                 invalid_count += 1
-                if _tag:
+                if not _is_face_now and not _uc_face_moved:
+                    set_status("第%d/%d号为异常账号（非人脸，未写入「盒子无效」），准备下一号" % (step, count))
+                elif _tag:
                     set_status("第%d/%d号为异常账号（%s）：已关闭验证并记入「盒子无效」" % (step, count, _tag))
                 else:
                     set_status("第%d/%d号为异常账号：已切换账号并记入「盒子无效」，准备下一号" % (step, count))
@@ -3348,6 +3364,8 @@ def _invalid_account_flow_orig(w, stop_fn=None, status_fn=None, acct=""):
                         _uc_done = False
                 if not _uc_acct:
                     _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                elif "人脸" not in _uc_reason:
+                    _st("用户中心：异常原因是「%s」不是人脸，不做移入无效" % (_uc_reason or "未知"))
                 elif _uc_done:
                     _st("用户中心：人脸账号 %s 已在用户中心移入过「盒子无效」，不再二次处理" % _uc_acct)
                 else:
