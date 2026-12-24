@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh13"
+FLOW_VER = "2026-12-24tsh14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7834,6 +7834,7 @@ except Exception:
 
 # ============ 侧栏兜底：独立 GUI 定时器直接补 LiveWindow 侧栏按钮 ============
 def _mh_sidebar_watchdog():
+    return  # 已停用：不再反复改侧栏
     try:
         import sys as _swd
         from PySide6.QtCore import QObject as _QOwd, Slot as _SLwd, Qt as _QtWD, QMetaObject as _QMwd, QTimer as _QTwd
@@ -7912,6 +7913,7 @@ except Exception:
 
 # ============ 强制补回当前可见大屏侧栏（即使属性存在但被隐藏/未布局） ============
 def _mh_sidebar_force_restore():
+    return  # 已停用：不再反复改侧栏
     try:
         import sys as _sfr
         from PySide6.QtCore import QObject as _QOfr, Slot as _SLfr, Qt as _Qtf, QMetaObject as _QMfr, QTimer as _QTfr
@@ -7986,5 +7988,136 @@ def _mh_sidebar_force_restore():
 
 try:
     _mh_sidebar_force_restore()
+except Exception:
+    pass
+
+
+# ============ 一次全量兜底：不管窗口是否在 topLevelWidgets，只要有 b_rot 就补侧栏 ============
+def _mh_sidebar_deep_restore():
+    return  # 已停用：不再反复改侧栏
+    try:
+        import sys as _sdr
+        from PySide6.QtCore import QObject as _QOdr, Slot as _SLdr, Qt as _Qtdr, QMetaObject as _QMdr, QTimer as _QTdr
+        from PySide6.QtWidgets import QApplication as _QAdr
+        app = _QAdr.instance()
+        if app is None:
+            return
+        _u = _sdr.modules.get("ui_tweak")
+
+        class _BD(_QOdr):
+            @_SLdr()
+            def run(self):
+                try:
+                    def _deep(tag=""):
+                        seen = set()
+                        n = 0
+                        try:
+                            ws = list(app.topLevelWidgets()) + list(app.allWidgets())
+                        except Exception:
+                            ws = []
+                        for w in ws:
+                            try:
+                                if id(w) in seen:
+                                    continue
+                                seen.add(id(w))
+                                if not hasattr(w, "b_rot") or getattr(w, "b_rot", None) is None:
+                                    continue
+                                if not hasattr(w, "b_gold") and not hasattr(w, "b_lock"):
+                                    continue
+                                need = tag == "initial"
+                                b = getattr(w, "b_rot", None)
+                                if b is not None and (not b.isVisible() or str(b.text()) != "登录"):
+                                    need = True
+                                for attr in ("b_gold", "b_ip"):
+                                    bb = getattr(w, attr, None)
+                                    if bb is None or not bb.isVisible():
+                                        need = True
+                                if need:
+                                    w._mh_side_ready = False
+                                    w._mh_side_dirty = True
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar deep one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        try:
+                            _u._log("sidebar deep fixed n=%d %s" % (n, tag))
+                        except Exception:
+                            pass
+
+                    _deep("initial")
+                    if getattr(self, "_dt", None) is None:
+                        dt = _QTdr(app)
+                        dt.setInterval(5000)
+                        dt.timeout.connect(lambda: _deep(""))
+                        dt.start()
+                        self._dt = dt
+                        _u.__dict__["_mh_sidebar_deep_timer"] = dt
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar deep run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bd = _BD()
+        bd.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_deep_bridge"] = bd
+        _QMdr.invokeMethod(bd, "run", _Qtdr.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s12
+            _s12.modules["ui_tweak"]._log("sidebar deep bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_deep_restore()
+except Exception:
+    pass
+
+
+# ============ 撤掉所有额外的侧栏兜底定时器，恢复只由原巡检维护 ============
+def _mh_stop_extra_sidebar_timers():
+    try:
+        import sys as _sx
+        _u = _sx.modules.get("ui_tweak")
+        names = ("_mh_sidebar_watchdog_timer", "_mh_sidebar_force_timer", "_mh_sidebar_deep_timer")
+        for nm in names:
+            try:
+                t = _u.__dict__.get(nm)
+                if t is not None:
+                    try:
+                        t.stop()
+                        t.timeout.disconnect()
+                        t.deleteLater()
+                    except Exception:
+                        pass
+                    _u.__dict__[nm] = None
+            except Exception:
+                pass
+        for nm in ("_mh_sidebar_bridge", "_mh_sidebar_wd_bridge", "_mh_sidebar_force_bridge", "_mh_sidebar_deep_bridge"):
+            try:
+                _u.__dict__[nm] = None
+            except Exception:
+                pass
+        try:
+            _u._log("extra sidebar watchdog timers stopped")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _sx2
+            _sx2.modules["ui_tweak"]._log("stop sidebar timers err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_stop_extra_sidebar_timers()
 except Exception:
     pass
