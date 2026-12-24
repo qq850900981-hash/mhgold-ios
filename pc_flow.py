@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh45"
+FLOW_VER = "2026-12-24tsh46"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10407,5 +10407,64 @@ try:
 except Exception as _e:
     try:
         _u45._log("DIAG45 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh46: 打开大屏返回后强制显示/不透明（修复已存在但隐藏的大屏被 _open_live 提前 return 不 show）
+try:
+    import sys as _s46, traceback as _tb46
+    _u46 = _s46.modules.get("ui_tweak")
+    _dc46 = None
+    for _n, _m in list(_s46.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc46 = _m; break
+    if _dc46 is not None and not getattr(_dc46.MainWindow, "_mh_openfix46", False):
+        _o46 = _dc46.MainWindow._open_live
+        def _open_live_fix46(self, dev, *a, **k):
+            try:
+                win = _o46(self, dev, *a, **k)
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 EXC %r\n%s" % (_e, _tb46.format_exc()))
+                except Exception:
+                    pass
+                raise
+            try:
+                _u46._log("OPEN46 ret=%s" % (win.__class__.__name__ if win is not None else None))
+                if win is not None:
+                    try:
+                        win.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    try:
+                        if not win.isVisible():
+                            win.show()
+                    except Exception:
+                        pass
+                    try:
+                        win.raise_(); win.activateWindow()
+                    except Exception:
+                        pass
+                    try:
+                        g = win.geometry()
+                        _u46._log("OPEN46 win vis=%s op=%.2f geo=%d,%d %dx%d" % (win.isVisible(), win.windowOpacity(), g.x(), g.y(), g.width(), g.height()))
+                    except Exception:
+                        pass
+            except Exception as _e:
+                try:
+                    _u46._log("OPEN46 post err %r" % (_e,))
+                except Exception:
+                    pass
+            return win
+        _dc46.MainWindow._open_live = _open_live_fix46
+        _dc46.MainWindow._mh_openfix46 = True
+        try:
+            _u46._log("OPEN46 installed")
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u46._log("OPEN46 setup err %r" % (_e,))
     except Exception:
         pass
