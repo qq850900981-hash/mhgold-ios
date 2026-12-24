@@ -31,6 +31,20 @@ static NSString *formatTime(time_t t)
     return [df stringFromDate:[NSDate dateWithTimeIntervalSince1970:t]];
 }
 
+// 当前时区：名字 + UTC 偏移，一眼看出是不是中国时区
+static NSString *tzDesc(void)
+{
+    NSTimeZone *tz = [NSTimeZone localTimeZone];
+    NSInteger h = [tz secondsFromGMT] / 3600;
+    BOOL cn = [tz.name isEqualToString:@"Asia/Shanghai"];
+    return [NSString stringWithFormat:@"%@ UTC%+ld%@", tz.name, (long)h, cn ? @"" : @" ⚠ 非中国时区"];
+}
+
+static BOOL tzIsChina(void)
+{
+    return [[NSTimeZone localTimeZone].name isEqualToString:@"Asia/Shanghai"];
+}
+
 // ---- SNTP (UDP 123) ----
 static double ntpQuery(NSString *host, double timeoutSec)
 {
@@ -165,14 +179,16 @@ static double localServerQuery(NSString *urlString, double timeoutSec)
 }
 
 // ---- 以 root 身份启动 helper 设置系统时间 ----
-static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString **output)
+// 通用：以 root 身份跑 helper 子命令（persona 99 + uid/gid 0）
+static int runRootHelper(NSString *helperPath, NSArray<NSString *> *argv, NSString **output)
 {
     const char *path = helperPath.UTF8String;
-    char *args[4];
+    NSUInteger n = argv.count;
+    char **args = calloc(n + 2, sizeof(char *));
+    if (!args) return -1;
     args[0] = strdup(path);
-    args[1] = strdup("set");
-    args[2] = strdup(epochString.UTF8String);
-    args[3] = NULL;
+    for (NSUInteger i = 0; i < n; i++) args[i + 1] = strdup(argv[i].UTF8String);
+    args[n + 1] = NULL;
 
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
@@ -195,7 +211,8 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
     close(outPipe[1]);
 
     if (err != 0) {
-        for (int i = 0; i < 3; i++) free(args[i]);
+        for (NSUInteger i = 0; i <= n; i++) free(args[i]);
+        free(args);
         close(outPipe[0]);
         if (output) *output = [NSString stringWithFormat:@"posix_spawn 失败 errno=%d (%s)", err, strerror(err)];
         return err;
@@ -203,21 +220,34 @@ static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString 
 
     NSMutableData *outData = [NSMutableData data];
     char buf[512];
-    ssize_t n;
-    while ((n = read(outPipe[0], buf, sizeof(buf))) > 0) {
-        [outData appendBytes:buf length:n];
+    ssize_t rd;
+    while ((rd = read(outPipe[0], buf, sizeof(buf))) > 0) {
+        [outData appendBytes:buf length:rd];
     }
     close(outPipe[0]);
 
     int status = -1;
     waitpid(pid, &status, 0);
-    for (int i = 0; i < 3; i++) free(args[i]);
+    for (NSUInteger i = 0; i <= n; i++) free(args[i]);
+    free(args);
 
     if (output) {
         NSString *s = [[NSString alloc] initWithData:outData encoding:NSUTF8StringEncoding];
         *output = s ?: @"";
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// 写授时时间（helper 的 set 分支里会顺便把时区/24 小时制/语言/地区写中国）
+static int runRootSetTime(NSString *helperPath, NSString *epochString, NSString **output)
+{
+    return runRootHelper(helperPath, @[@"set", epochString], output);
+}
+
+// 只写时区（中国），不改时间
+static int runRootSetTimezone(NSString *helperPath, NSString **output)
+{
+    return runRootHelper(helperPath, @[@"tz"], output);
 }
 
 // ==================== 内置静默安装 HTTP 接口 ====================
@@ -611,6 +641,7 @@ static void ts_start_http_server(void)
 @interface AppDelegate : UIResponder <UIApplicationDelegate, CLLocationManagerDelegate>
 @property (strong, nonatomic) UIWindow *window;
 @property (strong, nonatomic) UILabel *nowLabel;
+@property (strong, nonatomic) UILabel *tzLabel;
 @property (strong, nonatomic) UILabel *statusLabel;
 @property (strong, nonatomic) UITextField *serverField;
 @property (strong, nonatomic) UIButton *syncButton;
@@ -752,12 +783,14 @@ static void ts_start_http_server(void)
     [view addSubview:self.nowLabel];
     y += 44;
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 22)];
-    hint.text = @"自动从网络或投屏电脑获取时间并校准";
-    hint.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
-    hint.font = [UIFont systemFontOfSize:14];
-    hint.textAlignment = NSTextAlignmentCenter;
-    [view addSubview:hint];
+    self.tzLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 22)];
+    self.tzLabel.text = @"自动从网络或投屏电脑获取时间并校准";
+    self.tzLabel.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
+    self.tzLabel.font = [UIFont systemFontOfSize:14];
+    self.tzLabel.textAlignment = NSTextAlignmentCenter;
+    self.tzLabel.adjustsFontSizeToFitWidth = YES;
+    self.tzLabel.minimumScaleFactor = 0.7;
+    [view addSubview:self.tzLabel];
     y += 60;
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 100)];
@@ -833,6 +866,10 @@ static void ts_start_http_server(void)
 - (void)refreshNow
 {
     self.nowLabel.text = [@"手机时间  " stringByAppendingString:formatTime(time(NULL))];
+    BOOL cn = tzIsChina();
+    self.tzLabel.text = [NSString stringWithFormat:@"时区  %@", tzDesc()];
+    self.tzLabel.textColor = cn ? [UIColor colorWithWhite:0.65 alpha:1.0]
+                               : [UIColor colorWithRed:1.0 green:0.6 blue:0.35 alpha:1.0];
 }
 
 - (void)setStatus:(NSString *)text color:(UIColor *)color
@@ -900,9 +937,17 @@ static void ts_start_http_server(void)
         usleep(300000);
         time_t after = time(NULL);
         BOOL ok = (labs((long)(after - (time_t)epoch)) < 5);
-        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n24 小时制 · 简体中文 · 中国地区",
+        // helper 的 set 分支已顺手写中国时区；万一没生效（符号链接被占等）再单独补一次
+        if (!tzIsChina()) {
+            NSString *outTz = @"";
+            runRootSetTimezone(helper, &outTz);
+            usleep(200000);
+        }
+        BOOL tzOK = tzIsChina();
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n时区：%@ %@\n24 小时制 · 简体中文 · 中国地区",
                                 ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
-                                formatTime((time_t)epoch), formatTime(after)];
+                                formatTime((time_t)epoch), formatTime(after),
+                                tzDesc(), tzOK ? @"" : @"（写入失败，仍是外区时区）"];
         if (!ok) {
             NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (clean.length > 0) [msg appendFormat:@"\n%@", clean];
