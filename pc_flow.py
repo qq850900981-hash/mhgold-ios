@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh66"
+FLOW_VER = "2026-12-24tsh67"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5556,15 +5556,46 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                 return True
         except Exception as _c15:
             _log("lian enter in_game check err %r" % (_c15,))
-        # 2) 标题页：出现「登录游戏」按钮才算进入
+        # 2) 标题页：出现「登录游戏」按钮（其上方即区服名）就算进入
+        _btn_hit = False
         try:
             if _ocr_find_login_game_btn_rgb(img) is not None:
-                _log("lian enter: 标题页已出现（登录游戏按钮）-> 进入")
-                _st("标题页已出现，继续绑定…")
-                _time.sleep(1.0)
-                return True
+                _btn_hit = True
         except Exception as _c2:
             _log("lian enter title check err %r" % (_c2,))
+        # 2.1) 区服条显示具体区服名（如「三阳开泰」）＝登录成功；「未选择服务器」不算
+        if not _btn_hit and polls % 2 == 0:
+            try:
+                _sn_txt = ""
+                for _it in (_ocr_region_q(img, 0.26, 0.47, 0.62, 0.63) or []):
+                    _sn_txt += str(_it.get("text") or "")
+                _sn_txt = _sn_txt.replace(" ", "").replace("\u3000", "")
+                if (len(_sn_txt) >= 2
+                        and "未选择" not in _sn_txt
+                        and "选择服务器" not in _sn_txt
+                        and "登录游戏" not in _sn_txt
+                        and "游戏下载" not in _sn_txt):
+                    _log("lian enter: 区服条已显示区服名「%s」-> 进入" % _sn_txt)
+                    _st("区服名已显示（%s），继续绑定…" % _sn_txt)
+                    _time.sleep(1.0)
+                    return True
+            except Exception as _c22:
+                _log("lian enter server name err %r" % (_c22,))
+        # 2.2) RGB 没命中时，每 3 轮 OCR 兜底：读到「登录游戏」四字＝标题页已就绪
+        if not _btn_hit and polls % 3 == 0:
+            try:
+                _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(img) or []))
+                _otxt = _otxt.replace(" ", "").replace("\u3000", "")
+                if "登录游戏" in _otxt:
+                    _log("lian enter: OCR 读到标题页「登录游戏」-> 进入")
+                    _btn_hit = True
+            except Exception as _c25:
+                _log("lian enter ocr title err %r" % (_c25,))
+        if _btn_hit:
+            _log("lian enter: 标题页已出现（登录游戏/区服名）-> 进入")
+            _st("标题页已出现，继续绑定…")
+            _time.sleep(1.0)
+            return True
         # 3) 验证码页：自动发码
         st = None
         try:
