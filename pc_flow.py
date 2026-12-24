@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh11"
+FLOW_VER = "2026-12-24tsh12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7828,5 +7828,83 @@ def _mh_scan_throttle_install():
 try:
     _mh_revert_rate()
     _mh_scan_throttle_install()
+except Exception:
+    pass
+
+
+# ============ 侧栏兜底：独立 GUI 定时器直接补 LiveWindow 侧栏按钮 ============
+def _mh_sidebar_watchdog():
+    try:
+        import sys as _swd
+        from PySide6.QtCore import QObject as _QOwd, Slot as _SLwd, Qt as _QtWD, QMetaObject as _QMwd, QTimer as _QTwd
+        from PySide6.QtWidgets import QApplication as _QAwd
+        app = _QAwd.instance()
+        if app is None:
+            return
+        _u = _swd.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BW(_QOwd):
+            @_SLwd()
+            def run(self):
+                try:
+                    def _fix_all(tag=""):
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                need = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
+                                        or getattr(w, "b_rot", None) is None or str(getattr(getattr(w, "b_rot", None), "text", lambda: "")()) != "登录")
+                                if not need:
+                                    continue
+                                w._mh_side_ready = False
+                                w._mh_side_dirty = True
+                                if getattr(w, "b_rot", None) is not None:
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar wd one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        if n or tag:
+                            try:
+                                _u._log("sidebar watchdog fixed n=%d %s" % (n, tag))
+                            except Exception:
+                                pass
+
+                    _fix_all("initial")
+                    if getattr(self, "_wt", None) is None:
+                        wt = _QTwd(app)
+                        wt.setInterval(900)
+                        wt.timeout.connect(lambda: _fix_all(""))
+                        wt.start()
+                        self._wt = wt
+                        _u.__dict__["_mh_sidebar_watchdog_timer"] = wt
+                        _u._log("sidebar watchdog timer started")
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar watchdog run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bw = _BW()
+        bw.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_wd_bridge"] = bw
+        _QMwd.invokeMethod(bw, "run", _QtWD.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s10
+            _s10.modules["ui_tweak"]._log("sidebar watchdog bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_watchdog()
 except Exception:
     pass
