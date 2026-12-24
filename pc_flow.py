@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh15"
+FLOW_VER = "2026-12-24tsh16"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8177,5 +8177,65 @@ def _mh_sidebar_once():
 
 try:
     _mh_sidebar_once()
+except Exception:
+    pass
+
+
+# ============ 一次性补回所有窗口（含非顶层/后台窗口）的侧栏功能按钮 ============
+def _mh_sidebar_once_all():
+    try:
+        import sys as _soa
+        from PySide6.QtCore import QObject as _QOa2, Slot as _SLa2, Qt as _Qta2, QMetaObject as _QMa2
+        from PySide6.QtWidgets import QApplication as _QAa2
+        app = _QAa2.instance()
+        if app is None:
+            return
+        _u = _soa.modules.get("ui_tweak")
+
+        class _BA(_QOa2):
+            @_SLa2()
+            def run(self):
+                n = 0
+                seen = set()
+                try:
+                    for w in list(app.topLevelWidgets()) + list(app.allWidgets()):
+                        try:
+                            if id(w) in seen:
+                                continue
+                            seen.add(id(w))
+                            if getattr(w, "b_rot", None) is None or getattr(w, "b_lock", None) is None:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar all one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar all restored n=%d" % n)
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar all err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _BA()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_all_bridge"] = b
+        _QMa2.invokeMethod(b, "run", _Qta2.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s14
+            _s14.modules["ui_tweak"]._log("sidebar all bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_once_all()
 except Exception:
     pass
