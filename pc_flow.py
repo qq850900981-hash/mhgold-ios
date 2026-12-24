@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224k"
+FLOW_VER = "2026-12-24tsh69fix1224l"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -12492,5 +12492,70 @@ def _aux_fill_async(w):
 
 try:
     _log("fix1224k loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 L _LIAN_PATCH_1224L ====================
+# 「设备名字明明填对了 66，面板校验却说 got='字' FAIL」：
+# _aux_panel_value 拿标签词去切 OCR 文本找后缀值，label_words=("设备名字","设备名") 先匹配整词
+# 「设备名字」后缀为空，又拿短词「设备名」再切一次，切出来个「字」当成了值。
+# 改为：最长标签词优先，整词匹配且没有后缀就认为标签本身没带值（改走右边同一行 OCR 找值）。
+_LIAN_PATCH_1224L = "2026-12-24-12"
+
+
+def _aux_panel_value(q, label_words):
+    try:
+        if q is None or q.isNull():
+            return None
+        items = _aux_ocr_q(q)
+        lb = _aux_find(items, label_words, fx0=0.02, fx1=0.55, fy0=0.06, fy1=0.84)
+        if lb is None:
+            return None
+        lb_txt = str(lb.get("text") or "").replace(" ", "")
+        _words = sorted([str(wd) for wd in (label_words or []) if wd], key=len, reverse=True)
+        for wd in _words:
+            if wd in lb_txt:
+                suf = lb_txt.split(wd, 1)[1]
+                suf = _re.sub(r"[:：\s]", "", suf)
+                if suf:
+                    return suf
+                break
+        parts = []
+        for it in (items or []):
+            try:
+                fx = float(it.get("fx") or 0)
+                fy = float(it.get("fy") or 0)
+                if abs(fy - float(lb.get("fy") or 0)) <= 0.045 and fx > float(lb.get("fx") or 0) + 0.05:
+                    parts.append((fx, str(it.get("text") or "").replace(" ", "")))
+            except Exception:
+                continue
+        parts.sort()
+        txt = _re.sub(r"[\s:：]", "", "".join(t for _, t in parts))
+        for wd in _words:
+            txt = txt.replace(wd, "")
+        if txt:
+            return txt
+        x0 = min(0.95, float(lb.get("x1") or 0.35) + 0.004)
+        x1 = min(0.86, x0 + 0.42)
+        y0 = max(0.04, float(lb.get("y0") or 0.2) - 0.018)
+        y1 = min(0.88, float(lb.get("y1") or 0.3) + 0.018)
+        if y1 - y0 < 0.055:
+            cy = (y0 + y1) / 2.0
+            y0, y1 = max(0.03, cy - 0.032), min(0.9, cy + 0.032)
+        rows = _aux_ocr_region(q, x0, y0, x1, y1, scale=2)
+        rows.sort(key=lambda z: z[0])
+        txt = "".join(str(z[2] or "") for z in rows)
+        txt = _re.sub(r"[\s:：]", "", txt)
+        for wd in _words:
+            txt = txt.replace(wd, "")
+        return txt or None
+    except Exception as _e_l:
+        _aux_log("panel value err %r" % (_e_l,))
+        return None
+
+
+try:
+    _log("fix1224l loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
