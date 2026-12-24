@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh28"
+FLOW_VER = "2026-12-24tsh29"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9563,5 +9563,175 @@ def _mh_small_wheel_zoom_smooth():
 
 try:
     _mh_small_wheel_zoom_smooth()
+except Exception:
+    pass
+
+
+# ============ 小屏滚轮缩放：逐帧平滑缩放，重活分批收尾 ============
+def _mh_small_wheel_zoom_anim():
+    try:
+        import sys as _si
+        from PySide6.QtCore import QTimer as _QZi
+        _u = _si.modules.get("ui_tweak")
+        mods = [m for n, m in _si.modules.items() if m is not None and "device_center" in str(getattr(m, "__name__", "")) and hasattr(m, "MainWindow") and hasattr(m, "Tile")]
+        for mod in mods:
+            MW = mod.MainWindow
+            Tile = mod.Tile
+            if not getattr(Tile, "_mh_fast_zoom_patched", False):
+                orig_setw = Tile.set_tile_width
+                Tile._mh_orig_set_tile_width = orig_setw
+
+                def _fast_setw(self, w, *a, **k):
+                    if not _u.__dict__.get("_mh_fast_zoom", False):
+                        return orig_setw(self, w, *a, **k)
+                    try:
+                        self._w = int(w)
+                        self._last = None
+                        self._apply_size()
+                        self.head.setGeometry(2, 2, self._w - 2 * self.CARD, self.HEAD - 4)
+                        self.video.setGeometry(self.CARD, self.HEAD, self._w - 2 * self.CARD, self._h - self.HEAD - self.CARD)
+                        self.img.setGeometry(0, 0, self._w - 2 * self.CARD, self._h - self.HEAD - self.CARD)
+                        if getattr(self, "_hov", None):
+                            self._apply_hover(self._hov)
+                    except Exception:
+                        return orig_setw(self, w, *a, **k)
+
+                Tile.set_tile_width = _fast_setw
+                Tile._mh_fast_zoom_patched = True
+
+            class _Zoomer:
+                pass
+
+            def _wheel_zoom_anim(self, dy):
+                try:
+                    cur = getattr(self, "_mh_zoom_target", None)
+                    if cur is None:
+                        cur = int(self.cfg.get("tile_w") or 290)
+                    step = 12 if dy > 0 else -12
+                    w = max(120, min(640, int(cur) + step))
+                    self._mh_zoom_target = w
+                    if hasattr(self, "sl_size"):
+                        try:
+                            self.sl_size.blockSignals(True)
+                            self.sl_size.setValue(w)
+                            self.sl_size.blockSignals(False)
+                        except Exception:
+                            pass
+                    if getattr(self, "_mh_zoom_cur", None) is None:
+                        self._mh_zoom_cur = int(self.cfg.get("tile_w") or 290)
+                    # 动画定时器
+                    tm = getattr(self, "_mh_zoom_anim_timer", None)
+                    if tm is None:
+                        tm = _QZi(self)
+                        tm.setInterval(22)
+                        self._mh_zoom_anim_timer = tm
+                        def _tick():
+                            try:
+                                target = int(getattr(self, "_mh_zoom_target", self._mh_zoom_cur))
+                                curw = float(getattr(self, "_mh_zoom_cur", target))
+                                diff = target - curw
+                                if abs(diff) <= 1.2:
+                                    curw = float(target)
+                                else:
+                                    curw += diff * 0.38
+                                curi = int(round(curw))
+                                self._mh_zoom_cur = curi
+                                _u.__dict__["_mh_fast_zoom"] = True
+                                self.cfg["tile_w"] = curi
+                                for t in getattr(self, "tiles", []):
+                                    try:
+                                        t.set_tile_width(curi)
+                                    except Exception:
+                                        pass
+                                try:
+                                    self.wall_host.adjustSize()
+                                except Exception:
+                                    pass
+                                if hasattr(self, "sl_size"):
+                                    try:
+                                        self.sl_size.blockSignals(True)
+                                        self.sl_size.setValue(curi)
+                                        self.sl_size.blockSignals(False)
+                                    except Exception:
+                                        pass
+                                if curi == target:
+                                    tm.stop()
+                                    self._mh_zoom_target = None
+                                    # 收尾：恢复样式/图片/播放器尺寸，分批处理避免一次性卡顿
+                                    st = getattr(self, "_mh_zoom_settle_timer", None)
+                                    if st is None:
+                                        st = _QZi(self)
+                                        st.setSingleShot(True)
+                                        self._mh_zoom_settle_timer = st
+                                    try:
+                                        st.timeout.disconnect()
+                                    except Exception:
+                                        pass
+                                    def _settle():
+                                        try:
+                                            _u.__dict__["_mh_fast_zoom"] = False
+                                            tiles = list(getattr(self, "tiles", []))
+                                            orig = getattr(Tile, "_mh_orig_set_tile_width", None)
+                                            final_w = int(getattr(self, "_mh_zoom_cur", curi))
+                                            idx = [0]
+                                            def _batch():
+                                                try:
+                                                    end = min(len(tiles), idx[0] + 6)
+                                                    for j in range(idx[0], end):
+                                                        try:
+                                                            if orig is not None:
+                                                                orig(tiles[j], final_w)
+                                                            else:
+                                                                tiles[j].set_tile_width(final_w)
+                                                        except Exception:
+                                                            pass
+                                                    idx[0] = end
+                                                    if end < len(tiles):
+                                                        _QZi.singleShot(0, _batch)
+                                                    else:
+                                                        try:
+                                                            self.wall_host.adjustSize()
+                                                            self.save_config()
+                                                            self.update_counts()
+                                                        except Exception:
+                                                            pass
+                                                except Exception:
+                                                    pass
+                                            _batch()
+                                        except Exception:
+                                            _u.__dict__["_mh_fast_zoom"] = False
+                                    st.timeout.connect(_settle)
+                                    st.start(90)
+                            except Exception as _e1:
+                                try:
+                                    _u.__dict__["_mh_fast_zoom"] = False
+                                    tm.stop()
+                                except Exception:
+                                    pass
+                        tm.timeout.connect(_tick)
+                    if not tm.isActive():
+                        tm.start()
+                except Exception as _e:
+                    try:
+                        _u._log("wheel zoom anim err %r" % (_e,))
+                    except Exception:
+                        pass
+
+            MW.wheel_zoom = _wheel_zoom_anim
+            MW._mh_wheel_anim = True
+            try:
+                _u._log("small wheel zoom anim ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s25
+            _s25.modules["ui_tweak"]._log("small wheel zoom anim patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_small_wheel_zoom_anim()
 except Exception:
     pass
