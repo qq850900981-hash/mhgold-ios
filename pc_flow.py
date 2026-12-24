@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh38"
+FLOW_VER = "2026-12-24tsh39"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10218,3 +10218,87 @@ except Exception as _e:
         _u32._log("forced live init err %r" % (_e,))
     except Exception:
         pass
+
+
+# ============ 恢复被隐藏的大屏窗口 + 对时预勾选补齐磁贴已勾选状态 ============
+def _mh_fix_live_visible_and_ts_sel():
+    try:
+        import sys as _sq
+        from PySide6.QtCore import QObject as _QOq, Slot as _SLq, Qt as _Qtq, QMetaObject as _QMq
+        from PySide6.QtWidgets import QApplication as _QAq
+        app = _QAq.instance()
+        _u = _sq.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BQ(_QOq):
+            @_SLq()
+            def run(self):
+                try:
+                    from PySide6.QtWidgets import QPushButton as _QPq
+                    mx = None
+                    for w in getattr(app, "topLevelWidgets", lambda: [])():
+                        if w.__class__.__name__ == "LiveWindow":
+                            try:
+                                t = getattr(w, "_mh_reveal_timer", None)
+                                if t is not None:
+                                    t.stop()
+                            except Exception:
+                                pass
+                            try:
+                                w.setWindowOpacity(1.0)
+                            except Exception:
+                                pass
+                            try:
+                                if not w.isVisible():
+                                    w.show()
+                                w.raise_()
+                            except Exception:
+                                pass
+                            mx = w
+                        # 诊断/兜底：主界面的磁贴勾选状态写入 host/num 集合缓存
+                    hosts = set(); nums = set()
+                    for w in app.topLevelWidgets():
+                        for tl in getattr(w, "tiles", []) or []:
+                            try:
+                                sel = bool(getattr(tl, "selected", False))
+                                ck = getattr(tl, "check", None)
+                                if ck is not None:
+                                    try:
+                                        sel = sel or bool(ck.isChecked())
+                                    except Exception:
+                                        pass
+                                if sel:
+                                    td = getattr(tl, "dev", {}) or {}
+                                    hosts.add(str(td.get("host") or ""))
+                                    if td.get("num") is not None:
+                                        nums.add(str(td.get("num")))
+                            except Exception:
+                                pass
+                    _u.__dict__["_mh_checked_hosts_cache"] = hosts
+                    _u.__dict__["_mh_checked_nums_cache"] = nums
+                    _u._log("live visible fix + checked cache h=%d n=%d" % (len(hosts), len(nums)))
+                    if mx is not None:
+                        _u._log("live window raised %s" % mx.__class__.__name__)
+                except Exception as _e:
+                    try:
+                        _u._log("live visible fix err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bq = _BQ()
+        bq.moveToThread(app.thread())
+        _u.__dict__["_mh_fix_live_bridge"] = bq
+        _QMq.invokeMethod(bq, "run", _Qtq.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s33
+            _s33.modules["ui_tweak"]._log("live visible bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_fix_live_visible_and_ts_sel()
+except Exception:
+    pass
