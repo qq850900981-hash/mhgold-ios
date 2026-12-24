@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224f"
+FLOW_VER = "2026-12-24tsh69fix1224g"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11922,5 +11922,41 @@ def _ocr_is_tips_q(img):
 
 try:
     _log("fix1224f loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 G _LIAN_PATCH_1224G ====================
+# ensure 超时但还停在普通登录页 → 不算失败，再给一轮从当前界面继续，不直接「已停止」。
+_LIAN_PATCH_1224G = "2026-12-24-7"
+
+if not callable(globals().get("_ensure_login_email_page_base1224g")):
+    _ensure_login_email_page_base1224g = _ensure_login_email_page
+
+
+def _ensure_login_email_page(w, stop_fn=None, status_fn=None, timeout=55.0, acct=""):
+    for _i in range(3):
+        if stop_fn is not None and stop_fn():
+            return False
+        if _ensure_login_email_page_base1224g(w, stop_fn=stop_fn, status_fn=status_fn,
+                                              timeout=timeout, acct=acct):
+            return True
+        if stop_fn is not None and stop_fn():
+            return False
+        try:
+            st = _lian_detect_state(w)
+        except Exception:
+            st = None
+        if st in ("device_risk", "face", "safe_verify", "tips") or st is None:
+            return False
+        try:
+            _log("ensure retry: 还停在 %s，未到邮箱页，重新按当前界面继续（第%d轮）" % (st, _i + 2))
+        except Exception:
+            pass
+    return False
+
+
+try:
+    _log("fix1224g loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
