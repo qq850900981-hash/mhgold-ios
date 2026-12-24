@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh68"
+FLOW_VER = "2026-12-24tsh67"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4158,20 +4158,6 @@ def _fill_bind_data(w, btn):
                 _log("fill uc ok dev=%s email=%s line=%s" % (dev, em_uc, line))
                 _UC_PENDING_SKIP["n"] = 1
                 res.update({"ok": True, "row": row, "rows": fetched, "new": new, "len": len(line)})
-                # 与自动绑定逻辑一致：手点绑定识别到的账号，也从「盒子（全新）」移入「盒子库存（已用）」
-                try:
-                    _mv0 = str(em_uc or "").strip()
-                    _mv0_line = line
-                    for _ln in str(new or "").replace("\r", "\n").split("\n"):
-                        if _mv0 and _mv0.lower() in _ln.lower():
-                            _mv0_line = _ln.strip()
-                            break
-                    _mv_ok, _mv_msg = _wps_move_sync(_mv0, _mv0_line, "used")
-                    _log("fill uc move used acct=%s ok=%s msg=%r" % (_mv0, _mv_ok, str(_mv_msg)[:80]))
-                    res["moved"] = bool(_mv_ok)
-                    res["move_msg"] = str(_mv_msg or "")
-                except Exception as _mve:
-                    _log("fill uc move used err %r" % (_mve,))
             except Exception as e:
                 _log("fill uc err %r" % (e,))
                 res["msg"] = "填入失败"
