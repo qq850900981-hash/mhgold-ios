@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh17"
+FLOW_VER = "2026-12-24tsh18"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8305,5 +8305,84 @@ def _mh_sidebar_new_only():
 
 try:
     _mh_sidebar_new_only()
+except Exception:
+    pass
+
+
+# ============ 停止重复补丁，只给真正新开的窗口补一次 ============
+def _mh_sidebar_new_fix2():
+    try:
+        import sys as _sx
+        from PySide6.QtCore import QObject as _QOx, Slot as _SLx, Qt as _Qtx, QMetaObject as _QMx, QTimer as _QTx
+        from PySide6.QtWidgets import QApplication as _QAx
+        app = _QAx.instance()
+        if app is None:
+            return
+        _u = _sx.modules.get("ui_tweak")
+        if _u is None:
+            return
+
+        class _BX(_QOx):
+            @_SLx()
+            def run(self):
+                for nm in ("_mh_sidebar_new_timer", "_mh_nav_timer"):
+                    t = _u.__dict__.get(nm)
+                    if t is not None:
+                        try:
+                            t.stop()
+                        except Exception:
+                            pass
+                for w in app.topLevelWidgets():
+                    if w.__class__.__name__ == "LiveWindow":
+                        try:
+                            w._mh_sidebar_new_seen = True
+                        except Exception:
+                            pass
+
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if getattr(w, "_mh_sidebar_new_seen", False):
+                                continue
+                            b = getattr(w, "b_rot", None)
+                            if b is None:
+                                continue
+                            w._mh_sidebar_new_seen = True
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            try:
+                                _u._log("sidebar new2 patched dev=%s" % (getattr(w, "dev", {}) or {}).get("no", "?"))
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+
+                _chk()
+                t2 = _QTx(app)
+                t2.setInterval(900)
+                t2.timeout.connect(_chk)
+                t2.start()
+                _u.__dict__["_mh_sidebar_new2_timer"] = t2
+                _u._log("sidebar new2 timer started")
+
+        bx = _BX()
+        bx.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new2_bridge"] = bx
+        _QMx.invokeMethod(bx, "run", _Qtx.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s16
+            _s16.modules["ui_tweak"]._log("sidebar new2 bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_fix2()
 except Exception:
     pass
