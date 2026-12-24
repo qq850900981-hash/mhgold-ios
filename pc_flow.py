@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh67"
+FLOW_VER = "2026-12-24tsh69fix1224c"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2182,9 +2182,18 @@ def _ocr_login_state_q(img):
 
 # ==================== 一键连：账号清理执行不了就跳过 ====================
 def _lian_worker(w, btn, count):
+    try:
+        _tok1224 = int(getattr(w, "_mh_lian_run_id", 0) or 0) + 1
+        w._mh_lian_run_id = _tok1224
+        _LIAN_RUN_TLS.w = w
+        _LIAN_RUN_TLS.token = _tok1224
+    except Exception:
+        pass
+
     def set_status(s):
         try:
             w._mh_lian_status = str(s)
+            w._flow_beat = _time.time()
         except Exception:
             pass
         _log("lian %s" % s)
@@ -2288,8 +2297,35 @@ def _lian_worker(w, btn, count):
             step = min(count, ok_count + 1)
             set_status("第%d/%d号：读取「盒子（全新）」…" % (step, count))
             _wlk = _wps_lock()
+            _wgot = False
             if _wlk is not None:
-                _wlk.acquire()
+                _tw0 = _time.time()
+                _warned = False
+                while True:
+                    try:
+                        _wgot = bool(_wlk.acquire(timeout=0.3))
+                    except TypeError:
+                        _wlk.acquire()
+                        _wgot = True
+                    except Exception:
+                        _wgot = False
+                    if _wgot:
+                        break
+                    if _lian_stopped(w):
+                        break
+                    try:
+                        w._flow_beat = _time.time()
+                    except Exception:
+                        pass
+                    if (not _warned) and _time.time() - _tw0 > 3.0:
+                        _warned = True
+                        set_status("第%d/%d号：WPS 正被其它窗口占用，排队等待…" % (step, count))
+            else:
+                _wgot = True
+            if _wlk is not None and not _wgot:
+                if _lian_stopped(w):
+                    set_status("已停止")
+                break
             try:
                 _wps_ok = bool(_wps_open_sheet(cdp, "盒子（全新"))
                 rows = _wps_read_rows(cdp) if _wps_ok else []
@@ -2524,8 +2560,14 @@ def _lian_worker(w, btn, count):
         except Exception:
             pass
         try:
-            w._mh_lian_running = False
-            w._mh_lian_done = ok_count
+            _curtok = 0
+            try:
+                _curtok = int(getattr(_LIAN_RUN_TLS, "token", 0) or 0)
+            except Exception:
+                _curtok = 0
+            if (not _curtok) or _curtok == int(getattr(w, "_mh_lian_run_id", 0) or 0):
+                w._mh_lian_running = False
+                w._mh_lian_done = ok_count
         except Exception:
             pass
 
@@ -4158,6 +4200,20 @@ def _fill_bind_data(w, btn):
                 _log("fill uc ok dev=%s email=%s line=%s" % (dev, em_uc, line))
                 _UC_PENDING_SKIP["n"] = 1
                 res.update({"ok": True, "row": row, "rows": fetched, "new": new, "len": len(line)})
+                # 与自动绑定逻辑一致：手点绑定识别到的账号，也从「盒子（全新）」移入「盒子库存（已用）」
+                try:
+                    _mv0 = str(em_uc or "").strip()
+                    _mv0_line = line
+                    for _ln in str(new or "").replace("\r", "\n").split("\n"):
+                        if _mv0 and _mv0.lower() in _ln.lower():
+                            _mv0_line = _ln.strip()
+                            break
+                    _mv_ok, _mv_msg = _wps_move_sync(_mv0, _mv0_line, "used")
+                    _log("fill uc move used acct=%s ok=%s msg=%r" % (_mv0, _mv_ok, str(_mv_msg)[:80]))
+                    res["moved"] = bool(_mv_ok)
+                    res["move_msg"] = str(_mv_msg or "")
+                except Exception as _mve:
+                    _log("fill uc move used err %r" % (_mve,))
             except Exception as e:
                 _log("fill uc err %r" % (e,))
                 res["msg"] = "填入失败"
@@ -4225,7 +4281,12 @@ def _flow_rt_token():
 
 
 def _flow_rt_fetch(timeout=15):
-    """拉云端流程：GitHub Contents API（带 token，绕过 CDN 缓存）→ raw → jsdelivr。"""
+    """只走本地：按用户要求不再从云端拉取脚本，返回空 => 不覆盖本地版本。"""
+    return ""
+
+
+def _flow_rt_fetch_cloud_unused(timeout=15):
+    """（保留原实现，已不再调用）拉云端流程：GitHub API → raw → jsdelivr。"""
     import urllib.request
     g = _flow_rt_token()
     if g:
@@ -10777,3 +10838,934 @@ except Exception as _e:
         _u50._log("TSH50 err %r" % (_e,))
     except Exception:
         pass
+
+
+# ==================== 2026-12-24 修复补丁 _LIAN_PATCH_1224 ====================
+# ① 暂停闸门：手里还握着 WPS 全局锁的线程绝不能在暂停闸门里睡等（否则锁被占死，其它窗口全部卡在「读取盒子（全新）」）
+# ② 等锁超时轮询 + 心跳，避免界面像卡死、看门狗误判
+# ③ 步骤日志不再每 40ms 强制拉到底部：只有本来就在底部才自动跟随，往上翻看历史不被拽回
+# ④ 登录助手同时只显示一个窗口的面板，点击/输入时主动激活面板窗口，避免多面板叠在一起抢点击、点完不能打字
+_LIAN_PATCH_1224 = "2026-12-24-1"
+_LIAN_RUN_TLS = _th.local()
+_LIAN_PANEL_OWNER = {"w": None}
+_LIAN_LOG_Q = {}
+
+if not callable(globals().get("_lian_pause_gate_ui_orig")):
+    _lian_pause_gate_ui_orig = _lian_pause_gate
+if not callable(globals().get("_lian_stopped_ui_orig")):
+    _lian_stopped_ui_orig = _lian_stopped
+if not callable(globals().get("_lian_toggle_ui_orig")):
+    _lian_toggle_ui_orig = _lian_toggle
+if not callable(globals().get("_place_live_extra_ui_orig")):
+    _place_live_extra_ui_orig = _place_live_extra
+if not callable(globals().get("_lian_panel_tick_ui_orig")):
+    _lian_panel_tick_ui_orig = _lian_panel_tick
+try:
+    _lian_append_log  # noqa
+    if not callable(globals().get("_lian_append_log_ui_orig")):
+        _lian_append_log_ui_orig = _lian_append_log
+except NameError:
+    _lian_append_log_ui_orig = None
+
+
+def _lian_pause_gate(pw):
+    try:
+        lk = globals().get("_WPS_OP_LOCK")
+        if lk is not None and hasattr(lk, "_is_owned") and lk._is_owned():
+            return
+    except Exception:
+        pass
+    try:
+        _lian_pause_gate_ui_orig(pw)
+    except Exception:
+        pass
+
+
+def _lian_stopped(w):
+    try:
+        tok = int(getattr(_LIAN_RUN_TLS, "token", 0) or 0)
+        if tok and getattr(_LIAN_RUN_TLS, "w", None) is w:
+            if int(getattr(w, "_mh_lian_run_id", 0) or 0) != tok:
+                return True
+    except Exception:
+        pass
+    try:
+        return _lian_stopped_ui_orig(w)
+    except Exception:
+        return True
+
+
+# ---- 步骤日志：线程安全的待写队列，GUI 线程按需刷入并智能跟随底部 ----
+def _lian_append_log(w, text):
+    try:
+        line = "%s  %s" % (_time.strftime("%H:%M:%S"), str(text))
+        key = id(w)
+        ent = _LIAN_LOG_Q.get(key)
+        if ent is None or ent[0]() is not w:
+            try:
+                import weakref as _wr1224
+                ent = [_wr1224.ref(w), []]
+            except Exception:
+                ent = [lambda ww=w: ww, []]
+            _LIAN_LOG_Q[key] = ent
+        ent[1].append(line)
+        if len(ent[1]) > 3000:
+            del ent[1][:1000]
+        if len(_LIAN_LOG_Q) > 96:
+            for k in list(_LIAN_LOG_Q.keys())[:32]:
+                if k != key:
+                    _LIAN_LOG_Q.pop(k, None)
+    except Exception:
+        pass
+
+
+def _lian_drain_log_queue(w):
+    try:
+        ent = _LIAN_LOG_Q.get(id(w))
+        if not ent:
+            return
+        lines = ent[1]
+        if not lines:
+            return
+        ent[1] = []
+        box = getattr(w, "b_lian_log", None)
+        if box is None or not box.isVisible():
+            # 面板还没显示：先留最后 800 行，等面板打开再刷
+            if len(lines) > 0:
+                ent[1] = lines[-800:]
+            return
+        sb = box.verticalScrollBar()
+        at_bottom = int(sb.value()) >= int(sb.maximum()) - 4
+        box.appendPlainText("\n".join(lines))
+        if at_bottom:
+            sb.setValue(sb.maximum())
+    except Exception:
+        pass
+
+
+def _lian_sync_window(w):
+    """原 _lian_sync_window 每 40ms 把步骤日志强制滚到底部，导致无法上下翻看；这里只保留高度自适应。"""
+    try:
+        _lian_sync_window_orig(w)
+    except Exception:
+        pass
+    try:
+        box = getattr(w, "b_lian_log", None)
+        panel = getattr(w, "b_lian_panel", None)
+        if box is not None and panel is not None and panel.isVisible():
+            avail = int(panel.height()) - int(box.y()) - 4
+            if avail > 70 and abs(int(box.height()) - avail) > 2:
+                box.setFixedHeight(avail)
+    except Exception:
+        pass
+
+
+def _lian_panel_tick(w):
+    try:
+        _lian_panel_tick_ui_orig(w)
+    except Exception:
+        pass
+    try:
+        _lian_drain_log_queue(w)
+    except Exception:
+        pass
+
+
+# ---- 模态兜底：只处理「可见且露满 5 秒」的模态框；隐藏的不去反复 reject/close ----
+_MH_MODAL_SEEN_1224 = {}
+
+
+def _mh_unstick_modal(tag=""):
+    try:
+        from PySide6.QtCore import Qt as _QtM
+        from PySide6.QtWidgets import QApplication as _QAm
+        app = _QAm.instance()
+        if app is None:
+            return 0
+        now = _time.time()
+        closed = 0
+        for tl in list(app.topLevelWidgets()):
+            try:
+                if tl is None or not hasattr(tl, "windowModality"):
+                    continue
+                if not (tl.isModal() or tl.windowModality() != _QtM.NonModal):
+                    continue
+                if not tl.isVisible():
+                    _MH_MODAL_SEEN_1224.pop(id(tl), None)
+                    continue
+                t0 = _MH_MODAL_SEEN_1224.get(id(tl))
+                if t0 is None:
+                    _MH_MODAL_SEEN_1224[id(tl)] = now
+                    continue
+                if now - t0 < 5.0:
+                    continue
+                try:
+                    if hasattr(tl, "reject"):
+                        tl.reject()
+                    else:
+                        tl.close()
+                    closed += 1
+                except Exception:
+                    pass
+                _MH_MODAL_SEEN_1224.pop(id(tl), None)
+            except Exception:
+                continue
+        if closed:
+            _log("modal auto close %d %s" % (closed, tag))
+        return closed
+    except Exception:
+        return 0
+
+
+# ---- 登录助手面板：同一时刻只显示一个，点击/输入时保证面板窗口被激活 ----
+def _lian_panel_focus_install(w, panel):
+    try:
+        if getattr(w, "_mh_panel_focus_filter", None) is not None:
+            return
+        if panel is None:
+            return
+        from PySide6.QtCore import QObject, QEvent, QTimer
+        from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
+
+        class _PanelFocusFilter(QObject):
+            def eventFilter(self, obj, ev):
+                try:
+                    et = ev.type()
+                    if et in (QEvent.MouseButtonPress, QEvent.FocusIn):
+                        p = getattr(w, "b_lian_panel", None)
+                        if p is not None and p.isVisible():
+                            if not p.isActiveWindow():
+                                p.raise_()
+                                p.activateWindow()
+                            if isinstance(obj, QLineEdit) and et == QEvent.MouseButtonPress:
+                                def _re(o=obj, pp=p):
+                                    try:
+                                        if pp.isVisible():
+                                            pp.raise_()
+                                            pp.activateWindow()
+                                            o.setFocus()
+                                    except Exception:
+                                        pass
+                                QTimer.singleShot(0, _re)
+                except Exception:
+                    pass
+                return False
+
+        f = _PanelFocusFilter(panel)
+        panel.installEventFilter(f)
+        for ch in panel.findChildren(QLineEdit) + panel.findChildren(QPlainTextEdit):
+            ch.installEventFilter(f)
+        w._mh_panel_focus_filter = f
+    except Exception:
+        pass
+
+
+def _lian_toggle(w):
+    try:
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is None:
+            return
+        will_show = not panel.isVisible()
+        if will_show:
+            # 关掉其它大屏窗口的同款面板，避免两三个面板叠在同一位置互相抢点击/焦点
+            try:
+                from PySide6.QtWidgets import QApplication as _QA1224
+                app = _QA1224.instance()
+                if app is not None:
+                    for tl in app.topLevelWidgets():
+                        if tl is w:
+                            continue
+                        try:
+                            p2 = getattr(tl, "b_lian_panel", None)
+                            if p2 is not None:
+                                if p2.isVisible():
+                                    p2.hide()
+                                tm2 = getattr(tl, "_mh_panel_timer", None)
+                                if tm2 is not None:
+                                    tm2.stop()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            _LIAN_PANEL_OWNER["w"] = w
+    except Exception:
+        pass
+    try:
+        _lian_toggle_ui_orig(w)
+    except Exception:
+        pass
+    try:
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is not None and panel.isVisible():
+            _lian_panel_focus_install(w, panel)
+            panel.raise_()
+            panel.activateWindow()
+            _lian_drain_log_queue(w)
+    except Exception:
+        pass
+
+
+def _place_live_extra(w, force_panel=False):
+    try:
+        own = _LIAN_PANEL_OWNER.get("w")
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is not None and panel.isVisible() and own is not None and own is not w:
+            try:
+                if own.isVisible():
+                    panel.hide()
+                    tm = getattr(w, "_mh_panel_timer", None)
+                    if tm is not None:
+                        tm.stop()
+            except Exception:
+                panel.hide()
+    except Exception:
+        pass
+    try:
+        _place_live_extra_ui_orig(w, force_panel=force_panel)
+    except Exception:
+        pass
+    try:
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is not None and panel.isVisible():
+            _lian_panel_focus_install(w, panel)
+    except Exception:
+        pass
+
+
+# ---- 心跳：还有一键连线程活着时保持心跳，看门狗不会把正常运行误当成卡死解锁 ----
+def _lian_beat_keep_start():
+    def _loop():
+        while True:
+            try:
+                _time.sleep(5.0)
+                import threading as _thh
+                alive = False
+                for t in _thh.enumerate():
+                    try:
+                        if "_lian_worker" in str(getattr(t, "name", "")) and t.is_alive():
+                            alive = True
+                            break
+                    except Exception:
+                        continue
+                if not alive:
+                    continue
+                from PySide6.QtWidgets import QApplication as _QA1224b
+                app = _QA1224b.instance()
+                if app is None:
+                    continue
+                now = _time.time()
+                for w in list(app.topLevelWidgets()):
+                    try:
+                        if getattr(w, "_mh_lian_running", False) or getattr(w, "_mh_pasting", False):
+                            w._flow_beat = now
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+    try:
+        _th.Thread(target=_loop, daemon=True, name="flow_beat_keep").start()
+    except Exception:
+        pass
+
+
+_lian_beat_keep_start()
+try:
+    _log("fix1224 loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 B _LIAN_PATCH_1224B ====================
+# ① 两个大屏可以同时开各自的一键连/登录助手面板（撤回上一版「只留一个面板」的隐藏逻辑）
+# ② 协议弹窗正确识别为「用户协议及隐私保护弹窗」：先勾选圆圈，再点「同意并登录」，不再误报成温馨提示弹窗
+_LIAN_PATCH_1224B = "2026-12-24-2"
+
+if not callable(globals().get("_ocr_login_state_q_base1224b")):
+    _ocr_login_state_q_base1224b = _ocr_login_state_q
+if not callable(globals().get("_ocr_is_tips_q_base1224b")):
+    _ocr_is_tips_q_base1224b = _ocr_is_tips_q
+if not callable(globals().get("_lian_detect_state_base1224b")):
+    _lian_detect_state_base1224b = _lian_detect_state
+if not callable(globals().get("_flow_clean_nav_inner_base1224b")):
+    _flow_clean_nav_inner_base1224b = _flow_clean_nav_inner
+
+try:
+    _LOGIN_STATE_CN["agree_dialog"] = "用户协议及隐私保护弹窗"
+except Exception:
+    pass
+
+
+def _mh_agree_dialog_items(qimg):
+    """「用户协议及隐私保护」弹窗（拒绝 / 同意并登录）：返回 OCR 行；不是这个弹窗返回 None。"""
+    try:
+        items = _clean_ocr_q(qimg) or []
+    except Exception:
+        items = []
+    txt = "".join(str(it.get("text") or "") for it in items).replace(" ", "").replace("\u3000", "")
+    if not txt:
+        return None
+    if ("温馨提示" in txt) or ("知道了" in txt):
+        return None
+    if ("用户协议" in txt and ("隐私" in txt or "同意" in txt or "保护" in txt)) or ("同意并登录" in txt):
+        return items
+    return None
+
+
+def _mh_agree_box_center(items):
+    """按「我已详细阅读并同意《用户协议及隐私政策》」定位左侧小圆圈勾选框，返回归一化 (cx, cy)。"""
+    best = None
+    for it in (items or []):
+        try:
+            t = str(it.get("text") or "").replace(" ", "")
+            if ("详细阅读" in t) or ("同意" in t and ("协议" in t or "隐私" in t)):
+                y0 = float(it.get("y0") or 0.0)
+                y1 = float(it.get("y1") or 1.0)
+                x0 = float(it.get("x0") or 0.0)
+                if best is None or y0 < best[0]:
+                    best = (y0, y1, x0)
+        except Exception:
+            continue
+    if best is None:
+        return None
+    y0, y1, x0 = best
+    h = y1 - y0
+    cy = ((y0 + y1) / 2.0) if h <= 0.055 else (y0 + 0.026)
+    cx = max(0.05, x0 - 0.045)
+    return (cx, cy)
+
+
+def _mh_agree_box_checked(qimg, cx, cy):
+    """勾选框中心小圆里红色实心占比高＝已勾选。"""
+    try:
+        from PySide6.QtGui import QImage
+        if qimg.format() != QImage.Format_RGB888:
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+        W, H = qimg.width(), qimg.height()
+        rx, ry = 0.009, 0.016
+        x0 = max(0, int((cx - rx) * W)); x1 = min(W, int((cx + rx) * W))
+        y0 = max(0, int((cy - ry) * H)); y1 = min(H, int((cy + ry) * H))
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            return False
+        sub = qimg.copy(x0, y0, x1 - x0, y1 - y0)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        buf = bytes(sub.constBits())
+        red = 0
+        lot = 0
+        for y in range(sh):
+            row = y * bpl
+            for x in range(sw):
+                p = row + 3 * x
+                r, g, b = buf[p], buf[p + 1], buf[p + 2]
+                lot += 1
+                if r > 170 and (r - g) > 60 and (r - b) > 60:
+                    red += 1
+        return lot > 0 and (float(red) / float(lot)) >= 0.30
+    except Exception:
+        return False
+
+
+def _mh_agree_dialog_step(w, qimg, items, st, can_tap, tap_xy, sleep):
+    """协议弹窗：没勾选先勾「我已详细阅读并同意」；已勾选再点「同意并登录」。返回 True 表示已操作。"""
+    bc = _mh_agree_box_center(items)
+    if bc is not None:
+        cx, cy = bc
+        if not _mh_agree_box_checked(qimg, cx, cy):
+            if can_tap("agree_box", 1.6):
+                st("协议弹窗：勾选「我已详细阅读并同意」")
+                tap_xy(w, cx * qimg.width(), cy * qimg.height(), qimg.width(), qimg.height())
+                sleep(0.5)
+            return True
+    res = None
+    try:
+        res = _ocr_find_modal_red_btn_rgb(qimg)
+    except Exception:
+        res = None
+    if res is None:
+        try:
+            res = _ocr_find_send_btn_rgb(qimg)
+        except Exception:
+            res = None
+    if res is not None:
+        (rx, ry), _rb = res
+        if can_tap("agree_ok", 1.8):
+            st("协议弹窗：点同意并登录")
+            tap_xy(w, rx, ry, qimg.width(), qimg.height())
+            sleep(1.1)
+        return True
+    for it in (items or []):
+        try:
+            if "同意并登录" in str(it.get("text") or "").replace(" ", ""):
+                if can_tap("agree_ok2", 1.8):
+                    st("协议弹窗：点同意并登录")
+                    tap_xy(w, float(it.get("fx") or 0.5) * qimg.width(),
+                           float(it.get("fy") or 0.6) * qimg.height(), qimg.width(), qimg.height())
+                    sleep(1.1)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _ocr_login_state_q(img):
+    st = _ocr_login_state_q_base1224b(img)
+    if st in ("tips", "unknown", "phone_login", "other_login", "quick_login"):
+        try:
+            if _mh_agree_dialog_items(img) is not None:
+                return "agree_dialog"
+        except Exception:
+            pass
+    return st
+
+
+def _ocr_is_tips_q(img):
+    try:
+        if _mh_agree_dialog_items(img) is not None:
+            return False
+    except Exception:
+        pass
+    return _ocr_is_tips_q_base1224b(img)
+
+
+def _lian_detect_state(w):
+    st = _lian_detect_state_base1224b(w)
+    if st == "tips":
+        try:
+            q = _clean_q(w)
+            if q is not None and _mh_agree_dialog_items(q) is not None:
+                return "agree_dialog"
+        except Exception:
+            pass
+    return st
+
+
+def _mh_agree_dialog_dismiss(w, stop_fn=None, status_fn=None, timeout=10.0):
+    """当前停在「用户协议及隐私保护」弹窗时：勾选+同意并登录把它关掉。返回 True=处理过。"""
+    try:
+        from PySide6.QtGui import QImage
+    except Exception:
+        return False
+    t0 = _time.monotonic()
+    handled = False
+    last_tap = {}
+
+    def _st(s):
+        _log("agree[%s] %s" % (_live_dev_no(w), s))
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _can(k, gap):
+        now = _time.monotonic()
+        if now - last_tap.get(k, 0.0) < gap:
+            return False
+        last_tap[k] = now
+        return True
+
+    while _time.monotonic() - t0 < max(3.0, float(timeout or 10.0)):
+        if stop_fn is not None and stop_fn():
+            return handled
+        img = _dev_shot_image(w)
+        if img is None:
+            _time.sleep(0.3)
+            continue
+        q = img.convertToFormat(QImage.Format_RGB888)
+        items = _mh_agree_dialog_items(q)
+        if items is None:
+            return handled
+        handled = True
+        try:
+            _mh_agree_dialog_step(w, q, items, _st, _can, _tap_screen_xy, _time.sleep)
+        except Exception as _e:
+            _log("agree dismiss step err %r" % (_e,))
+        _time.sleep(0.35)
+    return handled
+
+
+def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
+    try:
+        _mh_agree_dialog_dismiss(w, stop_fn=stop_fn, status_fn=status_fn, timeout=8.0)
+    except Exception:
+        pass
+    return _flow_clean_nav_inner_base1224b(w, stop_fn=stop_fn, status_fn=status_fn, timeout=timeout)
+
+
+# ---- 撤回上一版面板独占：多个大屏的一键连/登录助手面板各自独立显示、同时可用 ----
+def _lian_toggle(w):
+    try:
+        _lian_toggle_ui_orig(w)
+    except Exception:
+        pass
+    try:
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is not None and panel.isVisible():
+            _lian_panel_focus_install(w, panel)
+            _lian_drain_log_queue(w)
+    except Exception:
+        pass
+
+
+def _place_live_extra(w, force_panel=False):
+    try:
+        _place_live_extra_ui_orig(w, force_panel=force_panel)
+    except Exception:
+        pass
+    try:
+        panel = getattr(w, "b_lian_panel", None)
+        if panel is not None and panel.isVisible():
+            _lian_panel_focus_install(w, panel)
+    except Exception:
+        pass
+
+
+# ==================== 新版「用户协议及隐私保护弹窗」处理 ====================
+def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
+    """识别当前界面并继续走到邮箱账号密码页：
+    标题页→右上角用户→用户中心→切换账号→快速登录页点「其他账号登录」→
+    其他账号页勾选协议→点「网易邮箱」→（协议弹窗同意并登录）→邮箱账号密码页；
+    若当前已经在其中任一后续界面，就从该界面开始继续。"""
+    def _st(s):
+        _log("prep[login] %s" % s)
+        if status_fn is not None:
+            try:
+                status_fn(s)
+            except Exception:
+                pass
+
+    def _stop():
+        return stop_fn is not None and stop_fn()
+
+    def _tapf(fx, fy):
+        img = _dev_shot_image(w)
+        sw, sh = (img.width(), img.height()) if img is not None else (736, 414)
+        _tap_screen_xy(w, fx * sw, fy * sh, sw, sh)
+        _time.sleep(0.12)
+
+    try:
+        from PySide6.QtGui import QImage
+        t0 = _time.monotonic()
+        last_tap = {}
+        agree_checked = False
+        _last_state = [None]
+        _none_n = 0
+        def _can_tap(key, gap=2.2):
+            now = _time.monotonic()
+            if now - last_tap.get(key, 0.0) < gap:
+                return False
+            last_tap[key] = now
+            return True
+        while _time.monotonic() - t0 < max(4.0, float(timeout or 28.0)):
+            if _stop():
+                return False
+            img = _dev_shot_image(w)
+            if img is None:
+                _none_n += 1
+                if _none_n == 5:
+                    _st("取设备截图失败，重试中…")
+                _time.sleep(0.35)
+                continue
+            _none_n = 0
+            qimg = img.convertToFormat(QImage.Format_RGB888)
+            state = _ocr_login_state_q(qimg)
+            if state != _last_state[0]:
+                _last_state[0] = state
+                _st("当前界面：%s" % _login_state_cn(state))
+            if state == "email_pw":
+                return True
+            if state == "agree_dialog":
+                # 用户协议及隐私保护弹窗：先勾选「我已详细阅读并同意」，再点红色「同意并登录」
+                try:
+                    _ag_items = _mh_agree_dialog_items(qimg) or []
+                    _mh_agree_dialog_step(w, qimg, _ag_items, _st, _can_tap,
+                                          _tap_screen_xy, _time.sleep)
+                except Exception as _e_ag:
+                    _log("agree step err %r" % (_e_ag,))
+                _time.sleep(0.35)
+                continue
+            if state == "verify_code":
+                _st("当前停在登录安全验证页（要发6位验证码），自动识别→发送→已发送")
+                _flow_verify_code_step(w, stop_fn, status_fn)
+                _time.sleep(0.9)
+                continue
+            # 异常/设备类界面：不在这里硬等，立刻交回调用方按当前界面转异常账号流程（识别到哪就从哪续做）
+            if state == "device_risk":
+                _st("出现「当前设备有风险」页面＝设备问题，已停止")
+                return False
+            if state in ("face", "safe_verify"):
+                _st("当前停在%s（异常账号界面），转异常账号处理" % _login_state_cn(state))
+                return False
+            if state == "tips" and _ocr_tips_is_abnormal_q(qimg):
+                _st("当前停在温馨提示弹窗（异常账号界面），转异常账号处理")
+                return False
+            if state in ("settings", "logout_confirm"):
+                # 设置页/确认登出弹窗：按登出流程点下去（这里只负责把账号切出，之后识别到哪个界面再从哪继续）
+                if state == "settings":
+                    if _can_tap("prep_settings_switch", 2.2):
+                        _st("系统设置页：点切换账号")
+                        _tapf(0.290, 0.860)
+                else:
+                    if _can_tap("prep_logout_yes", 2.2):
+                        _st("确认登出：点登出")
+                        _tapf(0.583, 0.574)
+                _time.sleep(0.6)
+                continue
+            if state == "title":
+                # 标题页：一律点「用户」→切换账号，不点「登录游戏」
+                cnt = int(last_tap.get("_title_n", 0) or 0) + 1
+                last_tap["_title_n"] = cnt
+                if _can_tap("title_act", 2.0):
+                    if _title_page_action(w, qimg) == "user":
+                        _st("标题页：点「用户」→切换账号")
+                    elif cnt > 3:
+                        _tapf(0.943, 0.082)
+                _time.sleep(0.55)
+                continue
+            if state == "user_center":
+                # 用户中心（截图2）：点右上角「切换账号」
+                if _can_tap("uc_switch", 2.2):
+                    _st("用户中心：点切换账号")
+                    _tapf(0.764, 0.316)
+                _time.sleep(0.55)
+                continue
+            if state in ("phone_login", "other_login"):
+                # 手机号登录页 / 其他账号登录页：先勾选底部「我已详细阅读并同意…」小方框（没勾才点），再点「网易邮箱」
+                _bc = _mh_find_agree_box(qimg)
+                if _bc is not None and not _mh_agree_box_checked_px(qimg, _bc[0], _bc[1]):
+                    if _can_tap("agree_box_tick", 1.0):
+                        _st("勾选用户协议")
+                        _tap_screen_xy(w, _bc[0] * qimg.width(), _bc[1] * qimg.height(),
+                                       qimg.width(), qimg.height())
+                        _time.sleep(0.45)
+                    _time.sleep(0.15)
+                    continue
+                if _can_tap("other_netease", 1.4):
+                    _tp = _mh_find_netmail_btn(qimg)
+                    _st("点网易邮箱")
+                    if _tp is not None:
+                        _tap_screen_xy(w, _tp[0] * qimg.width(), _tp[1] * qimg.height(),
+                                       qimg.width(), qimg.height())
+                        _time.sleep(0.12)
+                    else:
+                        _tapf(0.448, 0.662)
+                    _time.sleep(0.9)
+                continue
+            if state == "quick_login":
+                agree_checked = False
+                if _can_tap("quick_other", 2.2):
+                    _st("点其他账号登录")
+                    _tp = _ocr_find_text_center(qimg, "其他账号登录")
+                    if _tp is not None:
+                        _tap_screen_xy(w, _tp[0] * qimg.width(), _tp[1] * qimg.height(),
+                                       qimg.width(), qimg.height())
+                        _time.sleep(0.12)
+                    else:
+                        _tapf(0.501, 0.732)
+                _time.sleep(0.6)
+                continue
+            if state in ("tips", "unknown"):
+                # 用户协议弹窗：底部红色「同意并登录」按钮
+                try:
+                    res = _ocr_find_send_btn_rgb(qimg)
+                except Exception:
+                    res = None
+                if res is not None:
+                    (bx, by), _box = res
+                    if (float(by) / qimg.height()) >= 0.62 and not _ocr_is_email_login_page(qimg):
+                        _st("点同意并登录")
+                        _tap_screen_xy(w, bx, by, qimg.width(), qimg.height())
+                        _time.sleep(1.1)
+                        continue
+            _time.sleep(0.35)
+        _st("等待邮箱账号登录页超时（最后界面：%s）" % _login_state_cn(_last_state[0]))
+        return False
+    except Exception as e:
+        _log("prepare login err %r" % (e,))
+        return False
+
+
+try:
+    _log("fix1224b loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 C _LIAN_PATCH_1224C ====================
+# ① 协议弹窗没有勾选框：直接点红色「同意并登录」，不再空点方框死循环
+# ② 登录页：动态定位协议小方框 → 未勾才点 → 验证勾上 → 动态定位「网易邮箱」按钮点它
+# ③ 恢复云端流程拉取：登录/一键连流程走云端 pc_flow.py，推送后约 3 秒热载入
+_LIAN_PATCH_1224C = "2026-12-24-3"
+
+
+def _mh_find_agree_box(qimg, items=None):
+    """登录页「我已详细阅读并同意…」左侧小方框中心（归一化 cx, cy）；找不到 None。"""
+    if items is None:
+        items = []
+        for fn in ("_clean_ocr_q", "_aux_ocr_q"):
+            try:
+                items.extend(globals()[fn](qimg) or [])
+            except Exception:
+                pass
+    best = None
+    for it in items:
+        try:
+            t = str(it.get("text") or "").replace(" ", "")
+            if ("详细阅读" in t) or ("同意" in t and ("用户协议" in t or "隐私政策" in t or "隐私" in t)):
+                x0 = float(it.get("x0") or 0.0)
+                y0 = float(it.get("y0") or 0.0)
+                y1 = float(it.get("y1") or 1.0)
+                if best is None or y0 < best[0]:
+                    best = (y0, y1, x0)
+        except Exception:
+            continue
+    if best is None:
+        return None
+    _y0, _y1, _x0 = best
+    return (max(0.02, _x0 - 0.014), (_y0 + _y1) / 2.0)
+
+
+def _mh_agree_box_checked_px(qimg, cx, cy):
+    """小方框是否已打勾：框内红色填充占比高＝已勾选（未勾是浅灰空心框）。"""
+    try:
+        from PySide6.QtGui import QImage
+        if qimg.format() != QImage.Format_RGB888:
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+        W, H = qimg.width(), qimg.height()
+        rx, ry = 0.008, 0.014
+        x0 = max(0, int((cx - rx) * W))
+        x1 = min(W, max(x0 + 1, int((cx + rx) * W)))
+        y0 = max(0, int((cy - ry) * H))
+        y1 = min(H, max(y0 + 1, int((cy + ry) * H)))
+        sub = qimg.copy(x0, y0, x1 - x0, y1 - y0)
+        sw, sh = sub.width(), sub.height()
+        bpl = sub.bytesPerLine()
+        buf = bytes(sub.constBits())
+        red = 0
+        lot = 0
+        for y in range(sh):
+            row = y * bpl
+            for x in range(sw):
+                p = row + 3 * x
+                r, g, b = buf[p], buf[p + 1], buf[p + 2]
+                lot += 1
+                if r > 165 and (r - g) > 55 and (r - b) > 55:
+                    red += 1
+        return lot > 0 and (float(red) / float(lot)) >= 0.25
+    except Exception:
+        return False
+
+
+def _mh_find_netmail_btn(qimg):
+    """找登录页「网易邮箱」红色胶囊按钮中心（归一化 fx, fy）：先 OCR 文字，再按像素找按钮行里的红色胶囊。"""
+    try:
+        tp = _ocr_find_text_center(qimg, "网易邮箱")
+        if tp is not None and 0.25 <= float(tp[0]) <= 0.75 and 0.55 <= float(tp[1]) <= 0.78:
+            return (float(tp[0]), float(tp[1]))
+    except Exception:
+        pass
+    try:
+        from PySide6.QtGui import QImage
+        if qimg.format() != QImage.Format_RGB888:
+            qimg = qimg.convertToFormat(QImage.Format_RGB888)
+        W, H = qimg.width(), qimg.height()
+        bpl = qimg.bytesPerLine()
+        buf = bytes(qimg.constBits())
+        y0 = int(H * 0.60); y1 = int(H * 0.74)
+        cols = [0] * W
+        for y in range(y0, y1):
+            row = y * bpl
+            for x in range(W):
+                p = row + 3 * x
+                r, g, b = buf[p], buf[p + 1], buf[p + 2]
+                if r > 165 and (r - g) > 55 and (r - b) > 55:
+                    cols[x] += 1
+        need = max(4, int((y1 - y0) * 0.35))
+        runs = []
+        x = 0
+        while x < W:
+            if cols[x] >= need:
+                a = x; gap = 0; b = x; x += 1
+                while x < W:
+                    if cols[x] >= need:
+                        b = x; gap = 0
+                    else:
+                        gap += 1
+                        if gap > 4:
+                            break
+                    x += 1
+                runs.append((a, b))
+            else:
+                x += 1
+        for a, b in runs:
+            rw = b - a + 1
+            if rw < int(W * 0.06) or rw > int(W * 0.22):
+                continue
+            cx = (a + b) / 2.0
+            if not (0.30 * W <= cx <= 0.60 * W):
+                continue
+            ys = []
+            for y in range(y0, y1):
+                row = y * bpl
+                cnt = 0
+                for xx in range(a, min(W, b + 1), 2):
+                    p = row + 3 * xx
+                    r, g, bl = buf[p], buf[p + 1], buf[p + 2]
+                    if r > 165 and (r - g) > 55 and (r - bl) > 55:
+                        cnt += 1
+                if cnt >= max(3, int(rw * 0.25)):
+                    ys.append(y)
+            if not ys:
+                continue
+            rh = max(ys) - min(ys) + 1
+            if rh < int(H * 0.02) or rh > int(H * 0.14):
+                continue
+            return (cx / float(W), ((min(ys) + max(ys)) / 2.0) / float(H))
+    except Exception as _e:
+        _log("netmail btn find err %r" % (_e,))
+    return None
+
+
+def _mh_agree_dialog_step(w, qimg, items, st, can_tap, tap_xy, sleep):
+    """协议弹窗（只有「拒绝 / 同意并登录」，没有勾选框）：直接点红色「同意并登录」。"""
+    res = None
+    try:
+        res = _ocr_find_modal_red_btn_rgb(qimg, 0.45, 0.86)
+    except Exception:
+        res = None
+    if res is not None:
+        (rx, ry), _rb = res
+        if can_tap("agree_ok", 1.5):
+            st("协议弹窗：点「同意并登录」")
+            tap_xy(w, rx, ry, qimg.width(), qimg.height())
+            sleep(1.0)
+        return True
+    for it in (items or []):
+        try:
+            if "同意并登录" in str(it.get("text") or "").replace(" ", ""):
+                if can_tap("agree_ok2", 1.5):
+                    st("协议弹窗：点「同意并登录」")
+                    tap_xy(w, float(it.get("fx") or 0.5) * qimg.width(),
+                           float(it.get("fy") or 0.65) * qimg.height(),
+                           qimg.width(), qimg.height())
+                    sleep(1.0)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+# ---- 恢复：云端登录/一键连流程 pc_flow.py 拉取（GitHub API 带 token 优先 → raw → jsdelivr）----
+def _flow_rt_fetch(timeout=15):
+    """拉云端登录流程脚本（GitHub 仓库 main 的 pc_flow.py），返回脚本文本；拉不到返回空串。"""
+    try:
+        return _flow_rt_fetch_cloud_unused(timeout=timeout)
+    except Exception as _e:
+        _log("flow rt fetch err %r" % (_e,))
+        return ""
+
+
+try:
+    _log("fix1224c loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
