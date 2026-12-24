@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh64"
+FLOW_VER = "2026-12-24tsh65"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5490,7 +5490,7 @@ def _flow_is_connecting_page(img):
     return False
 
 
-def _wait_entered_game(w, stop_fn, timeout=70.0, status_fn=None):
+def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
     """e61：点完登录必须等到「标题页（区服名 + 登录游戏按钮）」出现才算进入。
     - 「正在连接……」转圈：继续等，每看到一次再顺延 2 分钟，绝不当失败
     - 验证码页：自动识别六位码 → 发码 → 点已发送
