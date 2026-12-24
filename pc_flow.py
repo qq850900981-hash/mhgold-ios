@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh56"
+FLOW_VER = "2026-12-24tsh57"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11120,5 +11120,77 @@ def _mh_boot56():
 
 try:
     _mh_boot56()
+except Exception:
+    pass
+
+
+
+# ================= tsh57: 大屏 showEvent 钩子，首次显示前补侧栏 =================
+def _mh_live_ev57():
+    try:
+        if _mh_T56().get("_mh_ev57_ok"):
+            return
+        cls = _mh_live_cls56()
+        if cls is None:
+            _mh_log56("[side57] no LiveWindow")
+            return
+        _prev = cls.showEvent
+
+        def _ev57(self, e):
+            try:
+                if getattr(self, "b_home", None) is not None and not getattr(self, "_mh_ev57_done", False):
+                    self._mh_ev57_done = True
+                    try:
+                        _preorient_live(self)
+                    except Exception:
+                        pass
+                    try:
+                        import time as _t
+                        _t0 = _t.time()
+                        _scan()
+                        _mh_log56("[side57] showEvent 预补 %.0fms num=%s" % (
+                            (_t.time() - _t0) * 1000.0, str(getattr(self, "num", "") or "")))
+                    except Exception as _e:
+                        _mh_log56("[side57] scan err %r" % (_e,))
+            except Exception:
+                pass
+            return _prev(self, e)
+
+        cls.showEvent = _ev57
+        _mh_T56()["_mh_ev57_ok"] = True
+        _mh_log56("[side57] showEvent patched")
+    except Exception as _e:
+        _mh_log56("[side57] install err %r" % (_e,))
+
+
+def _mh_boot57():
+    try:
+        import sys as _s
+        from PySide6.QtCore import QObject as _QO, Slot as _SL, Qt as _Qt, QMetaObject as _QM, QTimer as _QT
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            return
+
+        class _B57(_QO):
+            @_SL()
+            def run(self):
+                _mh_live_ev57()
+                t = _QT(self)
+                t.setInterval(4000)
+                t.timeout.connect(_mh_live_ev57)
+                t.start()
+                self._t57 = t
+
+        b = _B57()
+        b.moveToThread(app.thread())
+        _mh_T56()["_mh_boot57"] = b
+        _QM.invokeMethod(b, "run", _Qt.QueuedConnection)
+    except Exception as _e:
+        _mh_log56("[boot57] err %r" % (_e,))
+
+
+try:
+    _mh_boot57()
 except Exception:
     pass
