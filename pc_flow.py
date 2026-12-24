@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh44"
+FLOW_VER = "2026-12-24tsh45"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10348,3 +10348,64 @@ try:
         pass
 except Exception:
     pass
+
+
+# tsh45 read-only diagnostics for big screen open
+try:
+    import sys as _s45, traceback as _tb45
+    _u45 = _s45.modules.get("ui_tweak")
+    _dc45 = None
+    for _n, _m in list(_s45.modules.items()):
+        if _m is not None and "device_center" in str(getattr(_m, "__name__", "")) and hasattr(_m, "MainWindow"):
+            _dc45 = _m
+            break
+    if _dc45 is not None and not getattr(_dc45.MainWindow, "_mh_diag45", False):
+        _o45 = _dc45.MainWindow._open_live
+        def _open_live_diag(self, *a, **k):
+            try:
+                _u45._log("OPENLIVE call args=%r kwargs=%r" % (a, k))
+            except Exception:
+                pass
+            try:
+                r = _o45(self, *a, **k)
+                try:
+                    _u45._log("OPENLIVE ok live_wins=%d" % len(getattr(self, "_live_wins", {}) or {}))
+                except Exception:
+                    pass
+                return r
+            except Exception as _e:
+                try:
+                    _u45._log("OPENLIVE EXC %r\n%s" % (_e, _tb45.format_exc()))
+                except Exception:
+                    pass
+                raise
+        _dc45.MainWindow._open_live = _open_live_diag
+        _dc45.MainWindow._mh_diag45 = True
+    from PySide6.QtCore import QObject as _QO45, Slot as _SL45, Qt as _Qt45, QMetaObject as _QM45, QTimer as _QT45
+    from PySide6.QtWidgets import QApplication as _QA45
+    _app45 = _QA45.instance()
+    class _D45(_QO45):
+        def __init__(self):
+            super().__init__(); self.t = None
+        @_SL45()
+        def start(self):
+            self.t = _QT45(self); self.t.setInterval(700); self.t.timeout.connect(self.bl); self.t.start(); self.bl()
+        @_SL45()
+        def bl(self):
+            try:
+                rows = []
+                for w in _app45.allWidgets():
+                    if w.__class__.__name__ == "LiveWindow":
+                        g = w.geometry()
+                        rows.append("vis=%s hid=%s op=%.2f geo=%d,%d %dx%d top=%s par=%s flags=%s" % (w.isVisible(), w.isHidden(), w.windowOpacity(), g.x(), g.y(), g.width(), g.height(), w.isWindow(), w.parent().__class__.__name__ if w.parent() else None, int(w.windowFlags())))
+                _u45._log("LIVESTATE " + ("; ".join(rows) if rows else "none"))
+            except Exception as _e:
+                _u45._log("LIVESTATE err %r" % (_e,))
+    _d45 = _D45(); _d45.moveToThread(_app45.thread())
+    _u45.__dict__["_mh_diag45"] = _d45
+    _QM45.invokeMethod(_d45, "start", _Qt45.QueuedConnection)
+except Exception as _e:
+    try:
+        _u45._log("DIAG45 setup err %r" % (_e,))
+    except Exception:
+        pass
