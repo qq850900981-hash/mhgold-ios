@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh50"
+FLOW_VER = "2026-12-24tsh51"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4686,10 +4686,12 @@ def _mh_auto_refresh_install():
     try:
         from PySide6.QtWidgets import QApplication as _QA2
         _nn = 0
+        _cand = 0
         for _w in _QA2.allWidgets():
             try:
-                if not hasattr(_w, "_auto_sec_timer"):
+                if not hasattr(_w, "_on_auto_done"):
                     continue
+                _cand += 1
                 _cc = type(_w)
                 _ff = getattr(_cc, "_on_auto_done", None)
                 if getattr(_ff, "_mh_ar_ver", "") == _v:
@@ -4698,7 +4700,7 @@ def _mh_auto_refresh_install():
                 _nn += 1
             except Exception:
                 pass
-        _log("auto refresh rebound n=%d ver=%s" % (_nn, _v))
+        _log("auto refresh rebound n=%d cand=%d ver=%s" % (_nn, _cand, _v))
     except Exception as _e2:
         _log("auto refresh rebind err %r" % (_e2,))
 
