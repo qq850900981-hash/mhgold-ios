@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh36"
+FLOW_VER = "2026-12-24tsh37"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10136,5 +10136,45 @@ def _mh_live_direct_preload_revert():
 
 try:
     _mh_live_direct_preload_revert()
+except Exception:
+    pass
+
+
+# ============ 同步回退 Canvas 无“连接中”改动，恢复原始画布绘制 ============
+try:
+    import sys as _s31
+    for _m in list(_s31.modules.values()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "Canvas"):
+            CV = _m.Canvas
+            cur = CV.paintEvent
+            seen = set()
+            orig = None
+            for _ in range(6):
+                if cur is None or id(cur) in seen:
+                    break
+                seen.add(id(cur))
+                if getattr(cur, "__name__", "") == "paintEvent":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("paintEvent", "_paint"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is not None:
+                CV.paintEvent = orig
+            try:
+                delattr(CV, "_mh_no_conn_text")
+            except Exception:
+                pass
+            try:
+                _s31.modules["ui_tweak"]._log("canvas paint reverted")
+            except Exception:
+                pass
 except Exception:
     pass
