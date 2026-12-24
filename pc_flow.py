@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop2"
+FLOW_VER = "2026-12-25cleanloop3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -14327,3 +14327,65 @@ try:
     _mh_local_flow_pin()
 except Exception:
     pass
+
+
+# ==================== 登录助手「停止」立刻复位（热载覆盖 ui_tweak 版）====================
+# 原实现点停止只置标志，后台线程卡在截图/OCR/HTTP 时不退出，面板一直显示「正在停止…」；
+# 连点还会往步骤日志刷一屏「已点停止」。这里改成：连点去抖 + 立刻把界面置为已停止，
+# 并递增运行令牌，后台线程下一个检查点自己退出，不再等它收尾。
+def _lian_on_go(w, btn):
+    if getattr(w, "_mh_lian_running", False):
+        try:
+            _now_stop = _time.time()
+            if _now_stop - float(getattr(w, "_mh_lian_stop_t", 0) or 0) < 1.2:
+                return
+            w._mh_lian_stop_t = _now_stop
+        except Exception:
+            pass
+        w._mh_lian_stop = True
+        w._mh_lian_paused = False
+        try:
+            w._mh_lian_run_id = int(getattr(w, "_mh_lian_run_id", 0) or 0) + 1
+        except Exception:
+            pass
+        w._mh_lian_running = False
+        w._mh_lian_status = "已停止"
+        try:
+            globals()["_lian_append_log"](w, "已停止（后台收尾中）")
+        except Exception:
+            pass
+        try:
+            globals()["_lian_sync_window"](w)
+        except Exception:
+            pass
+        return
+    try:
+        import re as _re_go
+        ed = getattr(w, "b_lian_count", None)
+        txt = _re_go.sub(r"\D", "", str(ed.text() if ed is not None else "1")) or "1"
+        n = max(1, min(999, int(txt)))
+        try:
+            ed.setText(str(n))
+        except Exception:
+            pass
+        w._mh_lian_running = True
+        w._mh_lian_stop = False
+        w._mh_lian_done = 0
+        w._mh_lian_paused = False
+        w._mh_lian_status = "准备连登 %d 号…" % n
+        try:
+            globals()["_lian_append_log"](w, "—— 开始一键连 %d 号 ——" % n)
+        except Exception:
+            pass
+        try:
+            globals()["_lian_sync_window"](w)
+        except Exception:
+            pass
+        _th.Thread(target=globals()["_lian_worker"], args=(w, btn, n), daemon=True).start()
+    except Exception as e:
+        _log("lian start err %r" % (e,))
+        try:
+            w._mh_lian_running = False
+            w._mh_lian_status = "启动失败"
+        except Exception:
+            pass
