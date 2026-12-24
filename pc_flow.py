@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh22"
+FLOW_VER = "2026-12-24tsh23"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8813,5 +8813,71 @@ def _mh_batch_reboot_patch():
 
 try:
     _mh_batch_reboot_patch()
+except Exception:
+    pass
+
+
+# ============ 批量重启按钮注入（诊断并直接按文字包含匹配） ============
+def _mh_batch_reboot_patch2():
+    try:
+        import sys as _sc
+        from PySide6.QtCore import QObject as _QOc, Slot as _SLc, Qt as _Qtc, QMetaObject as _QMc, QTimer as _QTc
+        from PySide6.QtWidgets import QApplication as _QAc, QPushButton as _QPc
+        app = _QAc.instance()
+        _u = _sc.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BC(_QOc):
+            @_SLc()
+            def run(self):
+                txts = []
+                for w in app.topLevelWidgets():
+                    for b in w.findChildren(_QPc):
+                        t = str(b.text()).strip()
+                        if "上传" in t or "批量" in t:
+                            txts.append(w.__class__.__name__ + ":" + t)
+                _u._log("batch reboot diag " + " | ".join(txts[:20]))
+                for w in app.topLevelWidgets():
+                    if getattr(w, "_mh_batch_reboot_btn", None) is not None:
+                        continue
+                    up = None
+                    for b in w.findChildren(_QPc):
+                        if "批量上传" in str(b.text()):
+                            up = b
+                            break
+                    if up is None:
+                        continue
+                    btn = _QPc("批量重启", up.parentWidget())
+                    btn.setFixedHeight(32)
+                    btn.setCursor(_Qtc.PointingHandCursor)
+                    btn.setToolTip("勾选要重启的窗口并批量发送重启指令")
+                    par = up.parentWidget()
+                    lay = par.layout() if par is not None else None
+                    if lay is not None:
+                        idx = lay.indexOf(up)
+                        if idx >= 0:
+                            lay.insertWidget(idx, btn)
+                        else:
+                            lay.addWidget(btn)
+                    bn = getattr(w, "_mh_batch_reboot_fn", None)
+                    if bn is not None:
+                        btn.clicked.connect(lambda _=False, f=bn: f())
+                    w._mh_batch_reboot_btn = btn
+                    _u._log("batch reboot2 inserted into " + w.__class__.__name__)
+
+        bc = _BC()
+        bc.moveToThread(app.thread())
+        _u.__dict__["_mh_batch_reboot2_bridge"] = bc
+        _QMc.invokeMethod(bc, "run", _Qtc.QueuedConnection)
+    except Exception as _e:
+        try:
+            _u._log("batch reboot2 err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_patch2()
 except Exception:
     pass
