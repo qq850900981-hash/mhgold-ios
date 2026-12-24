@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop5"
+FLOW_VER = "2026-12-25cleanloop6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1314,7 +1314,7 @@ def _clean_enter_delete_mode(w, stop_fn=None, status_fn=None):
                         [str(x.get("text"))[:24] for x in (_clean_ocr_wide(q9) or [])],))
                 _st("清理：已到底没找到「删除记录」，跳过账号清理")
                 return None, []
-            if _time.monotonic() - t0 > 20.0:
+            if _time.monotonic() - t0 > 8.0:
                 break
             try:
                 if _cv is not None:
@@ -14340,6 +14340,44 @@ def _mh_local_flow_pin():
 
 try:
     _mh_local_flow_pin()
+except Exception:
+    pass
+
+
+# ==================== 步骤日志独立刷新定时器（面板自身的 tick 停了，日志也能继续往下走）====================
+_MH_LIAN_LOG_TIMER = {"t": None}
+
+
+def _lian_log_timer_start():
+    if _MH_LIAN_LOG_TIMER.get("t") is not None:
+        return
+    try:
+        from PySide6.QtCore import QTimer as _QTLG
+        from PySide6.QtWidgets import QApplication as _QALG
+        _appg = _QALG.instance()
+        if _appg is None:
+            return
+        t = _QTLG()
+        t.setInterval(300)
+
+        def _tickg():
+            try:
+                for _wg in _QALG.instance().allWidgets():
+                    if hasattr(_wg, "b_lian_log"):
+                        _lian_drain_log_queue(_wg)
+            except Exception:
+                pass
+        t.timeout.connect(_tickg)
+        t.start()
+        _MH_LIAN_LOG_TIMER["t"] = t
+        _log("lian log timer started")
+    except Exception as _e:
+        _log("lian log timer err %r" % (_e,))
+
+
+try:
+    from PySide6.QtCore import QTimer as _QTL0
+    _QTL0.singleShot(0, _lian_log_timer_start)
 except Exception:
     pass
 
