@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh14"
+FLOW_VER = "2026-12-24tsh15"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8119,5 +8119,63 @@ def _mh_stop_extra_sidebar_timers():
 
 try:
     _mh_stop_extra_sidebar_timers()
+except Exception:
+    pass
+
+
+# ============ 一次性补回侧栏按钮（不装任何定时器，不反复改） ============
+def _mh_sidebar_once():
+    try:
+        import sys as _so
+        from PySide6.QtCore import QObject as _QOo, Slot as _SLo, Qt as _Qto, QMetaObject as _QMo
+        from PySide6.QtWidgets import QApplication as _QAo
+        app = _QAo.instance()
+        if app is None:
+            return
+        _u = _so.modules.get("ui_tweak")
+
+        class _BOnce(_QOo):
+            @_SLo()
+            def run(self):
+                n = 0
+                try:
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if getattr(w, "b_rot", None) is None:
+                                continue
+                            w._mh_side_ready = False
+                            w._mh_side_dirty = True
+                            _u._patch_rot_button(w)
+                            w._mh_side_ready = True
+                            w._mh_side_dirty = False
+                            n += 1
+                        except Exception as _e1:
+                            try:
+                                _u._log("sidebar once one err %r" % (_e1,))
+                            except Exception:
+                                pass
+                    _u._log("sidebar once restored n=%d" % n)
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar once err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b = _BOnce()
+        b.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_once_bridge"] = b
+        _QMo.invokeMethod(b, "run", _Qto.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s13
+            _s13.modules["ui_tweak"]._log("sidebar once bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_once()
 except Exception:
     pass
