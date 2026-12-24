@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224e"
+FLOW_VER = "2026-12-24tsh69fix1224f"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11879,5 +11879,48 @@ def _mh_find_agree_box(qimg, items=None):
 
 try:
     _log("fix1224e loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 F _LIAN_PATCH_1224F ====================
+# 登录安全验证页（发6位验证码）不是设备风险页，也不是温馨提示弹窗。
+_LIAN_PATCH_1224F = "2026-12-24-6"
+
+if not callable(globals().get("_is_device_risk_page_base1224f")):
+    _is_device_risk_page_base1224f = _is_device_risk_page
+if not callable(globals().get("_ocr_is_tips_q_base1224f")):
+    _ocr_is_tips_q_base1224f = _ocr_is_tips_q
+
+
+def _mh_is_verify_code_page_1224f(img):
+    try:
+        if _flow_is_verify_code_page(img):
+            return True
+    except Exception:
+        pass
+    try:
+        t = str(_flow_ocr_text(img, False) or "").replace(" ", "").replace("\u3000", "")
+        if ("登录安全验证" in t) or (("安全风险" in t) and ("发送" in t)):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _is_device_risk_page(img):
+    if _mh_is_verify_code_page_1224f(img):
+        return False
+    return _is_device_risk_page_base1224f(img)
+
+
+def _ocr_is_tips_q(img):
+    if _mh_is_verify_code_page_1224f(img):
+        return False
+    return _ocr_is_tips_q_base1224f(img)
+
+
+try:
+    _log("fix1224f loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
