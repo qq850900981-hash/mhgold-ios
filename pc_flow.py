@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh20"
+FLOW_VER = "2026-12-24tsh21"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8514,5 +8514,101 @@ except Exception:
 # ============ 重新挂上「上一台 / 下一台」箭头（放在所有停定时器补丁之后） ============
 try:
     _mh_nav_arrows_fix()
+except Exception:
+    pass
+
+
+# ============ 上一台/下一台箭头：常驻轻量重排（放在最后，不被前面的停表影响） ============
+def _mh_nav_fix_final():
+    try:
+        import sys as _sz
+        from PySide6.QtCore import QObject as _QOz, Slot as _SLz, Qt as _Qtz, QMetaObject as _QMz, QTimer as _QTz
+        from PySide6.QtWidgets import QApplication as _QAz
+        app = _QAz.instance()
+        _u = _sz.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BZ(_QOz):
+            @_SLz()
+            def run(self):
+                old = _u.__dict__.get("_mh_nav2_timer")
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:
+                        pass
+
+                def _place():
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        lock = getattr(w, "b_lock", None)
+                        if lock is None:
+                            continue
+                        prev = getattr(w, "b_prev", None)
+                        nxt = getattr(w, "b_next", None)
+                        if prev is None or nxt is None:
+                            continue
+                        side = getattr(w, "_side", None) or lock.parentWidget()
+                        if side is None:
+                            continue
+                        try:
+                            lay = side.layout()
+                            if lay is not None:
+                                for b in (prev, nxt):
+                                    if lay.indexOf(b) >= 0:
+                                        lay.removeWidget(b)
+                        except Exception:
+                            pass
+                        g = lock.geometry()
+                        h = g.height() if g.height() > 10 else 28
+                        y = g.y()
+                        wd = 24
+                        for b, x, txt, tip in ((prev, 2, "◀", "上一台"),
+                                               (nxt, max(0, side.width() - wd - 2), "▶", "下一台")):
+                            try:
+                                if b.parentWidget() is not side:
+                                    b.setParent(side)
+                                if b.width() != wd or b.height() != h:
+                                    b.setFixedSize(wd, h)
+                                if b.text() != txt:
+                                    b.setText(txt)
+                                if b.toolTip() != tip:
+                                    b.setToolTip(tip)
+                                cur = b.geometry()
+                                if cur.x() != x or cur.y() != y:
+                                    b.setGeometry(x, y, wd, h)
+                                if b.isHidden():
+                                    b.show()
+                                b.raise_()
+                            except Exception:
+                                pass
+                        n += 1
+                    return n
+
+                c = _place()
+                t = _QTz(app)
+                t.setInterval(1500)
+                t.timeout.connect(lambda: _place())
+                t.start()
+                _u.__dict__["_mh_nav2_timer"] = t
+                _u._log("nav final timer started n=%d" % c)
+
+        bz = _BZ()
+        bz.moveToThread(app.thread())
+        _u.__dict__["_mh_nav2_bridge"] = bz
+        _QMz.invokeMethod(bz, "run", _Qtz.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s18
+            _s18.modules["ui_tweak"]._log("nav final bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_nav_fix_final()
 except Exception:
     pass
