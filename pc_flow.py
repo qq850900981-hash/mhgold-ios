@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224c"
+FLOW_VER = "2026-12-24tsh69fix1224d"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11767,5 +11767,35 @@ def _flow_rt_fetch(timeout=15):
 
 try:
     _log("fix1224c loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 D _LIAN_PATCH_1224D ====================
+# 协议弹窗只认弹窗独有的「同意并登录」按钮文字（或「拒绝」+「用户协议及隐私保护」）；
+# 手机号登录页底部那行「我已详细阅读并同意《用户协议与隐私政策》」不再被误判成弹窗。
+_LIAN_PATCH_1224D = "2026-12-24-4"
+
+
+def _mh_agree_dialog_items(qimg):
+    """「用户协议及隐私保护」弹窗（拒绝 / 同意并登录）：返回 OCR 行；不是这个弹窗返回 None。"""
+    try:
+        items = _clean_ocr_q(qimg) or []
+    except Exception:
+        items = []
+    txt = "".join(str(it.get("text") or "") for it in items).replace(" ", "").replace("\u3000", "")
+    if not txt:
+        return None
+    if ("温馨提示" in txt) or ("知道了" in txt):
+        return None
+    if "同意并登录" in txt:
+        return items
+    if ("拒绝" in txt) and ("用户协议及隐私保护" in txt):
+        return items
+    return None
+
+
+try:
+    _log("fix1224d loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
