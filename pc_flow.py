@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh9"
+FLOW_VER = "2026-12-24tsh10"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7652,5 +7652,81 @@ def _mh_popup_and_perf():
 
 try:
     _mh_popup_and_perf()
+except Exception:
+    pass
+
+
+# ============ 打开大屏去卡顿：show 时不再同步跑全量 _scan，改为合并延迟执行 ============
+def _mh_open_debounce_fix():
+    try:
+        import sys as _sod
+        from PySide6.QtCore import QObject as _QOod, Slot as _SLod, Qt as _Qtod, QMetaObject as _QMod, QTimer as _QTod
+        from PySide6.QtWidgets import QApplication as _QAod
+        app = _QAod.instance()
+        if app is None:
+            return
+        _u = _sod.modules.get("ui_tweak")
+
+        class _BO(_QOod):
+            @_SLod()
+            def run(self):
+                try:
+                    if _u is None or getattr(_u, "_mh_scan_debounced", False):
+                        return
+                    orig = _u.__dict__.get("_scan")
+                    if not callable(orig):
+                        return
+                    st = {"pending": False}
+
+                    def _scan_later():
+                        if st["pending"]:
+                            return
+                        st["pending"] = True
+
+                        def _do():
+                            st["pending"] = False
+                            try:
+                                orig()
+                            except Exception:
+                                pass
+
+                        try:
+                            _QTod.singleShot(180, _do)
+                        except Exception:
+                            _do()
+
+                    _u.__dict__["_scan"] = _scan_later
+                    _u._mh_scan_debounced = True
+                    try:
+                        _T = _u.__dict__.get("_T") or {}
+                        t = _T.get("timer")
+                        if t is not None:
+                            t.setInterval(1000)
+                    except Exception:
+                        pass
+                    try:
+                        _u._log("open debounce installed: scan deferred 180ms, timer 1000ms")
+                    except Exception:
+                        pass
+                except Exception as _e:
+                    try:
+                        _u._log("open debounce err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bo = _BO()
+        bo.moveToThread(app.thread())
+        _u.__dict__["_mh_open_bridge"] = bo
+        _QMod.invokeMethod(bo, "run", _Qtod.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s7
+            _s7.modules["ui_tweak"]._log("open debounce bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_open_debounce_fix()
 except Exception:
     pass
