@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh27"
+FLOW_VER = "2026-12-24tsh28"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9496,5 +9496,72 @@ def _mh_batch_reboot_fix_sel():
 
 try:
     _mh_batch_reboot_fix_sel()
+except Exception:
+    pass
+
+
+# ============ 小屏滚轮缩放防卡顿：合并连续滚轮，停一下再统一重排 ============
+def _mh_small_wheel_zoom_smooth():
+    try:
+        import sys as _sh
+        _u = _sh.modules.get("ui_tweak")
+        mods = [m for n, m in _sh.modules.items() if m is not None and "device_center" in str(getattr(m, "__name__", "")) and hasattr(m, "MainWindow")]
+        for mod in mods:
+            MW = mod.MainWindow
+            if getattr(MW, "_mh_wheel_debounced", False):
+                continue
+            def _wheel_zoom_smooth(self, dy):
+                try:
+                    from PySide6.QtCore import QTimer as _QZ
+                    cur = getattr(self, "_mh_zoom_pending_w", None)
+                    if cur is None:
+                        cur = int(self.cfg.get("tile_w") or 290)
+                    step = 12 if dy > 0 else -12
+                    w = max(120, min(640, cur + step))
+                    self._mh_zoom_pending_w = w
+                    if hasattr(self, "sl_size"):
+                        self.sl_size.blockSignals(True)
+                        self.sl_size.setValue(w)
+                        self.sl_size.blockSignals(False)
+                    t = getattr(self, "_mh_zoom_timer", None)
+                    if t is None:
+                        t = _QZ(self)
+                        t.setSingleShot(True)
+                        self._mh_zoom_timer = t
+                    try:
+                        t.timeout.disconnect()
+                    except Exception:
+                        pass
+                    def _apply():
+                        try:
+                            ww = int(getattr(self, "_mh_zoom_pending_w", w))
+                            self._mh_zoom_pending_w = None
+                            self.on_size(ww)
+                            self.update_counts()
+                        except Exception:
+                            pass
+                    t.timeout.connect(_apply)
+                    t.start(140)
+                except Exception as _e:
+                    try:
+                        _u._log("wheel zoom smooth err %r" % (_e,))
+                    except Exception:
+                        pass
+            MW.wheel_zoom = _wheel_zoom_smooth
+            MW._mh_wheel_debounced = True
+            try:
+                _u._log("small wheel zoom debounced")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s24
+            _s24.modules["ui_tweak"]._log("small wheel zoom patch err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_small_wheel_zoom_smooth()
 except Exception:
     pass
