@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh54"
+FLOW_VER = "2026-12-24tsh55"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10674,3 +10674,238 @@ except Exception as _e:
         _u50._log("TSH50 err %r" % (_e,))
     except Exception:
         pass
+
+
+
+# ================= tsh55-A: 大屏打开即完整侧栏（show 前同步补一次） =================
+def _mh_live_cls55():
+    try:
+        import sys as _s
+        for nm in ("rt.rtclive", "rtclive"):
+            mod = _s.modules.get(nm)
+            if mod is None:
+                continue
+            c = getattr(mod, "LiveWindow", None)
+            if c is not None:
+                return c
+        for nm in ("rt.rtclive", "rtclive"):
+            try:
+                mod = __import__(nm, fromlist=["LiveWindow"])
+                c = getattr(mod, "LiveWindow", None)
+                if c is not None:
+                    return c
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _mh_live_show_prep55():
+    """包装 LiveWindow.show：显示之前先把这一屏的侧栏/按钮补齐，打开就是完整样子。"""
+    try:
+        cls = _mh_live_cls55()
+        if cls is None:
+            return
+        if getattr(cls, "_mh_show_prep55", False):
+            return
+        _prev55 = cls.show
+
+        def _show55(self):
+            try:
+                _preorient_live(self)
+            except Exception:
+                pass
+            _t55 = __import__("time").time()
+            try:
+                _scan()
+            except Exception:
+                pass
+            try:
+                import sys as _s
+                _s.modules["ui_tweak"]._log("[side55] show 前预补 %.0fms" % ((__import__("time").time() - _t55) * 1000))
+            except Exception:
+                pass
+            r = _prev55(self)
+            try:
+                self._mh_side_dirty = True
+            except Exception:
+                pass
+            return r
+
+        cls.show = _show55
+        cls._mh_show_prep55 = True
+    except Exception as _e:
+        try:
+            import sys as _s
+            _s.modules["ui_tweak"]._log("[side55] install err %r" % (_e,))
+        except Exception:
+            pass
+
+
+# ================= tsh55-B: 收货面板账号表兜底（rows_now.json） =================
+def _mh_rows_fix55():
+    try:
+        import json as _j55, os as _o55
+        p = _o55.path.join(_o55.environ.get("APPDATA", ""), "梦幻投屏", "wxrt", "rows_now.json")
+        if not _o55.path.isfile(p):
+            return []
+        data = _j55.load(open(p, encoding="utf-8"))
+        out = []
+        for r in (data or []):
+            if not isinstance(r, dict):
+                continue
+            srv = str(r.get("srv") or "").strip()
+            if not srv or srv == "undefined":
+                continue
+            out.append({"dev": str(r.get("dev") or "").replace("undefined", "").strip(),
+                        "acct": str(r.get("acct") or "").replace("undefined", "").strip(),
+                        "srv": srv, "gold": r.get("gold") or 0,
+                        "nick": str(r.get("nick") or ""), "look": str(r.get("look") or ""),
+                        "safe": str(r.get("safe") or ""), "note": str(r.get("note") or ""),
+                        "status": str(r.get("status") or ""), "iso": str(r.get("iso") or ""),
+                        "lv": str(r.get("lv") or "")})
+        return out
+    except Exception:
+        return []
+
+
+def _mh_rows_d55(rows):
+    out = []
+    for r in rows:
+        out.append({"d": {"设备": r.get("dev") or "", "账号": r.get("acct") or "",
+                          "服务器": r.get("srv") or "", "金币": r.get("gold") or 0,
+                          "昵称": r.get("nick") or "", "形象": r.get("look") or "",
+                          "安全锁": r.get("safe") or "", "备注": r.get("note") or "",
+                          "状态": r.get("status") or "", "隔离时间": r.get("iso") or "",
+                          "等级": r.get("lv") or ""}})
+    return out
+
+
+def _mh_pull_install55():
+    try:
+        import sys as _s55
+        _u55 = _s55.modules.get("ui_tweak")
+        if _u55 is None:
+            return
+        if _u55.__dict__.get("_mh_pull55_ver") == FLOW_VER:
+            return
+        _gp55 = _s55.modules.get("gold_panel")
+        if _gp55 is None:
+            return
+        RP = getattr(_gp55, "RecvPanel", None)
+        if RP is None:
+            return
+        if not getattr(RP, "_mh_pull55_hooked", False):
+            _orig55 = RP._auto_pull_tick
+
+            def _patched55(self):
+                saved = None
+                pn = getattr(self, "panel", None)
+                try:
+                    _r0 = _gp55._rcv_rows(getattr(pn, "rows", []) or [])
+                    _good = sum(1 for r in _r0 if str(r.get("srv") or "").strip())
+                    if _good < 20:
+                        _fix = _mh_rows_fix55()
+                        if _fix and pn is not None:
+                            saved = getattr(pn, "rows", None)
+                            pn.rows = _mh_rows_d55(_fix)
+                            try:
+                                _u55._log("[rows55] 兜底 %d 行 (原有效 %d)" % (len(_fix), _good))
+                            except Exception:
+                                pass
+                except Exception as _e55:
+                    try:
+                        _u55._log("[rows55] hook err %r" % (_e55,))
+                    except Exception:
+                        pass
+                try:
+                    return _orig55(self)
+                finally:
+                    if saved is not None:
+                        try:
+                            self.panel.rows = saved
+                        except Exception:
+                            pass
+
+            RP._auto_pull_tick = _patched55
+            RP._mh_pull55_hooked = True
+        _u55.__dict__["_mh_pull55_ver"] = FLOW_VER
+        try:
+            _u55._log("[rows55] installed ver=%s" % FLOW_VER)
+        except Exception:
+            pass
+    except Exception as _e55:
+        try:
+            import sys as _s55
+            _s55.modules["ui_tweak"]._log("[rows55] install err %r" % (_e55,))
+        except Exception:
+            pass
+
+
+def _mh_boot55():
+    """GUI 线程：装两个补丁 + 起守护 + 立刻触发一次面板比对"""
+    try:
+        import sys as _s55b
+        from PySide6.QtCore import QObject as _QO55, Slot as _SL55, Qt as _Qt55, QMetaObject as _QM55, QTimer as _QT55
+        from PySide6.QtWidgets import QApplication as _QA55
+        _u55b = _s55b.modules.get("ui_tweak")
+        app = _QA55.instance()
+        if app is None:
+            return
+
+        class _BOOT55(_QO55):
+            @_SL55()
+            def run(self):
+                for fn in (_mh_live_show_prep55, _mh_pull_install55):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+                try:
+                    t = _QT55(self)
+                    t.setInterval(5000)
+                    t.timeout.connect(_mh_live_show_prep55)
+                    t.timeout.connect(_mh_pull_install55)
+                    t.start()
+                    self._t55 = t
+                    _u55b._log("[tsh55] boot timer started")
+                except Exception as _e:
+                    try:
+                        _u55b._log("[tsh55] timer err %r" % (_e,))
+                    except Exception:
+                        pass
+                try:
+                    _gp55b = _s55b.modules.get("gold_panel")
+                    RPb = getattr(_gp55b, "RecvPanel", None)
+                    n = 0
+                    for w in _QA55.allWidgets():
+                        try:
+                            if RPb is not None and isinstance(w, RPb):
+                                w._auto_pull_tick()
+                                n += 1
+                        except Exception:
+                            pass
+                    _u55b._log("[rows55] 立即拉取 %d 个面板" % n)
+                except Exception as _e:
+                    try:
+                        _u55b._log("[rows55] pull err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        b55 = _BOOT55()
+        b55.moveToThread(app.thread())
+        _u55b.__dict__["_mh_boot55"] = b55
+        _QM55.invokeMethod(b55, "run", _Qt55.QueuedConnection)
+    except Exception as _e55b:
+        try:
+            import sys as _s55b
+            _s55b.modules["ui_tweak"]._log("[tsh55] boot err %r" % (_e55b,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_boot55()
+except Exception:
+    pass
