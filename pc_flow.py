@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh32"
+FLOW_VER = "2026-12-24tsh33"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9872,5 +9872,90 @@ def _mh_live_no_connecting_text():
 
 try:
     _mh_live_no_connecting_text()
+except Exception:
+    pass
+
+
+# ============ 大屏等第一帧到了才显示，彻底不要黑屏/连接中闪现 ============
+def _mh_live_wait_first_frame():
+    try:
+        import sys as _sl
+        _u = _sl.modules.get("ui_tweak")
+        mods = [m for n, m in _sl.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_wait_frame", False):
+                continue
+            orig_init = LW.__init__
+            def _init(self, *a, **k):
+                orig_init(self, *a, **k)
+                try:
+                    from PySide6.QtCore import QTimer as _QZw, QElapsedTimer as _QEl
+                    from PySide6.QtWidgets import QApplication as _QAw
+                    self.setWindowOpacity(0.0)
+                    t = _QZw(self)
+                    t.setInterval(25)
+                    et = _QEl(); et.start()
+                    def _poll():
+                        try:
+                            cv = getattr(self, "canvas", None)
+                            if cv is None:
+                                return
+                            if getattr(cv, "img", None) is not None:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                                return
+                            # 用主界面小屏已经缓存的那张画面先顶上，避免黑屏
+                            try:
+                                dev = getattr(self, "dev", {}) or {}
+                                host = str(dev.get("host") or "")
+                                app = _QAw.instance()
+                                for mw in app.topLevelWidgets():
+                                    for tl in getattr(mw, "tiles", []) or []:
+                                        td = getattr(tl, "dev", {}) or {}
+                                        if host and str(td.get("host") or "") == host:
+                                            im = getattr(tl, "_img", None)
+                                            if im is not None and not im.isNull():
+                                                cv.img = im.copy()
+                                                cv.update()
+                                                self.setWindowOpacity(1.0)
+                                                t.stop()
+                                                return
+                            except Exception:
+                                pass
+                            if et.elapsed() > 2500:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                        except Exception:
+                            try:
+                                self.setWindowOpacity(1.0)
+                                t.stop()
+                            except Exception:
+                                pass
+                    t.timeout.connect(_poll)
+                    t.start()
+                    self._mh_reveal_timer = t
+                    _poll()
+                except Exception:
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+            LW.__init__ = _init
+            LW._mh_wait_frame = True
+            try:
+                _u._log("live wait first frame ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s28
+            _s28.modules["ui_tweak"]._log("live wait frame err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_wait_first_frame()
 except Exception:
     pass
