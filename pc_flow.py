@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh34"
+FLOW_VER = "2026-12-24tsh35"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5947,23 +5947,33 @@ def _ts_open(w):
     loading = {"done": True, "running": False}
     pending_anom = [False]
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=16)
+    _sel_hosts = set()
+    _sel_nums = set()
     try:
-        _raw_sel = getattr(w, "selected", None)
-        _sel_keys = set(_raw_sel() if callable(_raw_sel) else (_raw_sel or []))
-        _sel_hosts = set()
-        _sel_nums = set()
-        if _sel_keys and hasattr(w, "filtered") and hasattr(w, "key_of"):
-            for _d in w.filtered():
-                try:
-                    if w.key_of(_d) in _sel_keys:
-                        _sel_hosts.add(str(_d.get("host") or ""))
-                        if _d.get("num") is not None:
-                            _sel_nums.add(str(_d.get("num")))
-                except Exception:
-                    pass
+        from PySide6.QtWidgets import QApplication as _QAsel
+        _cands = [w]
+        _appsel = _QAsel.instance()
+        if _appsel is not None:
+            _cands += list(_appsel.topLevelWidgets())
+        for _cand in _cands:
+            try:
+                _raw_sel = getattr(_cand, "selected", None)
+                _sel_keys = set(_raw_sel() if callable(_raw_sel) else (_raw_sel or []))
+                if not _sel_keys:
+                    continue
+                if hasattr(_cand, "filtered") and hasattr(_cand, "key_of"):
+                    for _d in _cand.filtered():
+                        try:
+                            if _cand.key_of(_d) in _sel_keys:
+                                _sel_hosts.add(str(_d.get("host") or ""))
+                                if _d.get("num") is not None:
+                                    _sel_nums.add(str(_d.get("num")))
+                        except Exception:
+                            pass
+            except Exception:
+                pass
     except Exception:
-        _sel_hosts = set()
-        _sel_nums = set()
+        pass
     for num, note, host, port in devs:
         base = "%3s 号  {TIME}  %s  %s" % (num, note or "-", host)
         cb = QCheckBox(base.replace("{TIME}", "手机 --"))
