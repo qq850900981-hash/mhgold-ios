@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh33"
+FLOW_VER = "2026-12-24tsh34"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9957,5 +9957,81 @@ def _mh_live_wait_first_frame():
 
 try:
     _mh_live_wait_first_frame()
+except Exception:
+    pass
+
+
+# ============ 大屏打开直接用主界面小屏当前画面顶上，窗口直接出来 ============
+def _mh_live_direct_preload():
+    try:
+        import sys as _sm
+        _u = _sm.modules.get("ui_tweak")
+        mods = [m for n, m in _sm.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_direct_preload", False):
+                continue
+            prev_init = LW.__init__
+            def _init(self, *a, **k):
+                prev_init(self, *a, **k)
+                try:
+                    from PySide6.QtWidgets import QApplication as _QAx2
+                    cv = getattr(self, "canvas", None)
+                    if cv is not None and getattr(cv, "img", None) is None:
+                        try:
+                            dev = getattr(self, "dev", {}) or {}
+                            host = str(dev.get("host") or "")
+                            app = _QAx2.instance()
+                            for mw in app.topLevelWidgets():
+                                for tl in getattr(mw, "tiles", []) or []:
+                                    td = getattr(tl, "dev", {}) or {}
+                                    if host and str(td.get("host") or "") == host:
+                                        im = getattr(tl, "_img", None)
+                                        if im is None or im.isNull():
+                                            try:
+                                                if getattr(tl, "_img", None) is not None:
+                                                    im = tl._img
+                                            except Exception:
+                                                im = None
+                                        if im is not None and not im.isNull():
+                                            cv.img = im.copy()
+                                            cv.update()
+                                            break
+                                else:
+                                    continue
+                                break
+                        except Exception:
+                            pass
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+                    t = getattr(self, "_mh_reveal_timer", None)
+                    if t is not None:
+                        try:
+                            t.stop()
+                        except Exception:
+                            pass
+                except Exception:
+                    try:
+                        self.setWindowOpacity(1.0)
+                    except Exception:
+                        pass
+            LW.__init__ = _init
+            LW._mh_direct_preload = True
+            try:
+                _u._log("live direct preload ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s29
+            _s29.modules["ui_tweak"]._log("live direct preload err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_direct_preload()
 except Exception:
     pass
