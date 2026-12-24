@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh52"
+FLOW_VER = "2026-12-24tsh53"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4593,7 +4593,7 @@ except Exception as _e_rd:
 # 原来 _on_auto_done 只在「首次比对」或「出现没见过的 (收购人,账号,区服)」时才重绘，
 # 同一人对同一个区重复报价时 new 恒为空，界面就定格在上一轮，看着像助手不干活。
 # 这里在原方法之后再补一次渲染：只要命中条数/时间有变化就重绘，不再受去重影响。
-def _mh_auto_refresh_install():
+def _mh_auto_refresh_install_v2():
     import sys as _s
     _gp2 = _s.modules.get("gold_panel")
     if _gp2 is None:
@@ -4719,12 +4719,12 @@ def _mh_auto_refresh_install():
 
 
 try:
-    _mh_auto_refresh_install()
+    _mh_auto_refresh_install_v2()
     _T2 = globals().get("_T")
     _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
     if _tm2 is not None:
         try:
-            _tm2.timeout.connect(_mh_auto_refresh_install)
+            _tm2.timeout.connect(_mh_auto_refresh_install_v2)
         except Exception:
             pass
 except Exception as _e_ar:
