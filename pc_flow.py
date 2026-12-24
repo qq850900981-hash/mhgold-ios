@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh19"
+FLOW_VER = "2026-12-24tsh20"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8507,5 +8507,12 @@ def _mh_sidebar_new_fix3():
 
 try:
     _mh_sidebar_new_fix3()
+except Exception:
+    pass
+
+
+# ============ 重新挂上「上一台 / 下一台」箭头（放在所有停定时器补丁之后） ============
+try:
+    _mh_nav_arrows_fix()
 except Exception:
     pass
