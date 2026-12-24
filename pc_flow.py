@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh60"
+FLOW_VER = "2026-12-24tsh61"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1116,11 +1116,29 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
         if _stop():
             return False
 
-        # 4.5) 用户中心页：先识别红色「易」图标后面显示的账号，识别完直接移入 WPS「盒子无效」，再继续后面的切换账号流程
+        # 4.5) 用户中心页：仅「人脸识别」异常账号，才识别「易」后的账号并移入 WPS「盒子无效」。
+        #      已移入过的不再二次处理；温馨提示/安全验证等其他异常一律不做移入。
         try:
             if _ocr_is_user_center_q(q):
                 _uc_acct = _user_center_ocr_account(q)
+                _uc_reason = ""
+                try:
+                    _uc_reason = _flow_inv_reason_get()
+                except Exception:
+                    _uc_reason = ""
+                _uc_done = False
                 if _uc_acct:
+                    try:
+                        _uc_done = bool(_uc_invalid_already(w, _uc_acct))
+                    except Exception:
+                        _uc_done = False
+                if not _uc_acct:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                elif "人脸" not in _uc_reason:
+                    _st("用户中心：异常原因是「%s」不是人脸，不做移入无效" % (_uc_reason or "未知"))
+                elif _uc_done:
+                    _st("用户中心：账号 %s 已移入过「盒子无效」，不再二次处理" % _uc_acct)
+                else:
                     _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct)
                     _uc_ok, _uc_msg = _wps_move_account_invalid(_uc_acct)
                     if _uc_ok:
@@ -1129,8 +1147,6 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
                             _uc_acct, ("（%s）" % _uc_msg) if _uc_msg else ""))
                     else:
                         _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct, _uc_msg))
-                else:
-                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
         except Exception as _e_uc:
             _log("invalid flow user center step err %r" % (_e_uc,))
         if _stop():
@@ -3305,11 +3321,29 @@ def _invalid_account_flow_orig(w, stop_fn=None, status_fn=None, acct=""):
         if _stop():
             return False
 
-        # 4.5) 用户中心页：先识别红色「易」图标后面显示的账号，识别完直接移入 WPS「盒子无效」，再继续后面的切换账号流程
+        # 4.5) 用户中心页：仅「人脸识别」异常账号，才识别「易」后的账号并移入 WPS「盒子无效」。
+        #      已移入过的不再二次处理；温馨提示/安全验证等其他异常一律不做移入。
         try:
             if _ocr_is_user_center_q(q):
                 _uc_acct = _user_center_ocr_account(q)
+                _uc_reason = ""
+                try:
+                    _uc_reason = _flow_inv_reason_get()
+                except Exception:
+                    _uc_reason = ""
+                _uc_done = False
                 if _uc_acct:
+                    try:
+                        _uc_done = bool(_uc_invalid_already(w, _uc_acct))
+                    except Exception:
+                        _uc_done = False
+                if not _uc_acct:
+                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
+                elif "人脸" not in _uc_reason:
+                    _st("用户中心：异常原因是「%s」不是人脸，不做移入无效" % (_uc_reason or "未知"))
+                elif _uc_done:
+                    _st("用户中心：账号 %s 已移入过「盒子无效」，不再二次处理" % _uc_acct)
+                else:
                     _st("用户中心：识别到账号 %s，直接移入「盒子无效」…" % _uc_acct)
                     _uc_ok, _uc_msg = _wps_move_account_invalid(_uc_acct)
                     if _uc_ok:
@@ -3318,8 +3352,6 @@ def _invalid_account_flow_orig(w, stop_fn=None, status_fn=None, acct=""):
                             _uc_acct, ("（%s）" % _uc_msg) if _uc_msg else ""))
                     else:
                         _st("用户中心：账号 %s 移入「盒子无效」失败：%s，继续后面流程" % (_uc_acct, _uc_msg))
-                else:
-                    _st("用户中心：未识别到「易」图标后的账号，继续后面流程")
         except Exception as _e_uc:
             _log("invalid flow user center step err %r" % (_e_uc,))
         if _stop():
