@@ -4683,10 +4683,13 @@ def _mh_auto_refresh_install():
     _RP2._on_auto_done = _on_auto_done
     _gp2._mh_ar_ver = _v
     # 热载入重建类后，屏幕上那个实例还挂在旧类上：给真正在用的类也装上
+    # 注意信号 auto_done 里存的是建类时绑定的旧方法对象，只换类属性不会改已连接的槽，
+    # 必须把信号重新连到新方法上，否则补丁永不触发。
     try:
         from PySide6.QtWidgets import QApplication as _QA2
         _nn = 0
         _cand = 0
+        _relink = 0
         for _w in _QA2.allWidgets():
             try:
                 if not hasattr(_w, "_on_auto_done"):
@@ -4694,13 +4697,23 @@ def _mh_auto_refresh_install():
                 _cand += 1
                 _cc = type(_w)
                 _ff = getattr(_cc, "_on_auto_done", None)
-                if getattr(_ff, "_mh_ar_ver", "") == _v:
-                    continue
-                _cc._on_auto_done = _on_auto_done
-                _nn += 1
+                if getattr(_ff, "_mh_ar_ver", "") != _v:
+                    _cc._on_auto_done = _on_auto_done
+                    _nn += 1
+                _sig_obj = getattr(_w, "auto_done", None)
+                if _sig_obj is not None:
+                    try:
+                        _sig_obj.disconnect()
+                    except Exception:
+                        pass
+                    try:
+                        _sig_obj.connect(_w._on_auto_done)
+                        _relink += 1
+                    except Exception as _e3l:
+                        _log("auto relink err %r" % (_e3l,))
             except Exception:
                 pass
-        _log("auto refresh rebound n=%d cand=%d ver=%s" % (_nn, _cand, _v))
+        _log("auto refresh rebound n=%d cand=%d relink=%d ver=%s" % (_nn, _cand, _relink, _v))
     except Exception as _e2:
         _log("auto refresh rebind err %r" % (_e2,))
 
