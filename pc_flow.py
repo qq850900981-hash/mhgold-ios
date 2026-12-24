@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh21"
+FLOW_VER = "2026-12-24tsh22"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8610,5 +8610,208 @@ def _mh_nav_fix_final():
 
 try:
     _mh_nav_fix_final()
+except Exception:
+    pass
+
+
+# ============ 主界面「批量上传」前加「批量重启」（勾选窗口弹窗） ============
+def _mh_batch_reboot_patch():
+    try:
+        import sys as _sb
+        from PySide6.QtCore import QObject as _QOb, Slot as _SLb, Qt as _Qtb, QMetaObject as _QMb, QTimer as _QTb
+        from PySide6.QtWidgets import QApplication as _QAb
+        app = _QAb.instance()
+        if app is None:
+            return
+
+        class _BB(_QOb):
+            @_SLb()
+            def run(self):
+                from PySide6.QtWidgets import (QPushButton, QDialog, QVBoxLayout, QHBoxLayout,
+                                               QCheckBox, QLabel, QScrollArea, QWidget, QMessageBox)
+                import threading as _thb, json as _jb, urllib.request as _ub
+
+                def _send_reboot(dev):
+                    host = str(dev.get("host") or "")
+                    try:
+                        port = int(dev.get("api") or 4399)
+                    except Exception:
+                        port = 4399
+                    if not host:
+                        return False, "无 host"
+                    msg = ""
+                    for cmd in ("reboot", "restart", "reboot_device"):
+                        try:
+                            body = _jb.dumps({"cmd": cmd}).encode()
+                            req = _ub.Request("http://%s:%d/api/command" % (host, port), data=body,
+                                              headers={"Content-Type": "application/json"})
+                            with _ub.urlopen(req, timeout=6) as r:
+                                txt = r.read().decode("utf-8", "ignore")
+                            if "Unknown command" in txt or "not found" in txt:
+                                msg = txt
+                                continue
+                            return True, txt[:200]
+                        except Exception as ex:
+                            msg = str(ex)
+                    return False, msg
+
+                def _open_dialog(mw):
+                    try:
+                        dlg = QDialog(mw)
+                        dlg.setWindowTitle("勾选重启窗口")
+                        dlg.resize(360, 520)
+                        root = QVBoxLayout(dlg)
+                        tip = QLabel("勾选要重启的窗口：")
+                        root.addWidget(tip)
+                        hb = QHBoxLayout()
+                        b_all = QPushButton("全选")
+                        b_none = QPushButton("全不选")
+                        hb.addWidget(b_all); hb.addWidget(b_none); root.addLayout(hb)
+                        sc = QScrollArea(dlg)
+                        sc.setWidgetResizable(True)
+                        box = QWidget(); vl = QVBoxLayout(box)
+                        try:
+                            devs = list(mw.filtered())
+                        except Exception:
+                            devs = []
+                        try:
+                            sel = set(mw.selected())
+                        except Exception:
+                            sel = set()
+                        checks = []
+                        for d in devs:
+                            try:
+                                k = mw.key_of(d)
+                                name = str(d.get("name") or d.get("host") or k)
+                                host = str(d.get("host") or "")
+                                lb = (name + "  " + host).strip()
+                                c = QCheckBox(lb)
+                                c._dev = d
+                                c.setChecked(k in sel)
+                                vl.addWidget(c)
+                                checks.append(c)
+                            except Exception:
+                                pass
+                        vl.addStretch(1)
+                        sc.setWidget(box)
+                        root.addWidget(sc, 1)
+                        br = QHBoxLayout()
+                        okb = QPushButton("确定重启")
+                        cancel = QPushButton("取消")
+                        br.addStretch(1); br.addWidget(okb); br.addWidget(cancel); root.addLayout(br)
+
+                        def _all():
+                            for c in checks: c.setChecked(True)
+
+                        def _none():
+                            for c in checks: c.setChecked(False)
+
+                        def _do():
+                            picked = [c._dev for c in checks if c.isChecked()]
+                            if not picked:
+                                QMessageBox.information(dlg, "批量重启", "先勾选要重启的窗口。")
+                                return
+                            dlg.accept()
+                            try:
+                                mw.notify("批量重启", "正在发送重启指令… %d 台" % len(picked))
+                            except Exception:
+                                pass
+
+                            def _work():
+                                okn = 0
+                                fails = []
+                                for d in picked:
+                                    ok, msg = _send_reboot(d)
+                                    if ok:
+                                        okn += 1
+                                    else:
+                                        fails.append(str(d.get("name") or d.get("host") or "?") + ": " + str(msg)[:60])
+                                txt = "批量重启完成 · 成功 %d/%d" % (okn, len(picked))
+                                if fails:
+                                    txt += "\n失败：" + "；".join(fails[:6])
+                                try:
+                                    QMetaObject.invokeMethod(mw, "_mh_batch_reboot_done", Qt.QueuedConnection,
+                                                             __import__("PySide6.QtCore", fromlist=["Q_ARG"]).Q_ARG(str, txt)) if False else None
+                                except Exception:
+                                    pass
+                                # 用 QTimer 在 GUI 线程弹通知
+                                try:
+                                    QTimer.singleShot(0, lambda: mw.notify("批量重启", txt))
+                                except Exception:
+                                    pass
+
+                            _thb.Thread(target=_work, daemon=True).start()
+
+                        b_all.clicked.connect(_all)
+                        b_none.clicked.connect(_none)
+                        okb.clicked.connect(_do)
+                        cancel.clicked.connect(dlg.reject)
+                        dlg.exec()
+                    except Exception as e:
+                        try:
+                            mw.notify("批量重启", "打开弹窗失败：%s" % e)
+                        except Exception:
+                            pass
+
+                def _inject():
+                    n = 0
+                    for w in app.topLevelWidgets():
+                        try:
+                            if getattr(w, "_mh_batch_reboot_btn", None) is not None:
+                                continue
+                            up = None
+                            for b in w.findChildren(QPushButton):
+                                if str(b.text()).strip() == "批量上传":
+                                    up = b
+                                    break
+                            if up is None:
+                                continue
+                            btn = QPushButton("批量重启", up.parentWidget())
+                            btn.setObjectName("mh_batch_reboot")
+                            btn.setFixedHeight(32)
+                            btn.setCursor(Qt.PointingHandCursor)
+                            btn.setToolTip("勾选要重启的窗口并批量发送重启指令")
+                            lay = up.parentWidget().layout() if up.parentWidget() is not None else None
+                            if lay is not None:
+                                idx = lay.indexOf(up)
+                                if idx >= 0:
+                                    lay.insertWidget(idx, btn)
+                                else:
+                                    lay.addWidget(btn)
+                            else:
+                                btn.move(max(0, up.x() - 90), up.y())
+                                btn.show()
+                            btn.clicked.connect(lambda _=False, ww=w: _open_dialog(ww))
+                            w._mh_batch_reboot_btn = btn
+                            n += 1
+                            try:
+                                _sb.modules["ui_tweak"]._log("batch reboot button inserted")
+                            except Exception:
+                                pass
+                        except Exception:
+                            pass
+                    return n
+
+                _inject()
+                t = _QTb(app)
+                t.setInterval(2500)
+                t.timeout.connect(_inject)
+                t.start()
+                _sb.modules["ui_tweak"].__dict__["_mh_batch_reboot_timer"] = t
+
+        bb = _BB()
+        bb.moveToThread(app.thread())
+        _sb.modules["ui_tweak"].__dict__["_mh_batch_reboot_bridge"] = bb
+        _QMb.invokeMethod(bb, "run", _Qtb.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s19
+            _s19.modules["ui_tweak"]._log("batch reboot bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_batch_reboot_patch()
 except Exception:
     pass
