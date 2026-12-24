@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop8"
+FLOW_VER = "2026-12-25cleanloop9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -14521,46 +14521,91 @@ def _mh_remote_task_run():
     except Exception:
         pass
 
-    def _go():
-        try:
-            from PySide6.QtWidgets import QApplication
-            target = None
-            for w in QApplication.allWidgets():
-                try:
-                    if not hasattr(w, "b_lian_go"):
-                        continue
-                    if int(_live_dev_no(w) or 0) != dev:
-                        continue
-                    target = w
-                    break
-                except Exception:
+    state = {"n": 0, "timer": None, "launched": False}
+
+    def _find_target():
+        from PySide6.QtWidgets import QApplication as _QA
+        for _w in _QA.allWidgets():
+            try:
+                if not hasattr(_w, "b_lian_go"):
                     continue
-            _log("remote task dev=%s found=%s nonce=%s" % (dev, bool(target), nonce))
-            if target is None:
-                return False
-            if getattr(target, "_mh_lian_running", False):
+                if int(_live_dev_no(_w) or 0) != dev:
+                    continue
+                return _w
+            except Exception:
+                continue
+        return None
+
+    def _tick():
+        try:
+            state["n"] += 1
+            t = _find_target()
+            if t is None:
+                if state["n"] == 1 or state["n"] % 15 == 0:
+                    _log("remote task dev=%s waiting win n=%d" % (dev, state["n"]))
+                if state["n"] > 150:
+                    _log("remote task dev=%s give up n=%d" % (dev, state["n"]))
+                    try:
+                        state["timer"].stop()
+                    except Exception:
+                        pass
+                return
+            if getattr(t, "_mh_lian_running", False):
                 _log("remote task dev=%s already running" % dev)
-                return True
-            try:
-                target.b_lian_count.setText(str(cnt))
-            except Exception:
-                pass
-            _lian_on_go(target, getattr(target, "b_lian_go", None))
-            try:
-                with open(done_p, "w", encoding="utf-8") as f:
-                    f.write(nonce)
-            except Exception:
-                pass
-            return True
+                state["launched"] = True
+            else:
+                try:
+                    t.b_lian_count.setText(str(cnt))
+                except Exception:
+                    pass
+                _log("remote task dev=%s START count=%d" % (dev, cnt))
+                _lian_on_go(t, getattr(t, "b_lian_go", None))
+                state["launched"] = True
+            if state["launched"]:
+                try:
+                    with open(done_p, "w", encoding="utf-8") as f:
+                        f.write(nonce)
+                except Exception:
+                    pass
+                try:
+                    state["timer"].stop()
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtWidgets import QApplication as _QA3
+                    _QA3.instance()._mh_remote_timer = None
+                except Exception:
+                    pass
         except Exception as e:
-            _log("remote task go err %r" % (e,))
-            return False
+            _log("remote task tick err %r" % (e,))
+
+    def _boot_timer():
+        try:
+            from PySide6.QtCore import QTimer
+            from PySide6.QtWidgets import QApplication as _QA4
+            tm = QTimer()
+            try:
+                tm.setParent(_QA4.instance())
+            except Exception:
+                pass
+            tm.setInterval(2000)
+            tm.timeout.connect(_tick)
+            tm.start()
+            state["timer"] = tm
+            try:
+                _QA4.instance()._mh_remote_timer = tm
+            except Exception:
+                pass
+            _log("remote task timer armed dev=%s nonce=%s" % (dev, nonce))
+            _tick()
+        except Exception as e:
+            _log("remote task timer err %r" % (e,))
 
     try:
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(1200, _go)
+        from PySide6.QtCore import QTimer as _QT
+        _QT.singleShot(1200, _boot_timer)
     except Exception:
-        _go()
+        _boot_timer()
 
 
 try:
