@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh65"
+FLOW_VER = "2026-12-24tsh66"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5542,6 +5542,20 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                 continue
         except Exception as _c1:
             _log("lian enter conn check err %r" % (_c1,))
+        # 1.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
+        try:
+            _stq = None
+            try:
+                _stq = _ocr_login_state_q(img)
+            except Exception:
+                _stq = None
+            if _stq in ("in_game", "menu"):
+                _log("lian enter: 已在游戏内（%s）-> 进入" % _stq)
+                _st("已在游戏内，继续绑定…")
+                _time.sleep(0.8)
+                return True
+        except Exception as _c15:
+            _log("lian enter in_game check err %r" % (_c15,))
         # 2) 标题页：出现「登录游戏」按钮才算进入
         try:
             if _ocr_find_login_game_btn_rgb(img) is not None:
