@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh29"
+FLOW_VER = "2026-12-24tsh30"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9733,5 +9733,74 @@ def _mh_small_wheel_zoom_anim():
 
 try:
     _mh_small_wheel_zoom_anim()
+except Exception:
+    pass
+
+
+# ============ 大屏窗口尺寸上限：离线/异常比例时不让窗口超出屏幕导致卡顿 ============
+def _mh_live_window_size_cap():
+    try:
+        import sys as _sj
+        _u = _sj.modules.get("ui_tweak")
+        mods = [m for n, m in _sj.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "LiveWindow")]
+        for mod in mods:
+            LW = mod.LiveWindow
+            if getattr(LW, "_mh_size_cap", False):
+                continue
+            orig_fit = LW._fit_window
+            def _fit_cap(self):
+                try:
+                    orig_fit(self)
+                except Exception:
+                    pass
+                try:
+                    from PySide6.QtWidgets import QApplication as _QAm
+                    app = _QAm.instance()
+                    scr = app.primaryScreen().availableGeometry() if app is not None and app.primaryScreen() is not None else None
+                    if scr is None:
+                        return
+                    maxw = int(scr.width() * 0.92)
+                    maxh = int(scr.height() * 0.92)
+                    w, h = self.width(), self.height()
+                    if w > maxw or h > maxh or w <= 20 or h <= 20:
+                        r = min(maxw / max(1, w), maxh / max(1, h))
+                        nw, nh = max(200, int(w * r)), max(200, int(h * r))
+                        self.resize(nw, nh)
+                        try:
+                            self.move(scr.x() + (scr.width() - nw) // 2, scr.y() + (scr.height() - nh) // 2)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            LW._fit_window = _fit_cap
+            def _do_fit_cap(self):
+                try:
+                    self.setUpdatesEnabled(False)
+                    _fit_cap(self)
+                finally:
+                    try:
+                        self.setUpdatesEnabled(True)
+                    except Exception:
+                        pass
+                    try:
+                        self.update()
+                    except Exception:
+                        pass
+            LW._do_fit = _do_fit_cap
+            LW._mh_size_cap = True
+            try:
+                _u._log("live window size cap ready")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s26
+            _s26.modules["ui_tweak"]._log("live window size cap err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_window_size_cap()
 except Exception:
     pass
