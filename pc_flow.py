@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh41"
+FLOW_VER = "2026-12-24tsh42"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10353,3 +10353,46 @@ try:
     _bl()
 except Exception:
     pass
+
+
+# ============ 只读诊断2：GUI 线程定时打印所有 LiveWindow 状态 ============
+try:
+    import sys as _s35
+    _u35 = _s35.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO35, Slot as _SL35, Qt as _Qt35, QMetaObject as _QM35, QTimer as _QT35
+    from PySide6.QtWidgets import QApplication as _QA35
+    _app35 = _QA35.instance()
+    try:
+        _old35 = _u35.__dict__.get("_mh_livedbg_timer")
+        if _old35 is not None:
+            _old35.stop()
+    except Exception:
+        pass
+    class _DBG35(_QO35):
+        def __init__(self):
+            super().__init__()
+            self.t = _QT35(self); self.t.setInterval(1500); self.t.timeout.connect(self.bl); self.t.start()
+        @_SL35()
+        def bl(self):
+            try:
+                r = []
+                seen = set()
+                for w in _app35.allWidgets():
+                    if w.__class__.__name__ == "LiveWindow" and id(w) not in seen:
+                        seen.add(id(w)); g = w.geometry()
+                        r.append("vis=%s hid=%s op=%.2f geo=%d,%d %dx%d par=%s top=%s" % (w.isVisible(), w.isHidden(), w.windowOpacity(), g.x(), g.y(), g.width(), g.height(), w.parent().__class__.__name__ if w.parent() else None, w.isWindow()))
+                rt = _s35.modules.get("rtclive")
+                L = getattr(rt, "LiveWindow", None)
+                init_n = getattr(getattr(L, "__init__", None), "__qualname__", None)
+                cap = getattr(L, "_mh_size_cap", None)
+                _u35._log("LIVEDBG2 init=%s cap=%s %s" % (init_n, cap, "; ".join(r) if r else "none"))
+            except Exception as _e:
+                _u35._log("LIVEDBG2 err %r" % (_e,))
+    d35 = _DBG35(); d35.moveToThread(_app35.thread())
+    _u35.__dict__["_mh_livedbg2"] = d35
+except Exception as _e:
+    try:
+        import sys as _s35b
+        _s35b.modules["ui_tweak"]._log("LIVEDBG2 setup err %r" % (_e,))
+    except Exception:
+        pass
