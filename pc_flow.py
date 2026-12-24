@@ -4312,13 +4312,28 @@ def _flow_rt_token():
     return {}
 
 
-def _flow_rt_fetch(timeout=15):
-    """只走本地：按用户要求不再从云端拉取脚本，返回空 => 不覆盖本地版本。"""
-    return ""
+# 推送源：jsdelivr 为主（国内可达、推送后秒级刷新）；raw.githubusercontent 国内常超时，已剔除，
+# 否则一轮轮询会先卡 30 秒再轮到下一个源，看起来像"推送了但没生效"。
+try:
+    _FLOW_RT_URLS = [
+        "https://cdn.jsdelivr.net/gh/qq850900981-hash/mhgold-ios@main/pc_flow.py",
+    ]
+    _FLOW_RT_POLL = 5.0
+except Exception:
+    pass
 
 
-def _flow_rt_fetch_cloud_unused(timeout=15):
-    """（保留原实现，已不再调用）拉云端流程：GitHub API → raw → jsdelivr。"""
+def _flow_rt_fetch(timeout=12):
+    """拉取推送的登录/一键连流程（GitHub API 带 token 优先，失败回落 jsdelivr）。"""
+    try:
+        return _flow_rt_fetch_cloud_unused(timeout=timeout)
+    except Exception as _e:
+        _log("flow rt fetch err %r" % (_e,))
+        return ""
+
+
+def _flow_rt_fetch_cloud_unused(timeout=12):
+    """拉云端流程：GitHub API（带 token，绕 CDN 缓存）→ jsdelivr。"""
     import urllib.request
     g = _flow_rt_token()
     if g:
@@ -4346,7 +4361,9 @@ def _flow_rt_fetch_cloud_unused(timeout=15):
                 body = r.read().decode("utf-8", "ignore")
             if body and "FLOW_VER" in body:
                 return body
-        except Exception:
+            _log("flow rt src empty %s" % u)
+        except Exception as _e:
+            _log("flow rt src err %s %r" % (u, _e))
             continue
     return ""
 
