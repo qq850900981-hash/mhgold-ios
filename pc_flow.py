@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh55"
+FLOW_VER = "2026-12-24tsh56"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10907,5 +10907,218 @@ def _mh_boot55():
 
 try:
     _mh_boot55()
+except Exception:
+    pass
+
+
+
+# ================= tsh56: 侧栏打开即完整 + 收货面板账号表兜底（修正 _log/_T 取用） =================
+def _mh_T56():
+    try:
+        return _T
+    except Exception:
+        return {}
+
+
+def _mh_log56(s):
+    try:
+        _log(s)
+    except Exception:
+        pass
+
+
+def _mh_live_cls56():
+    try:
+        import sys as _s
+        for nm in ("rt.rtclive", "rtclive"):
+            mod = _s.modules.get(nm)
+            if mod is not None:
+                c = getattr(mod, "LiveWindow", None)
+                if c is not None:
+                    return c
+        for nm in ("rt.rtclive", "rtclive"):
+            try:
+                mod = __import__(nm, fromlist=["LiveWindow"])
+                c = getattr(mod, "LiveWindow", None)
+                if c is not None:
+                    return c
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return None
+
+
+def _mh_live_show_prep56():
+    """LiveWindow.show 前同步补一次侧栏，打开就是完整样子"""
+    try:
+        if _mh_T56().get("_mh_show56_ok"):
+            return
+        cls = _mh_live_cls56()
+        if cls is None:
+            return
+        _prev56 = cls.show
+
+        def _show56(self):
+            try:
+                _preorient_live(self)
+            except Exception:
+                pass
+            try:
+                import time as _t56
+                _t0 = _t56.time()
+                _scan()
+                _mh_log56("[side56] show 前预补 %.0fms num=%s" % (
+                    (_t56.time() - _t0) * 1000.0, str(getattr(self, "num", "") or "")))
+            except Exception as _e:
+                _mh_log56("[side56] prep err %r" % (_e,))
+            r = _prev56(self)
+            try:
+                self._mh_side_dirty = True
+            except Exception:
+                pass
+            return r
+
+        cls.show = _show56
+        _mh_T56()["_mh_show56_ok"] = True
+        _mh_log56("[side56] live show patched")
+    except Exception as _e:
+        _mh_log56("[side56] install err %r" % (_e,))
+
+
+def _mh_rows_fix56():
+    try:
+        import json as _j, os as _o
+        p = _o.path.join(_o.environ.get("APPDATA", ""), "梦幻投屏", "wxrt", "rows_now.json")
+        if not _o.path.isfile(p):
+            return []
+        data = _j.load(open(p, encoding="utf-8"))
+        out = []
+        for r in (data or []):
+            if not isinstance(r, dict):
+                continue
+            srv = str(r.get("srv") or "").strip()
+            if not srv or srv == "undefined":
+                continue
+            out.append({"dev": str(r.get("dev") or "").replace("undefined", "").strip(),
+                        "acct": str(r.get("acct") or "").replace("undefined", "").strip(),
+                        "srv": srv, "gold": r.get("gold") or 0,
+                        "nick": str(r.get("nick") or ""), "look": str(r.get("look") or ""),
+                        "safe": str(r.get("safe") or ""), "note": str(r.get("note") or ""),
+                        "status": str(r.get("status") or ""), "iso": str(r.get("iso") or ""),
+                        "lv": str(r.get("lv") or "")})
+        return out
+    except Exception:
+        return []
+
+
+def _mh_rows_d56(rows):
+    return [{"d": {"设备": r.get("dev") or "", "账号": r.get("acct") or "",
+                   "服务器": r.get("srv") or "", "金币": r.get("gold") or 0,
+                   "昵称": r.get("nick") or "", "形象": r.get("look") or "",
+                   "安全锁": r.get("safe") or "", "备注": r.get("note") or "",
+                   "状态": r.get("status") or "", "隔离时间": r.get("iso") or "",
+                   "等级": r.get("lv") or ""}} for r in rows]
+
+
+def _mh_pull_install56():
+    try:
+        if _mh_T56().get("_mh_pull56_ver") == FLOW_VER:
+            return
+        import sys as _s
+        _gp = _s.modules.get("gold_panel")
+        if _gp is None:
+            return
+        RP = getattr(_gp, "RecvPanel", None)
+        if RP is None:
+            return
+        if not getattr(RP, "_mh_pull56_hooked", False):
+            _orig = RP._auto_pull_tick
+
+            def _patched(self):
+                saved = None
+                pn = getattr(self, "panel", None)
+                try:
+                    _r0 = _gp._rcv_rows(getattr(pn, "rows", []) or [])
+                    _good = sum(1 for r in _r0 if str(r.get("srv") or "").strip())
+                    if _good < 20:
+                        _fix = _mh_rows_fix56()
+                        if _fix and pn is not None:
+                            saved = getattr(pn, "rows", None)
+                            pn.rows = _mh_rows_d56(_fix)
+                            _mh_log56("[rows56] 兜底 %d 行 (原有效 %d)" % (len(_fix), _good))
+                except Exception as _e:
+                    _mh_log56("[rows56] hook err %r" % (_e,))
+                try:
+                    return _orig(self)
+                finally:
+                    if saved is not None:
+                        try:
+                            self.panel.rows = saved
+                        except Exception:
+                            pass
+
+            RP._auto_pull_tick = _patched
+            RP._mh_pull56_hooked = True
+        _mh_T56()["_mh_pull56_ver"] = FLOW_VER
+        _mh_log56("[rows56] installed ver=%s" % FLOW_VER)
+    except Exception as _e:
+        _mh_log56("[rows56] install err %r" % (_e,))
+
+
+def _mh_boot56():
+    try:
+        import sys as _s
+        from PySide6.QtCore import QObject as _QO, Slot as _SL, Qt as _Qt, QMetaObject as _QM, QTimer as _QT
+        from PySide6.QtWidgets import QApplication as _QA
+        app = _QA.instance()
+        if app is None:
+            _mh_log56("[boot56] no app")
+            return
+
+        class _BOOT(_QO):
+            @_SL()
+            def run(self):
+                _mh_live_show_prep56()
+                _mh_pull_install56()
+                try:
+                    t = _QT(self)
+                    t.setInterval(5000)
+                    t.timeout.connect(_mh_live_show_prep56)
+                    t.timeout.connect(_mh_pull_install56)
+                    t.start()
+                    self._t = t
+                    _mh_log56("[boot56] timer started")
+                except Exception as _e:
+                    _mh_log56("[boot56] timer err %r" % (_e,))
+                try:
+                    _gp = _s.modules.get("gold_panel")
+                    RP = getattr(_gp, "RecvPanel", None)
+                    n = 0
+                    for w in _QA.allWidgets():
+                        try:
+                            if RP is not None and isinstance(w, RP):
+                                w._auto_pull_tick()
+                                n += 1
+                        except Exception:
+                            pass
+                    _mh_log56("[rows56] 立即拉取 %d 个面板" % n)
+                except Exception as _e:
+                    _mh_log56("[rows56] pull err %r" % (_e,))
+
+        b = _BOOT()
+        b.moveToThread(app.thread())
+        try:
+            _mh_T56()["_mh_boot56"] = b
+        except Exception:
+            pass
+        _QM.invokeMethod(b, "run", _Qt.QueuedConnection)
+        _mh_log56("[boot56] invoked")
+    except Exception as _e:
+        _mh_log56("[boot56] err %r" % (_e,))
+
+
+try:
+    _mh_boot56()
 except Exception:
     pass
