@@ -4589,6 +4589,133 @@ except Exception as _e_rd:
     _log("rawdir err %r" % (_e_rd,))
 
 
+# ============ 收货面板：每轮比对都刷新，重复命中也要显示 ============
+# 原来 _on_auto_done 只在「首次比对」或「出现没见过的 (收购人,账号,区服)」时才重绘，
+# 同一人对同一个区重复报价时 new 恒为空，界面就定格在上一轮，看着像助手不干活。
+# 这里在原方法之后再补一次渲染：只要命中条数/时间有变化就重绘，不再受去重影响。
+def _mh_auto_refresh_install():
+    import sys as _s
+    _gp2 = _s.modules.get("gold_panel")
+    if _gp2 is None:
+        return
+    _RP2 = getattr(_gp2, "RecvPanel", None)
+    _hb = getattr(_gp2, "_rcv_hits_block", None)
+    if _RP2 is None or _hb is None or not hasattr(_RP2, "_on_auto_done"):
+        return
+    _v = str(globals().get("FLOW_VER", ""))
+    if str(getattr(_gp2, "_mh_ar_ver", "") or "") == _v:
+        return
+    _cur2 = _RP2._on_auto_done
+    _orig2 = getattr(_cur2, "_mh_prev", None) or _cur2
+
+    def _on_auto_done(self, p):
+        try:
+            _orig2(self, p)
+        except Exception as _e0:
+            _log("auto orig err %r" % (_e0,))
+        try:
+            if not p or not p.get("ok"):
+                return
+            import time as _t3
+            res = p.get("res") or []
+            gl = p.get("gl") or []
+            _n = 0
+            _max_at = ""
+            for _r in res:
+                for _h in (_r.get("hits") or []):
+                    _n += 1
+                    _a = str(_r.get("at") or "")
+                    if _a > _max_at:
+                        _max_at = _a
+            if not _n:
+                return
+            _sig = (_n, _max_at)
+            if _sig == getattr(self, "_mh_ar_sig", None):
+                return
+            self._mh_ar_sig = _sig
+            _gmap = {str(g.get("who") or ""): str(g.get("group") or "") for g in gl}
+            blocks, brief_blocks, data, tot, ng = [], [], [], 0, 0
+            for _r in res:
+                _hits = _r.get("hits") or []
+                if not _hits:
+                    continue
+                _blk = {"who": _r.get("who") or "", "at": _r.get("at") or "",
+                        "hits": _hits,
+                        "group": _r.get("group") or _gmap.get(str(_r.get("who") or ""), "")}
+                try:
+                    if self._is_block_sold(_blk):
+                        continue
+                    _fb = self._filter_sold_hits(_blk)
+                except Exception:
+                    _fb = _blk
+                if not _fb:
+                    continue
+                _blk = _fb
+                _hits = _blk.get("hits") or []
+                ng += 1
+                tot += len(_hits)
+                _rt = self.ed_ratio.text().strip() if hasattr(self, "ed_ratio") else ""
+                blocks.append(_hb(_r.get("who") or "", _r.get("at") or "", _hits, ratio=_rt))
+                brief_blocks.append(_hb(_r.get("who") or "", _r.get("at") or "", _hits,
+                                        brief=True, ratio=_rt))
+                data.append(_blk)
+            _head = "微信群收货 · 全量比对 · 可出 %d 条（%d 人）" % (tot, ng)
+            self._res = {"hits": [], "items": [], "zones": 0, "who": "",
+                         "time": _t3.strftime("%m-%d %H:%M"), "ratio": ""}
+            self._res_text = _head + "\n\n" + ("\n\n".join(brief_blocks) if brief_blocks else "没有达标的账号")
+            self._render(data, _head)
+            try:
+                self.btn_copy.setEnabled(True)
+            except Exception:
+                pass
+            self._save_last()
+            try:
+                self.lab_stat.setText("自动拉取 %s · 全量比对：%d 人，可出 %d 条" % (
+                    _t3.strftime("%H:%M"), ng, tot))
+            except Exception:
+                pass
+            _log("auto refresh n=%d tot=%d ng=%d" % (_n, tot, ng))
+        except Exception as _e1:
+            _log("auto refresh err %r" % (_e1,))
+
+    _on_auto_done._mh_prev = _orig2
+    _on_auto_done._mh_ar_ver = _v
+    _RP2._on_auto_done = _on_auto_done
+    _gp2._mh_ar_ver = _v
+    # 热载入重建类后，屏幕上那个实例还挂在旧类上：给真正在用的类也装上
+    try:
+        from PySide6.QtWidgets import QApplication as _QA2
+        _nn = 0
+        for _w in _QA2.allWidgets():
+            try:
+                if not hasattr(_w, "_auto_sec_timer"):
+                    continue
+                _cc = type(_w)
+                _ff = getattr(_cc, "_on_auto_done", None)
+                if getattr(_ff, "_mh_ar_ver", "") == _v:
+                    continue
+                _cc._on_auto_done = _on_auto_done
+                _nn += 1
+            except Exception:
+                pass
+        _log("auto refresh rebound n=%d ver=%s" % (_nn, _v))
+    except Exception as _e2:
+        _log("auto refresh rebind err %r" % (_e2,))
+
+
+try:
+    _mh_auto_refresh_install()
+    _T2 = globals().get("_T")
+    _tm2 = _T2.get("timer") if isinstance(_T2, dict) else None
+    if _tm2 is not None:
+        try:
+            _tm2.timeout.connect(_mh_auto_refresh_install)
+        except Exception:
+            pass
+except Exception as _e_ar:
+    _log("auto refresh install err %r" % (_e_ar,))
+
+
 # ============ 收货助手：在 读/发 灯正上方再加一个「面板」灯 ============
 # 读/发 灯只能证明两个服务端口活着，面板自己拉取/比对卡死时它照样绿。这盏灯盯的是面板本体：
 # 最近一次成功拉取多久前、比对线程是否卡住。绝对定位叠在 lb_live 上方，不动原布局、不挤任何控件。
