@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh10"
+FLOW_VER = "2026-12-24tsh11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7728,5 +7728,105 @@ def _mh_open_debounce_fix():
 
 try:
     _mh_open_debounce_fix()
+except Exception:
+    pass
+
+
+# ============ 回退：恢复小屏原有刷新/并发，避免抢大屏解码资源 ============
+def _mh_revert_rate():
+    try:
+        import sys as _srr
+        _u = _srr.modules.get("ui_tweak")
+        for _mn, _mod in list(_srr.modules.items()):
+            try:
+                _mw = getattr(_mod, "MainWindow", None)
+                if _mw is None or not hasattr(_mw, "RATE"):
+                    continue
+                try:
+                    _mw.RATE = 120
+                except Exception:
+                    pass
+                try:
+                    _mw.MAX_PAR = 10
+                except Exception:
+                    pass
+                _pool = getattr(_mod, "POOL", None)
+                if _pool is not None:
+                    try:
+                        _pool.setMaxThreadCount(10)
+                    except Exception:
+                        pass
+            except Exception:
+                continue
+        try:
+            _u._log("rate reverted 120/10, pool 10")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s8
+            _s8.modules["ui_tweak"]._log("revert rate err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_revert_rate()
+except Exception:
+    pass
+
+
+# ============ 进一步降低大屏卡顿：全量扫描限频，新窗口补按钮仍走轻量巡检 ============
+def _mh_scan_throttle_install():
+    try:
+        import sys as _sst, time as _tst
+        _u = _sst.modules.get("ui_tweak")
+        if _u is None or getattr(_u, "_mh_scan_throttle", False):
+            return
+        prev = _u.__dict__.get("_scan")
+        if not callable(prev):
+            return
+        st = {"last": 0.0}
+
+        def _scan_slow():
+            now = _tst.time()
+            if now - st["last"] < 2.5:
+                return
+            st["last"] = now
+            try:
+                prev()
+            except Exception:
+                pass
+
+        _u.__dict__["_scan"] = _scan_slow
+        _u._mh_scan_throttle = True
+        try:
+            _T = _u.__dict__.get("_T") or {}
+            t = _T.get("timer")
+            if t is not None:
+                t.setInterval(1000)
+        except Exception:
+            pass
+        try:
+            nt = _u.__dict__.get("_mh_nav_timer")
+            if nt is not None:
+                nt.setInterval(2500)
+        except Exception:
+            pass
+        try:
+            _u._log("scan throttle installed: full scan >=2.5s, nav 2.5s")
+        except Exception:
+            pass
+    except Exception as _e:
+        try:
+            import sys as _s9
+            _s9.modules["ui_tweak"]._log("scan throttle err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_revert_rate()
+    _mh_scan_throttle_install()
 except Exception:
     pass
