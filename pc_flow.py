@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224d"
+FLOW_VER = "2026-12-24tsh69fix1224e"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -11797,5 +11797,87 @@ def _mh_agree_dialog_items(qimg):
 
 try:
     _log("fix1224d loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 E _LIAN_PATCH_1224E ====================
+# 手机号登录页：识别只认「下一步/请输入手机…」+「网易邮箱/快速游戏/Apple」关键词；
+# 清理阶段识别到它就跳过清理，直接从当前界面继续登录流程；勾选框找不到时用实测坐标兜底。
+_LIAN_PATCH_1224E = "2026-12-24-5"
+
+if not callable(globals().get("_flow_clean_nav_inner_base1224e")):
+    _flow_clean_nav_inner_base1224e = _flow_clean_nav_inner
+if not callable(globals().get("_ocr_login_state_q_base1224e")):
+    _ocr_login_state_q_base1224e = _ocr_login_state_q
+if not callable(globals().get("_mh_find_agree_box_orig1224e")):
+    _mh_find_agree_box_orig1224e = _mh_find_agree_box
+
+
+def _mh_phone_page_text(qimg):
+    try:
+        items = _clean_ocr_q(qimg) or []
+    except Exception:
+        items = []
+    txt = "".join(str(it.get("text") or "") for it in items).replace(" ", "").replace("\u3000", "")
+    if not txt:
+        return False
+    a = ("下一步" in txt) or ("请输入手机" in txt) or ("手机号码" in txt)
+    b = ("网易邮箱" in txt) or ("快速游戏" in txt) or ("Apple" in txt) or ("通过Apple" in txt)
+    return bool(a and b)
+
+
+def _is_phone_login_page(w, q=None):
+    try:
+        if q is None:
+            q = _clean_q(w)
+        if q is None:
+            return False
+        return _mh_phone_page_text(q)
+    except Exception:
+        return False
+
+
+def _ocr_login_state_q(img):
+    try:
+        if _mh_phone_page_text(img):
+            return "phone_login"
+    except Exception:
+        pass
+    return _ocr_login_state_q_base1224e(img)
+
+
+def _flow_clean_nav_inner(w, stop_fn=None, status_fn=None, timeout=85.0):
+    try:
+        q = _clean_q(w)
+        if q is not None and _mh_phone_page_text(q):
+            if status_fn is not None:
+                try:
+                    status_fn("清理：识别到手机号登录页，无需清理，跳过清理流程")
+                except Exception:
+                    pass
+            return "__phone_login__"
+    except Exception:
+        pass
+    return _flow_clean_nav_inner_base1224e(w, stop_fn=stop_fn, status_fn=status_fn, timeout=timeout)
+
+
+def _mh_find_agree_box(qimg, items=None):
+    try:
+        r = _mh_find_agree_box_orig1224e(qimg, items)
+        if r is not None:
+            return r
+    except Exception:
+        pass
+    try:
+        if _mh_phone_page_text(qimg):
+            return (0.338, 0.745)
+    except Exception:
+        pass
+    return None
+
+
+try:
+    _log("fix1224e loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
