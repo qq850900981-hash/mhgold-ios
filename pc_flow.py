@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop4"
+FLOW_VER = "2026-12-25cleanloop5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -14066,8 +14066,14 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
             if q is None:
                 _time.sleep(0.4)
                 continue
-            top_t = _role_scan_ocr_text(q, 0.30, 0.16, 0.95, 0.28)
+            top_t = _role_scan_ocr_text(q, 0.18, 0.10, 0.99, 0.34)
             seen_now = ("隐藏" in top_t) or ("级以下" in top_t) or ("部分角色" in top_t)
+            if not seen_now:
+                # 兜底：顶部那行小字 OCR 常掉，改看「角色卡片区有没有等级数字 + 左侧已有角色」
+                _lv_try = _role_scan_ocr_digits(q)
+                _left_t = _role_scan_ocr_text(q, 0.02, 0.14, 0.30, 0.60)
+                if _lv_try and ("已有角色" in _left_t):
+                    seen_now = True
             if seen_now:
                 role_page_seen = True
                 tries_after_seen += 1
@@ -14090,11 +14096,13 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
         #    点一次常常关不掉（红 X 有热区偏移/动画），改成最多 4 次、每次确认角色页真的消失
         if role_page_seen or server_page_seen:
             closed = False
+            _x_cands = [(0.928, 0.072), (0.951, 0.048), (0.915, 0.062)]
             for _k in range(4):
                 if _stop():
                     break
-                _st("点红色 X 关闭角色列表页（第%d次）" % (_k + 1))
-                _tapf(_ROLE_SCAN_TAP_CLOSE_X[0], _ROLE_SCAN_TAP_CLOSE_X[1])
+                _xcand = _x_cands[min(_k, len(_x_cands) - 1)]
+                _st("点红色 X 关闭角色列表页（第%d次 %s）" % (_k + 1, _xcand))
+                _tapf(_xcand[0], _xcand[1])
                 for _j in range(6):
                     _time.sleep(0.4)
                     if _stop():
@@ -14102,10 +14110,10 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
                     qq = _role_scan_shot_q(w)
                     if qq is None:
                         continue
-                    top_t2 = _role_scan_ocr_text(qq, 0.30, 0.16, 0.95, 0.28)
+                    top_t2 = _role_scan_ocr_text(qq, 0.18, 0.10, 0.99, 0.34)
                     ttl2 = _role_scan_ocr_text(qq, 0.30, 0.66, 0.68, 0.82)
-                    still_role = ("隐藏" in top_t2) or ("级以下" in top_t2)
-                    left_has = _role_scan_ocr_text(qq, 0.02, 0.14, 0.40, 0.46)
+                    still_role = ("隐藏" in top_t2) or ("级以下" in top_t2) or ("部分角色" in top_t2)
+                    left_has = _role_scan_ocr_text(qq, 0.02, 0.14, 0.30, 0.60)
                     left_has = ("已有角色" in left_has) or ("新服推荐" in left_has) or ("正式服" in left_has)
                     if ("登录游戏" in ttl2) or (not still_role and not left_has):
                         closed = True
