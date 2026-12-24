@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh49"
+FLOW_VER = "2026-12-24tsh50"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10608,5 +10608,39 @@ try:
 except Exception as _e:
     try:
         _u49._log("TSH49 err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh50: 停掉全部历史诊断 QTimer（多次热更累积的 700ms 轮询）
+try:
+    import sys as _s50, gc as _gc50
+    _u50 = _s50.modules.get("ui_tweak")
+    from PySide6.QtCore import QObject as _QO50, Slot as _SL50, Qt as _Qt50, QMetaObject as _QM50, QTimer as _QT50
+    from PySide6.QtWidgets import QApplication as _QA50
+    _app50 = _QA50.instance()
+    class _STOP50(_QO50):
+        @_SL50()
+        def run(self):
+            n = 0
+            for o in list(_gc50.get_objects()):
+                try:
+                    if isinstance(o, _QT50) and o.isActive():
+                        par = o.parent()
+                        pn = par.__class__.__name__ if par is not None else ""
+                        if pn in ("_D45", "_DBG35", "_DBG36", "_STOP49") or "livedbg" in str(getattr(o, "objectName", "")):
+                            o.stop(); n += 1
+                except Exception:
+                    pass
+            try:
+                _u50._log("TSH50 stopped diag timers n=%d" % n)
+            except Exception:
+                pass
+    st50 = _STOP50(); st50.moveToThread(_app50.thread())
+    _u50.__dict__["_mh_stop50"] = st50
+    _QM50.invokeMethod(st50, "run", _Qt50.QueuedConnection)
+except Exception as _e:
+    try:
+        _u50._log("TSH50 err %r" % (_e,))
     except Exception:
         pass
