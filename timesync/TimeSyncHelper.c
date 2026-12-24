@@ -149,6 +149,72 @@ static int respring(void)
     return killed;
 }
 
+// ---- 时区：写成中国（UTC+8） ----
+// 系统时间本身是对的，但时区不是中国时，状态栏和 App 显示会差好几个小时
+#define TZ_NAME "Asia/Shanghai"
+#define TZ_ZONE "/var/db/timezone/zoneinfo/Asia/Shanghai"
+#define TZ_LINK "/var/db/timezone/localtime"
+
+static int timezoneIsChina(void)
+{
+    char buf[1024];
+    ssize_t n = readlink(TZ_LINK, buf, sizeof(buf) - 1);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    if (strstr(buf, "Asia/Shanghai")) return 1;
+    if (strstr(buf, "/PRC")) return 1;
+    return 0;
+}
+
+// 不同 iOS / 越狱环境 zoneinfo 位置不一样，按顺序找一个能用的
+static const char *tzZonePath(void)
+{
+    static const char *cands[] = {
+        "/var/db/timezone/zoneinfo/Asia/Shanghai",
+        "/private/var/db/timezone/zoneinfo/Asia/Shanghai",
+        "/usr/share/zoneinfo/Asia/Shanghai",
+        NULL
+    };
+    for (int i = 0; cands[i]; i++) {
+        if (access(cands[i], F_OK) == 0) return cands[i];
+    }
+    return NULL;
+}
+
+// 改 localtime 符号链接（先建临时链再 rename，原子替换，不会出现没时区的空档），
+// 再往偏好里写一份，最后只发系统时区通知，不 respring、不注销
+static int setTimezoneChina(void)
+{
+    int changed = 0;
+    if (!timezoneIsChina()) {
+        const char *zone = tzZonePath();
+        if (zone) {
+            char old[1024];
+            ssize_t n = readlink(TZ_LINK, old, sizeof(old) - 1);
+            if (n > 0) { old[n] = 0; } else { old[0] = 0; }
+            char tmp[1200];
+            snprintf(tmp, sizeof(tmp), "%s.tsnew", TZ_LINK);
+            unlink(tmp);
+            if (symlink(zone, tmp) == 0 && rename(tmp, TZ_LINK) == 0) {
+                changed = 1;
+                printf("tz link -> %s (was %s)\n", zone, old[0] ? old : "none");
+            } else {
+                printf("tz link err=%d (%s)\n", errno, strerror(errno));
+                unlink(tmp);
+            }
+        } else {
+            printf("tz zoneinfo missing\n");
+        }
+    }
+    writeMobileString("com.apple.preferences.datetime", "timezone", TZ_NAME, false);
+    writeMobileString("com.apple.preferences.datetime", "timezone", TZ_NAME, true);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.apple.system.timezone"), NULL, NULL, true);
+    printf("tz=%s ok=%d changed=%d\n", TZ_NAME, timezoneIsChina(), changed);
+    fflush(stdout);
+    return changed;
+}
+
 static char g_selfdir[1024];
 
 static int find_trollstore_helper(char *out, size_t outsz)
@@ -248,8 +314,10 @@ int main(int argc, char **argv)
         }
     } else if (argc >= 2 && strcmp(argv[1], "24h") == 0) {
         do_24h = 1;
+    } else if (argc >= 2 && strcmp(argv[1], "tz") == 0) {
+        do_24h = 1;   // 只写设置、不动时间
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper install <ipa_path>\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper install <ipa_path>\n");
         return 2;
     }
 
@@ -265,6 +333,9 @@ int main(int argc, char **argv)
         printf("uid=%d euid=%d settimeofday=%d errno=%d (%s)\n", getuid(), geteuid(), r, e, strerror(e));
         fflush(stdout);
     }
+
+    // 时区先写成中国（UTC+8），否则系统时间对了、显示还是差好几个小时
+    setTimezoneChina();
 
     // 写入 24 小时制、简体中文、地区中国（mobile 用户）
     int was24 = readMobileBool(".GlobalPreferences", "AppleICUForce24HourTime");
