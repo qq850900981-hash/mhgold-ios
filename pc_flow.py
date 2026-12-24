@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh12"
+FLOW_VER = "2026-12-24tsh13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -7906,5 +7906,85 @@ def _mh_sidebar_watchdog():
 
 try:
     _mh_sidebar_watchdog()
+except Exception:
+    pass
+
+
+# ============ 强制补回当前可见大屏侧栏（即使属性存在但被隐藏/未布局） ============
+def _mh_sidebar_force_restore():
+    try:
+        import sys as _sfr
+        from PySide6.QtCore import QObject as _QOfr, Slot as _SLfr, Qt as _Qtf, QMetaObject as _QMfr, QTimer as _QTfr
+        from PySide6.QtWidgets import QApplication as _QAf
+        app = _QAf.instance()
+        if app is None:
+            return
+        _u = _sfr.modules.get("ui_tweak")
+
+        class _BF(_QOfr):
+            @_SLfr()
+            def run(self):
+                try:
+                    def _force(tag=""):
+                        n = 0
+                        for w in app.topLevelWidgets():
+                            if w.__class__.__name__ != "LiveWindow":
+                                continue
+                            try:
+                                if not w.isVisible():
+                                    continue
+                                b = getattr(w, "b_rot", None)
+                                if b is None:
+                                    continue
+                                need = (not b.isVisible()) or (str(b.text()) != "登录")
+                                for attr in ("b_gold", "b_ip"):
+                                    bb = getattr(w, attr, None)
+                                    if bb is None or not bb.isVisible():
+                                        need = True
+                                if need or tag == "initial":
+                                    w._mh_side_ready = False
+                                    w._mh_side_dirty = True
+                                    _u._patch_rot_button(w)
+                                    w._mh_side_ready = True
+                                    w._mh_side_dirty = False
+                                    n += 1
+                            except Exception as _e1:
+                                try:
+                                    _u._log("sidebar force one err %r" % (_e1,))
+                                except Exception:
+                                    pass
+                        try:
+                            _u._log("sidebar force fixed n=%d %s" % (n, tag))
+                        except Exception:
+                            pass
+
+                    _force("initial")
+                    if getattr(self, "_ft", None) is None:
+                        ft = _QTfr(app)
+                        ft.setInterval(1500)
+                        ft.timeout.connect(lambda: _force(""))
+                        ft.start()
+                        self._ft = ft
+                        _u.__dict__["_mh_sidebar_force_timer"] = ft
+                except Exception as _e:
+                    try:
+                        _u._log("sidebar force run err %r" % (_e,))
+                    except Exception:
+                        pass
+
+        bf = _BF()
+        bf.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_force_bridge"] = bf
+        _QMfr.invokeMethod(bf, "run", _Qtf.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s11
+            _s11.modules["ui_tweak"]._log("sidebar force bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_force_restore()
 except Exception:
     pass
