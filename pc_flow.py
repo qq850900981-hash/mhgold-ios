@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh37"
+FLOW_VER = "2026-12-24tsh38"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10178,3 +10178,43 @@ try:
                 pass
 except Exception:
     pass
+
+
+# ============ 强制恢复原始 LiveWindow.__init__ ============
+try:
+    import sys as _s32
+    _u32 = _s32.modules.get("ui_tweak")
+    for _m in list(_s32.modules.values()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "LiveWindow"):
+            LW = _m.LiveWindow
+            cur = LW.__init__
+            orig = None
+            for _ in range(10):
+                if cur is None:
+                    break
+                if getattr(cur, "__name__", "") == "__init__":
+                    orig = cur
+                    break
+                nxt = None
+                try:
+                    for c in (cur.__closure__ or ()):
+                        v = c.cell_contents
+                        if callable(v) and getattr(v, "__name__", "") in ("__init__", "_init"):
+                            nxt = v
+                            break
+                except Exception:
+                    pass
+                cur = nxt
+            if orig is not None:
+                LW.__init__ = orig
+                _u32._log("forced live init restored name=%s" % orig.__name__)
+            for a in ("_mh_wait_frame", "_mh_direct_preload"):
+                try:
+                    delattr(LW, a)
+                except Exception:
+                    pass
+except Exception as _e:
+    try:
+        _u32._log("forced live init err %r" % (_e,))
+    except Exception:
+        pass
