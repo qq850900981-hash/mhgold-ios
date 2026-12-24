@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh46"
+FLOW_VER = "2026-12-24tsh47"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -10466,5 +10466,73 @@ try:
 except Exception as _e:
     try:
         _u46._log("OPEN46 setup err %r" % (_e,))
+    except Exception:
+        pass
+
+
+# tsh47: 用原版 pyc 的 code object + 目标类 __class__ cell 重建每个 LiveWindow/Canvas 的原始方法，修复 super() 类型不匹配
+try:
+    import sys as _s47, types as _t47, os as _os47, importlib.util as _iu47
+    _u47 = _s47.modules.get("ui_tweak")
+    _orig_mod47 = None
+    for _n, _m in list(_s47.modules.items()):
+        if _m is not None and "rtclive" in str(getattr(_m, "__name__", "")) and hasattr(_m, "LiveWindow"):
+            fp = getattr(_m, "__file__", None) or r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            if not _os47.path.isfile(fp):
+                fp = r"D:\梦幻投屏金币版\_internal\rt\rtclive.pyc"
+            try:
+                spec = _iu47.spec_from_file_location("_mh_orig_rtclive47", fp)
+                om = _iu47.module_from_spec(spec)
+                _s47.modules["_mh_orig_rtclive47"] = om
+                spec.loader.exec_module(om)
+                _orig_mod47 = om
+                break
+            except Exception as _e:
+                try: _u47._log("TSH47 load orig err %r" % (_e,))
+                except Exception: pass
+    def _mk47(code, moddict, cls):
+        fv = code.co_freevars
+        if fv:
+            cells = tuple((lambda c=cls: (lambda: c))() for _ in fv)
+            cells = tuple(type((lambda: None).__closure__[0])(cls) if False else (lambda c=cls: (lambda: c))().__closure__[0] for _ in fv)
+            return _t47.FunctionType(code, moddict, "__init__", None, cells)
+        return _t47.FunctionType(code, moddict, "__init__")
+    if _orig_mod47 is not None:
+        oLW = _orig_mod47.LiveWindow
+        oCV = getattr(_orig_mod47, "Canvas", None)
+        for _n, _m in list(_s47.modules.items()):
+            if _m is None or _m is _orig_mod47 or "rtclive" not in str(getattr(_m, "__name__", "")):
+                continue
+            L = getattr(_m, "LiveWindow", None)
+            if L is not None and L is not oLW:
+                code = oLW.__init__.__code__
+                fv = code.co_freevars
+                cl = ()
+                if fv:
+                    cell = (lambda c: (lambda: c))(L).__closure__[0]
+                    cl = tuple(cell for _ in fv)
+                L.__init__ = _t47.FunctionType(code, _m.__dict__, "__init__", None, cl)
+                for _a in ("_mh_wait_frame", "_mh_direct_preload"):
+                    try: delattr(L, _a)
+                    except Exception: pass
+            C = getattr(_m, "Canvas", None)
+            if C is not None and oCV is not None and C is not oCV:
+                pc = oCV.paintEvent.__code__
+                pfv = pc.co_freevars
+                pcl = ()
+                if pfv:
+                    pcell = (lambda c: (lambda: c))(C).__closure__[0]
+                    pcl = tuple(pcell for _ in pfv)
+                try:
+                    C.paintEvent = _t47.FunctionType(pc, _m.__dict__, "paintEvent", None, pcl)
+                except Exception:
+                    pass
+        try:
+            _u47._log("TSH47 init rebuilt from pyc orig=%s" % (oLW.__init__.__qualname__,))
+        except Exception:
+            pass
+except Exception as _e:
+    try:
+        _u47._log("TSH47 err %r" % (_e,))
     except Exception:
         pass
