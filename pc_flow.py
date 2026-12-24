@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh69fix1224j"
+FLOW_VER = "2026-12-24tsh69fix1224k"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -12441,5 +12441,56 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
 
 try:
     _log("fix1224j loaded ver=%s" % FLOW_VER)
+except Exception:
+    pass
+
+
+# ==================== 2026-12-24 修复补丁 K _LIAN_PATCH_1224K ====================
+# 「辅助信息」按钮被改成了只做只读识别（只打“配置名称未识别到，无法判断”），不再一键填写。
+# 恢复为：点「辅助信息」→ 一键填写中控辅助信息（云控账号/云控密码/设备名字/配置名称→校验→下载配置→改定时重启尾号→继续）；
+# 运行中再点一次＝停止。
+_LIAN_PATCH_1224K = "2026-12-24-11"
+
+
+def _aux_fill_async(w):
+    """辅助信息按钮：点一次一键填写中控辅助信息；运行中再点一次停止。"""
+    if getattr(w, "_mh_aux_running", False):
+        try:
+            w._mh_aux_stop = True
+        except Exception:
+            pass
+        _aux_log("辅助填写：点击停止，正在结束当前步骤…")
+        return
+    try:
+        w._mh_aux_running = True
+        w._mh_aux_stop = False
+    except Exception:
+        pass
+
+    def _worker():
+        try:
+            _aux_fill_info(w)
+        except Exception as _e_k:
+            _log("aux fill err %r" % (_e_k,))
+        finally:
+            try:
+                w._mh_aux_running = False
+                w._mh_aux_stop = False
+            except Exception:
+                pass
+
+    try:
+        _th.Thread(target=_worker, daemon=True).start()
+    except Exception as _e_k2:
+        _log("aux thread err %r" % (_e_k2,))
+        try:
+            w._mh_aux_running = False
+            w._mh_aux_stop = False
+        except Exception:
+            pass
+
+
+try:
+    _log("fix1224k loaded ver=%s" % FLOW_VER)
 except Exception:
     pass
