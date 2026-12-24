@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh18"
+FLOW_VER = "2026-12-24tsh19"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -8384,5 +8384,128 @@ def _mh_sidebar_new_fix2():
 
 try:
     _mh_sidebar_new_fix2()
+except Exception:
+    pass
+
+
+# ============ 补回侧栏「号」「IP」按钮（只补缺失，不重建已有） ============
+def _mh_ensure_coin_ip(w, _u):
+    from PySide6.QtCore import Qt as _Qtci
+    from PySide6.QtGui import QIcon as _QIci
+    from PySide6.QtWidgets import QPushButton as _QPci
+    btn = getattr(w, "b_home", None)
+    if btn is None:
+        return 0
+    CSZ = _u.SIZE - 4
+    side = getattr(w, "_side", None) or btn.parentWidget() or w
+    made = 0
+    cb = getattr(w, "b_gold", None)
+    if not isinstance(cb, _QPci):
+        cb = _QPci(side)
+        cb.setObjectName("b_gold")
+        cb.setCursor(_Qtci.PointingHandCursor)
+        cb.setFixedSize(CSZ, CSZ)
+        cb.setToolTip("打开这台设备的绑定数据")
+        cb.clicked.connect(lambda _=False, ww=w: _u._open_bind_for(ww))
+        lay = side.layout() if side is not None else None
+        if lay is not None:
+            idx = lay.indexOf(btn)
+            if idx >= 0:
+                lay.insertWidget(idx + 1, cb, 0, _Qtci.AlignHCenter)
+            else:
+                lay.addWidget(cb, 0, _Qtci.AlignHCenter)
+        w.b_gold = cb
+        cb.setText("号")
+        _u._smooth_paint_btn(cb, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
+        cb.show(); cb.raise_()
+        made += 1
+        _u._log("coin added dev=%s" % _u._live_dev_no(w))
+    ib = getattr(w, "b_ip", None)
+    if not isinstance(ib, _QPci):
+        ib = _QPci("IP", side)
+        ib.setObjectName("b_ip")
+        ib.setCursor(_Qtci.PointingHandCursor)
+        ib.setFixedSize(CSZ, CSZ)
+        ib.setToolTip("打开该窗口对应线路的小卡片（线路名 / 启用断开 / 改IP）")
+        ib.clicked.connect(lambda _=False, ww=w, bb=ib: _u._live_ip_clicked(ww, bb))
+        lay = side.layout() if side is not None else None
+        if lay is not None:
+            idx = lay.indexOf(cb)
+            if idx >= 0:
+                lay.insertWidget(idx + 1, ib, 0, _Qtci.AlignHCenter)
+            else:
+                lay.addWidget(ib, 0, _Qtci.AlignHCenter)
+        w.b_ip = ib
+        _u._smooth_paint_btn(ib, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
+        ib.show(); ib.raise_()
+        made += 1
+        _u._log("ip button added dev=%s" % _u._live_dev_no(w))
+    return made
+
+
+def _mh_sidebar_new_fix3():
+    try:
+        import sys as _sy
+        from PySide6.QtCore import QObject as _QOy, Slot as _SLy, Qt as _Qty, QMetaObject as _QMy, QTimer as _QTy
+        from PySide6.QtWidgets import QApplication as _QAy
+        app = _QAy.instance()
+        _u = _sy.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
+
+        class _BY(_QOy):
+            @_SLy()
+            def run(self):
+                old = _u.__dict__.get("_mh_sidebar_new2_timer")
+                if old is not None:
+                    try:
+                        old.stop()
+                    except Exception:
+                        pass
+
+                def _chk():
+                    for w in app.topLevelWidgets():
+                        if w.__class__.__name__ != "LiveWindow":
+                            continue
+                        try:
+                            if not getattr(w, "_mh_sidebar_new_seen", False):
+                                b = getattr(w, "b_rot", None)
+                                if b is None:
+                                    continue
+                                w._mh_sidebar_new_seen = True
+                                w._mh_side_ready = False
+                                w._mh_side_dirty = True
+                                _u._patch_rot_button(w)
+                                w._mh_side_ready = True
+                                w._mh_side_dirty = False
+                            _mh_ensure_coin_ip(w, _u)
+                        except Exception as _e2:
+                            try:
+                                _u._log("sidebar new3 one err %r" % (_e2,))
+                            except Exception:
+                                pass
+
+                _chk()
+                t3 = _QTy(app)
+                t3.setInterval(1200)
+                t3.timeout.connect(_chk)
+                t3.start()
+                _u.__dict__["_mh_sidebar_new3_timer"] = t3
+                _u._log("sidebar new3 timer started")
+
+        by = _BY()
+        by.moveToThread(app.thread())
+        _u.__dict__["_mh_sidebar_new3_bridge"] = by
+        _QMy.invokeMethod(by, "run", _Qty.QueuedConnection)
+    except Exception as _e:
+        try:
+            import sys as _s17
+            _s17.modules["ui_tweak"]._log("sidebar new3 bridge err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_sidebar_new_fix3()
 except Exception:
     pass
