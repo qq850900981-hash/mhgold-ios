@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-24tsh30"
+FLOW_VER = "2026-12-24tsh31"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -9802,5 +9802,58 @@ def _mh_live_window_size_cap():
 
 try:
     _mh_live_window_size_cap()
+except Exception:
+    pass
+
+
+# ============ 大屏打开不再闪现「正在连接实时画面…」 ============
+def _mh_live_no_connecting_text():
+    try:
+        import sys as _sk
+        _u = _sk.modules.get("ui_tweak")
+        mods = [m for n, m in _sk.modules.items() if m is not None and "rtclive" in str(getattr(m, "__name__", "")) and hasattr(m, "Canvas")]
+        for mod in mods:
+            CV = mod.Canvas
+            if getattr(CV, "_mh_no_conn_text", False):
+                continue
+            orig_paint = CV.paintEvent
+            def _paint(self, ev):
+                try:
+                    if getattr(self, "img", None) is None:
+                        from PySide6.QtGui import QPainter, QPainterPath, QColor
+                        from PySide6.QtCore import QRectF
+                        p = QPainter(self)
+                        p.setRenderHint(QPainter.Antialiasing, True)
+                        try:
+                            if getattr(self, "_radius", 0) > 0:
+                                path = QPainterPath()
+                                path.addRoundedRect(QRectF(self.rect()), self._radius, self._radius)
+                                p.setClipPath(path)
+                        except Exception:
+                            pass
+                        p.fillRect(self.rect(), QColor("#000"))
+                        return
+                    return orig_paint(self, ev)
+                except Exception:
+                    try:
+                        return orig_paint(self, ev)
+                    except Exception:
+                        pass
+            CV.paintEvent = _paint
+            CV._mh_no_conn_text = True
+            try:
+                _u._log("live connecting text removed")
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            import sys as _s27
+            _s27.modules["ui_tweak"]._log("live connecting text err %r" % (_e,))
+        except Exception:
+            pass
+
+
+try:
+    _mh_live_no_connecting_text()
 except Exception:
     pass
