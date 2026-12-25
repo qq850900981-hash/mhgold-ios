@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup13"
+FLOW_VER = "2026-12-25bindup14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16319,18 +16319,58 @@ def _mh_upd_dialog(parent, api, panel):
     return dlg
 
 
+def _mh_bindup_open(panel, api):
+    dlg = _mh_upd_dialog(panel, api, panel)
+    dlg.exec()
+
+
 def _mh_bind_upload(self):
-    """「数据上传」：照后台那套（选文件/粘贴 → 分割 → 预览 → 提交，逐台更新或新增）。"""
+    """「数据上传」：照后台那套（选文件/粘贴 → 分割 → 预览 → 提交，逐台更新或新增）。
+    联网动作全部放后台线程，UI 线程不碰网络（否则点一下整个程序卡死）。"""
     try:
-        api = _mh_upd_api(self)
-        if api is None or not str(getattr(api, "token", "") or "").strip():
-            try:
-                self.stat.setText("后台没登录上（检查 gold.json 账号/安全码）")
-            except Exception:
-                pass
+        import threading as _th
+
+        cur = getattr(self, "api", None)
+        if cur is not None and str(getattr(cur, "token", "") or "").strip() and _MH_UPD.get("types"):
+            _mh_bindup_open(self, cur)
             return
-        dlg = _mh_upd_dialog(self, api, self)
-        dlg.exec()
+        st = {"api": cur, "ready": False}
+        try:
+            self.stat.setText("数据上传：正在连接后台…")
+        except Exception:
+            pass
+
+        def _job():
+            try:
+                a = _mh_upd_api(self)
+                if a is not None and str(getattr(a, "token", "") or "").strip():
+                    _mh_upd_types(a)
+                st["api"] = a
+            except Exception as e:
+                _log("bind upload login err %r" % (e,))
+            st["ready"] = True
+
+        _th.Thread(target=_job, daemon=True).start()
+        from PySide6.QtCore import QTimer
+
+        def _wait():
+            try:
+                if not st["ready"]:
+                    QTimer.singleShot(200, _wait)
+                    return
+                a = st["api"]
+                if a is None or not str(getattr(a, "token", "") or "").strip():
+                    self.stat.setText("后台没登录上（检查 gold.json 账号/安全码）")
+                    return
+                try:
+                    self.stat.setText("数据上传 · 已连上后台")
+                except Exception:
+                    pass
+                _mh_bindup_open(self, a)
+            except Exception as e:
+                _log("bind upload wait err %r" % (e,))
+
+        QTimer.singleShot(200, _wait)
     except Exception as e:
         _log("bind upload err %r" % (e,))
         try:
@@ -16391,7 +16431,7 @@ def _mh_bindup_install():
     if RP is None:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 12
+    RP._mh_bindup_ver = 14
     try:
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import QTimer
