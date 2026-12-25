@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindgap2"
+FLOW_VER = "2026-12-25bindgap3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -15607,8 +15607,13 @@ def _mh_bind_gap_install():
         from PySide6.QtCore import QTimer as _BQT, QThread as _BTH
     except Exception:
         return
-    if globals().get("_MH_BIND_GAP_TIMER") is not None:
-        return
+    _old_b = globals().get("_MH_BIND_GAP_TIMER")
+    if _old_b is not None:
+        try:
+            if _old_b.isActive():
+                return
+        except Exception:
+            pass
 
     class _BWorker(_BTH):
         def run(self):
@@ -15746,8 +15751,13 @@ def _mh_stop_click(w):
 
 def _mh_stop_install():
     """把「停止」并到「绑定」那一行；1.5 秒扫一次，窗口重建也补回来。"""
-    if globals().get("_MH_STOP_TIMER") is not None:
-        return
+    _old_t = globals().get("_MH_STOP_TIMER")
+    if _old_t is not None:
+        try:
+            if _old_t.isActive():
+                return
+        except Exception:
+            pass
     try:
         from PySide6.QtCore import QTimer, Qt
         from PySide6.QtWidgets import QApplication, QPushButton, QWidget, QHBoxLayout
