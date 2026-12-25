@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui18"
+FLOW_VER = "2026-12-26ui19"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17190,6 +17190,109 @@ def _mh_total_js_patch():
 
 try:
     _mh_total_js_patch()
+except Exception:
+    pass
+
+
+# ==================== 验证码自动发送：卡住自愈 + 失败重发一次 ====================
+def _mh_verify_retry_patch():
+    """1) _mh_fama_sending 卡住超过 20 秒自动复位，避免后面所有发送被静默吞掉；
+    2) 识别到码但发送超时/失败时，复位标志后重新投递同一验证码再发一次。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None or getattr(ut, "_mh_verify_retry_patched", False):
+        return
+    orig_v = getattr(ut, "_verify_auto_worker", None)
+    orig_s = getattr(ut, "_fama_on_send", None)
+    if orig_v is None or orig_s is None:
+        return
+    _RT = getattr(ut, "_REAL_TIME", None)
+    if _RT is None:
+        return
+
+    def _on_send(w, btn, auto=False):
+        try:
+            if getattr(w, "_mh_fama_sending", False):
+                ts = float(getattr(w, "_mh_fama_send_ts", 0) or 0)
+                if ts <= 0 or (_RT.monotonic() - ts) > 20.0:
+                    _log("fama sending stuck -> force reset")
+                    w._mh_fama_sending = False
+                    try:
+                        w._mh_fama_status = ""
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        try:
+            if not getattr(w, "_mh_fama_sending", False):
+                w._mh_fama_send_ts = _RT.monotonic()
+        except Exception:
+            pass
+        return orig_s(w, btn, auto)
+
+    def _vw(w, stop_fn=None, status_fn=None, tap_after=True):
+        ok = orig_v(w, stop_fn, status_fn, tap_after)
+        if ok:
+            return ok
+        st = str(getattr(w, "_mh_verify_status", "") or "")
+        if ("超时" not in st) and ("发送失败" not in st):
+            return ok
+        code = ""
+        try:
+            info = ut._ocr_verify_screen(w)
+            if info and info.get("code"):
+                code = str(info["code"])
+        except Exception:
+            code = ""
+        if not code:
+            return ok
+        try:
+            ut._log("verify retry send code=%s" % code)
+            w._mh_fama_sending = False
+            w._mh_fama_status = ""
+            w._mh_fama_autorec_busy = False
+            w._mh_auto_send = code
+        except Exception:
+            return ok
+        dl = _RT.monotonic() + 22.0
+        while _RT.monotonic() < dl:
+            try:
+                if stop_fn is not None and stop_fn():
+                    return ok
+            except Exception:
+                pass
+            s = str(getattr(w, "_mh_fama_status", "") or "")
+            if s == "发送成功":
+                try:
+                    ut._log("verify retry send ok code=%s" % code)
+                except Exception:
+                    pass
+                if tap_after:
+                    try:
+                        ut._verify_tap_sent_retry(w, status_fn, 4)
+                    except Exception:
+                        pass
+                return True
+            if s in ("发送失败", "未填卡密", "未设网址"):
+                return ok
+            _RT.sleep(0.3)
+        try:
+            ut._log("verify retry send timeout code=%s" % code)
+        except Exception:
+            pass
+        return ok
+
+    ut._fama_on_send = _on_send
+    ut._verify_auto_worker = _vw
+    ut._mh_verify_retry_patched = True
+    try:
+        _log("verify retry patch: stuck reset + one retry")
+    except Exception:
+        pass
+
+
+try:
+    _mh_verify_retry_patch()
 except Exception:
     pass
 
