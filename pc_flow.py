@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindgap1"
+FLOW_VER = "2026-12-25bindgap2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -15483,7 +15483,7 @@ def _mh_bind_params():
     try:
         import os as _o, json as _j
         p = _o.path.join(_o.environ.get("APPDATA", ""), "梦幻投屏", "gold.json")
-        with open(p, "r", encoding="utf-8") as f:
+        with io.open(p, "r", encoding="utf-8") as f:
             return _j.load(f) or {}
     except Exception:
         return {}
@@ -15641,3 +15641,228 @@ try:
     _mh_bind_gap_install()
 except Exception as _e_bg:
     _log("bind gap install err %r" % (_e_bg,))
+
+
+# ==================== 侧栏「停止」按钮（写进云端流程，重启后仍在） ====================
+# 打包的 ui_tweak 里没有 _stop_btn_css / _side_stop_click / _side_result_set，
+# 这里自带一份，缺就补上；再起一个 1.5 秒扫描，把「停止」和「绑定」并排放在同一行。
+def _mh_stop_css():
+    return (
+        "QPushButton{border:0;border-radius:9px;background:#ff9500;"
+        "color:#ffffff;font-family:'Microsoft YaHei';font-size:12px;"
+        "font-weight:700;padding:0px;outline:none;}"
+        "QPushButton:hover{border:0;border-radius:9px;background:#ffa726;"
+        "outline:none;}"
+        "QPushButton:pressed{border:0;border-radius:9px;background:#e07f00;"
+        "outline:none;}"
+        "QPushButton:focus{border:0;border-radius:9px;outline:none;}"
+    )
+
+
+def _mh_stop_toast(w, text):
+    """停止的结果提示：竖排挂在窗口左侧，6 秒自己消失。"""
+    try:
+        from PySide6.QtWidgets import QLabel
+        from PySide6.QtCore import Qt, QTimer
+        _srs = globals().get("_side_result_set")
+        if callable(_srs):
+            try:
+                _srs(w, str(text) != "未在登录", text)
+                return
+            except Exception:
+                pass
+        lb = getattr(w, "_mh_stop_lb", None)
+        if lb is None or not isinstance(lb, QLabel):
+            lb = QLabel(w)
+            lb.setObjectName("mh_stop_lb")
+            lb.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            w._mh_stop_lb = lb
+        msg = "\n".join(list(str(text)))
+        lb.setText(msg)
+        lb.setAlignment(Qt.AlignCenter)
+        lb.setStyleSheet("QLabel#mh_stop_lb{color:#ef4444;font-size:13px;font-weight:800;"
+                         "background:transparent;border:none;padding:0;}")
+        lb.setFixedSize(max(20, lb.fontMetrics().horizontalAdvance("停") + 6),
+                        max(16, 17 * len(msg.split("\n"))))
+        stp = getattr(w, "b_stop", None)
+        try:
+            if stp is not None:
+                p = stp.mapTo(w, stp.rect().topLeft())
+                lb.move(max(2, p.x() - lb.width() - 2), p.y())
+            else:
+                lb.move(46, 120)
+        except Exception:
+            lb.move(46, 120)
+        lb.show()
+        lb.raise_()
+        tm = getattr(w, "_mh_stop_tm", None)
+        if tm is None:
+            tm = QTimer(w)
+            tm.setSingleShot(True)
+            w._mh_stop_tm = tm
+        try:
+            tm.timeout.disconnect()
+        except Exception:
+            pass
+        tm.timeout.connect(lambda ww=w: getattr(ww, "_mh_stop_lb", None) and ww._mh_stop_lb.hide())
+        tm.start(6000)
+    except Exception as e:
+        _log("stop toast err %r" % (e,))
+
+
+def _mh_stop_click(w):
+    """侧栏「停止」：直接中止正在进行的登录流程（手动「登录」与一键连都停）。"""
+    n = 0
+    try:
+        w._mh_paste_gen = int(getattr(w, "_mh_paste_gen", 0) or 0) + 1
+        if getattr(w, "_mh_pasting", False):
+            n += 1
+        w._mh_pasting = False
+    except Exception:
+        pass
+    try:
+        if getattr(w, "_mh_lian_running", False):
+            w._mh_lian_stop = True
+            n += 1
+    except Exception:
+        pass
+    try:
+        if getattr(w, "_mh_wps_moving", False):
+            n += 1
+        w._mh_wps_moving = False
+        w._mh_wps_move_result = None
+    except Exception:
+        pass
+    try:
+        w._mh_lian_paused = False
+    except Exception:
+        pass
+    try:
+        _log("side stop dev=%s active=%d" % (_live_dev_no(w), n))
+    except Exception:
+        pass
+    _mh_stop_toast(w, "已停止" if n else "未在登录")
+
+
+def _mh_stop_install():
+    """把「停止」并到「绑定」那一行；1.5 秒扫一次，窗口重建也补回来。"""
+    if globals().get("_MH_STOP_TIMER") is not None:
+        return
+    try:
+        from PySide6.QtCore import QTimer, Qt
+        from PySide6.QtWidgets import QApplication, QPushButton, QWidget, QHBoxLayout
+    except Exception:
+        return
+    g = globals()
+    if not callable(g.get("_stop_btn_css")):
+        g["_stop_btn_css"] = _mh_stop_css
+    if not callable(g.get("_side_stop_click")):
+        g["_side_stop_click"] = _mh_stop_click
+
+    def _ensure(win):
+        frow = getattr(win, "b_fill_row", None)
+        fb = getattr(win, "b_fill", None)
+        if fb is None:
+            return False
+        stp = getattr(win, "b_stop", None)
+        if stp is not None and isinstance(stp, QPushButton) and stp.isVisible() and stp.text() == "停止":
+            return False
+        side = getattr(win, "_side", None) or fb.parentWidget()
+        if side is None:
+            return False
+        if frow is None or not isinstance(frow, QWidget):
+            frow = QWidget(side)
+            frow.setObjectName("b_fill_row")
+            frow.setStyleSheet("QWidget#b_fill_row{background:transparent;}")
+            lay = side.layout()
+            try:
+                biz = lay.indexOf(fb) if lay is not None else -1
+                if biz >= 0:
+                    lay.insertWidget(biz, frow)
+                elif lay is not None:
+                    lay.addWidget(frow)
+            except Exception:
+                pass
+            win.b_fill_row = frow
+        fl = frow.layout()
+        if fl is None:
+            fl = QHBoxLayout(frow)
+            fl.setContentsMargins(0, 0, 0, 0)
+            fl.setSpacing(2)
+        inner = int(getattr(win, "_side", side) and (side.width() - 8) or 86)
+        if frow.width() > 20:
+            inner = frow.width()
+        bh = fb.height() or 24
+        half = max(30, (inner - 2) // 2)
+        if stp is None or not isinstance(stp, QPushButton):
+            stp = QPushButton("停止", frow)
+            stp.setObjectName("b_stop")
+            stp.setCursor(Qt.PointingHandCursor)
+            stp.setToolTip("中止正在进行的登录流程（登录 / 一键连）")
+            stp.clicked.connect(lambda _=False, ww=win: _mh_stop_click(ww))
+            win.b_stop = stp
+            fl.addWidget(stp, 1)
+        else:
+            try:
+                stp.setParent(frow)
+            except Exception:
+                pass
+        try:
+            if fb.parent() is not frow:
+                fb.setParent(frow)
+        except Exception:
+            pass
+        if fl.indexOf(fb) < 0:
+            fl.addWidget(fb, 1)
+        try:
+            fb.setFixedSize(half, bh)
+            stp.setFixedSize(half, bh)
+            frow.setFixedSize(inner, bh)
+        except Exception:
+            pass
+        try:
+            stp.setStyleSheet(_mh_stop_css())
+        except Exception:
+            pass
+        try:
+            _smooth_paint_btn(stp, "#ff9500", "#ffa726", "#e07f00", "#ffffff", 12, 9)
+        except Exception:
+            pass
+        try:
+            stp.show()
+            stp.raise_()
+            frow.show()
+        except Exception:
+            pass
+        return True
+
+    def _tick():
+        try:
+            cnt = 0
+            app = QApplication.instance()
+            if app is None:
+                return
+            for w in app.allWidgets():
+                try:
+                    if hasattr(w, "b_fill") and _ensure(w):
+                        cnt += 1
+                except Exception:
+                    pass
+            if cnt:
+                _log("stop button added to %d window(s) ver=%s" % (cnt, FLOW_VER))
+        except Exception as e:
+            _log("stop tick err %r" % (e,))
+
+    t = QTimer()
+    t.setInterval(1500)
+    t.timeout.connect(_tick)
+    t.start()
+    globals()["_MH_STOP_TIMER"] = t
+    _tick()
+    _log("stop patch armed ver=%s" % FLOW_VER)
+
+
+try:
+    _mh_stop_install()
+except Exception as _e_st:
+    _log("stop install err %r" % (_e_st,))
