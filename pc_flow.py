@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26incell1"
+FLOW_VER = "2026-12-26incell2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16882,7 +16882,7 @@ def _mh_inv_watch_loop():
             except Exception:
                 pass
             _MH_INV_CFG["cdp"] = None
-        _tm3.sleep(0.9)
+        _tm3.sleep(2.0)
 
 
 def _mh_inv_pump():
