@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui11"
+FLOW_VER = "2026-12-26ui12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16910,7 +16910,13 @@ def _mh_fore_wps():
             if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
                 return False
             n = buf.value.lower()
-            return ("wps" in n) or ("\\et.exe" in n) or ("\\wpp.exe" in n)
+            if ("wps" in n) or ("\\et.exe" in n) or ("\\wpp.exe" in n):
+                return True
+            # WPS 网页版跑在浏览器里（CDP 端口宿主是 chrome/edge），浏览器在前台时也能执行 JS
+            for _k in ("\\chrome.exe", "\\msedge.exe", "\\360se", "\\qqbrowser", "\\sogouexplorer"):
+                if _k in n:
+                    return True
+            return False
         finally:
             k32.CloseHandle(h)
     except Exception:
@@ -17070,6 +17076,45 @@ def _mh_total_fore_gate():
     except Exception:
         pass
 
+
+def _mh_total_js_patch():
+    """「数据总量」写回更稳：先清内容再写，写完回读校验。
+    K1 曾残留按钮文字（如「一键复制全部」「、」），直接 Formula 赋值会被吞掉，总量永远写不进去。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None:
+        return
+    if getattr(ut, "_mh_total_js_patched", False):
+        return
+    orig = getattr(ut, "_wps_total_js", None)
+    if orig is None:
+        return
+    _old = "if(cur.trim()!==want){try{k.Formula=want;wrote=true}catch(e){}}"
+    _new = ("if(cur.trim()!==want){try{await k.ClearContents()}catch(e){};"
+            "try{k.Value2=want;wrote=true}catch(e){};"
+            "try{var bk=String((await k.Value)||'');if(bk.trim()!==want)wrote=false}catch(e){}}")
+
+    def _js(idxs, prefixes, max_row=400):
+        s = orig(idxs, prefixes, max_row)
+        try:
+            if _old in s:
+                s = s.replace(_old, _new)
+        except Exception:
+            pass
+        return s
+
+    ut._wps_total_js = _js
+    ut._mh_total_js_patched = True
+    try:
+        _log("wps total js patched: clear-then-write + verify")
+    except Exception:
+        pass
+
+
+try:
+    _mh_total_js_patch()
+except Exception:
+    pass
 
 try:
     _mh_total_fore_gate()
