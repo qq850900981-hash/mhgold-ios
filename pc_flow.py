@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui12"
+FLOW_VER = "2026-12-26ui13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17093,12 +17093,20 @@ def _mh_total_js_patch():
     _new = ("if(cur.trim()!==want){try{await k.ClearContents()}catch(e){};"
             "try{k.Value2=want;wrote=true}catch(e){};"
             "try{var bk=String((await k.Value)||'');if(bk.trim()!==want)wrote=false}catch(e){}}")
+    _old2 = "const k=await s.Range('K1');"
+    _new2 = ("if(P.indexOf('\u76d2\u5b50\u65e0\u6548')>=0){try{var _nr=await s.Range('N1:N4');"
+             "_nr.Interior.Pattern=-4142;_nr.Borders.LineStyle=0;"
+             "await (await s.Range('N3')).ClearContents();"
+             "await (await s.Range('N1')).ClearContents();}catch(_e){}};"
+             "const k=await s.Range('K1');")
 
     def _js(idxs, prefixes, max_row=400):
         s = orig(idxs, prefixes, max_row)
         try:
             if _old in s:
                 s = s.replace(_old, _new)
+            if _old2 in s:
+                s = s.replace(_old2, _new2)
         except Exception:
             pass
         return s
