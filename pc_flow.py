@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup10"
+FLOW_VER = "2026-12-25bindup11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16091,8 +16091,10 @@ def _mh_upd_dialog(parent, api, panel):
     bar.addWidget(b_input)
     bar.addWidget(ck)
     bar.addWidget(QLabel("分割符:"))
-    ed_delim = QLineEdit("—")
-    ed_delim.setFixedWidth(56)
+    ck.setMinimumWidth(82)
+    ed_delim = QLineEdit("Tab")
+    ed_delim.setFixedWidth(58)
+    ed_delim.setFixedHeight(28)
     ed_delim.setStyleSheet("QLineEdit{border:1px solid #3a3f47;border-radius:6px;"
                            "background:#1c1f24;color:#e6edf3;padding:3px 6px;font-size:12.5px;"
                            "selection-background-color:#409eff;}")
@@ -16129,7 +16131,7 @@ def _mh_upd_dialog(parent, api, panel):
     bar2.addStretch()
     v.addLayout(bar2)
 
-    cols = ["序号"] + names
+    cols = ["序号"] + names + ["操作"]
     tb = QTableWidget(0, len(cols))
     tb.setHorizontalHeaderLabels(cols)
     tb.verticalHeader().setVisible(False)
@@ -16138,9 +16140,10 @@ def _mh_upd_dialog(parent, api, panel):
     tb.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
     try:
         tb.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        tb.setColumnWidth(0, 56)
+        tb.setColumnWidth(0, 50)
         for i, nm in enumerate(names, start=1):
-            tb.setColumnWidth(i, 150 if nm == "换号数据" else 108)
+            tb.setColumnWidth(i, 150 if nm == "换号数据" else 104)
+        tb.setColumnWidth(len(names) + 1, 56)
     except Exception:
         pass
     v.addWidget(tb, 1)
@@ -16162,15 +16165,46 @@ def _mh_upd_dialog(parent, api, panel):
         if got:
             box.setPlainText("\n".join(st["text"]))
 
+    def _mk(txt):
+        it = QTableWidgetItem(str(txt))
+        it.setForeground(QColor("#e6edf3"))
+        return it
+
+    def _renum():
+        for i in range(tb.rowCount()):
+            it = tb.item(i, 0)
+            if it is None:
+                it = _mk("")
+                tb.setItem(i, 0, it)
+            it.setText(str(i + 1))
+
+    def _del_one(btn):
+        for r in range(tb.rowCount()):
+            if tb.cellWidget(r, len(names) + 1) is btn:
+                tb.removeRow(r)
+                _renum()
+                return
+
+    def _mk_del_btn(r):
+        b = QPushButton("删")
+        b.setFixedHeight(22)
+        b.setMinimumWidth(44)
+        b.setStyleSheet("QPushButton{height:22px;border:0;border-radius:4px;"
+                        "background:#5a2a2a;color:#ff9c9c;font-size:12px;padding:0 6px;}"
+                        "QPushButton:hover{background:#7a3535;}")
+        b.clicked.connect(lambda _=False, bb=b: _del_one(bb))
+        tb.setCellWidget(r, len(names) + 1, b)
+
     def _fill(rows):
-        tb.setRowCount(0)
+        tb.setRowCount(len(rows))
         for i, row in enumerate(rows):
-            tb.insertRow(i)
-            it0 = QTableWidgetItem(str(i + 1))
+            it0 = _mk(i + 1)
             it0.setFlags(Qt.ItemIsEnabled)
             tb.setItem(i, 0, it0)
             for j, nm in enumerate(names, start=1):
-                tb.setItem(i, j, QTableWidgetItem(str(row.get(nm, "") if row.get(nm) is not None else "")))
+                tb.setItem(i, j, _mk(row.get(nm, "") if row.get(nm) is not None else ""))
+        for i in range(len(rows)):
+            _mk_del_btn(i)
         lb_prog.setText("0/%d" % len(rows))
 
     def _rows_from_table():
@@ -16189,9 +16223,11 @@ def _mh_upd_dialog(parent, api, panel):
         if not str(txt or "").strip():
             lb_prog.setText("没有数据：先选文件或粘贴")
             return
-        delim = ed_delim.text()
-        if delim in ("", "—", "\\t", "tab", "TAB"):
+        delim = str(ed_delim.text() or "")
+        if delim.strip().lower() in ("", "tab", "\\t", "—"):
             delim = "\t"
+        elif delim.strip().lower() in ("space", "空格"):
+            delim = " "
         rows = _mh_upd_parse(txt, delim, ck.isChecked(), names)
         _fill(rows)
         lb_prog.setText("0/%d" % len(rows))
@@ -16199,27 +16235,25 @@ def _mh_upd_dialog(parent, api, panel):
     def _add_row():
         i = tb.rowCount()
         tb.insertRow(i)
-        it0 = QTableWidgetItem(str(i + 1))
+        it0 = _mk(i + 1)
         it0.setFlags(Qt.ItemIsEnabled)
         tb.setItem(i, 0, it0)
         for j in range(1, len(names) + 1):
-            tb.setItem(i, j, QTableWidgetItem(""))
+            tb.setItem(i, j, _mk(""))
+        _mk_del_btn(i)
 
     def _del_rows():
         sel = sorted({ix.row() for ix in tb.selectedIndexes()}, reverse=True)
         for r in sel:
             tb.removeRow(r)
-        for i in range(tb.rowCount()):
-            it = tb.item(i, 0)
-            if it is None:
-                it = QTableWidgetItem("")
-                tb.setItem(i, 0, it)
-            it.setText(str(i + 1))
+        _renum()
 
     def _submit():
-        rows = _rows_from_table()
+        all_rows = _rows_from_table()
+        rows = [r for r in all_rows if str(r.get("设备名", "") or "").strip()]
+        skipped = len(all_rows) - len(rows)
         if not rows:
-            lb_prog.setText("没有可提交的行")
+            lb_prog.setText("没有可提交的行（设备名不能为空）")
             return
         b_ok.setEnabled(False)
         total = len(rows)
@@ -16238,7 +16272,9 @@ def _mh_upd_dialog(parent, api, panel):
                 from PySide6.QtCore import QTimer as _QT
                 def _done():
                     b_ok.setEnabled(True)
-                    lb_prog.setText("更新 %d · 新增 %d · 失败 %d（共 %d）" % (upd, add, fail, total))
+                    tail = ("（跳过空设备名 %d 行）" % skipped) if skipped else ""
+                    lb_prog.setText("更新 %d · 新增 %d · 失败 %d（共 %d）%s"
+                                    % (upd, add, fail, total, tail))
                     try:
                         if hasattr(panel, "stat"):
                             panel.stat.setText("数据上传 · 更新 %d · 新增 %d · 失败 %d" % (upd, add, fail))
@@ -16320,10 +16356,10 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 9:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 10:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 9
+    RP._mh_bindup_ver = 10
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
