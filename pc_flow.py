@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui6"
+FLOW_VER = "2026-12-26ui7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16867,11 +16867,49 @@ def _mh_inv_ask(w, action, btn=None):
     _mh_inv_run(w, action, btn)
 
 
+def _mh_fore_wps():
+    """前台窗口是不是 WPS：不是就完全不去碰它，免得大屏跟着卡"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        hw = u32.GetForegroundWindow()
+        if not hw:
+            return False
+        pid = wintypes.DWORD()
+        u32.GetWindowThreadProcessId(hw, ctypes.byref(pid))
+        h = k32.OpenProcess(0x1000, False, pid.value)
+        if not h:
+            return False
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(1024)
+            if not k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return False
+            n = buf.value.lower()
+            return ("wps" in n) or ("\\et.exe" in n) or ("\\wpp.exe" in n)
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return True
+
+
 def _mh_inv_watch_loop():
     import sys as _s
     import time as _tm3
     ut = _s.modules.get("ui_tweak")
     while _MH_INV_CFG.get("watch"):
+        if not _mh_fore_wps():
+            try:
+                cdp0 = _MH_INV_CFG.get("cdp")
+                if cdp0 is not None:
+                    _MH_INV_CFG["cdp"] = None
+                    cdp0.close()
+            except Exception:
+                _MH_INV_CFG["cdp"] = None
+            _tm3.sleep(5.0)
+            continue
         cdp = _MH_INV_CFG.get("cdp")
         try:
             if cdp is None:
@@ -16904,7 +16942,7 @@ def _mh_inv_watch_loop():
             except Exception:
                 pass
             _MH_INV_CFG["cdp"] = None
-        _tm3.sleep(2.0)
+        _tm3.sleep(5.0)
 
 
 def _mh_inv_pump():
