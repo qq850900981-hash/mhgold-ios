@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui16"
+FLOW_VER = "2026-12-26ui17"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17147,10 +17147,22 @@ def _mh_total_js_patch():
             "try{k.Value2=want;wrote=true}catch(e){};"
             "try{var bk=String((await k.Value)||'');if(bk.trim()!==want)wrote=false}catch(e){}}")
     _old2 = "const k=await s.Range('K1');"
+    # 盒子无效：顺手把 J 列缺失的「异常原因」补上（新搬进来的行常是空/错列放时间）
+    _heal = ("if(P.indexOf('\u76d2\u5b50\u65e0\u6548')>=0){try{"
+             "var _iv=await (await s.Range('A1:J40')).Value;var _fx=0;"
+             "for(var _r=0;_r<(_iv||[]).length&&_fx<4;_r++){var _rw=_iv[_r]||[];var _an=false;"
+             "for(var _c=0;_c<9;_c++){if(String((_rw||[])[_c]==null?'':_rw[_c]).trim()){_an=true;break}}"
+             "if(!_an)continue;"
+             "var _jv=String((_rw||[])[9]==null?'':_rw[9]).trim();"
+             "if(_jv.indexOf('\u5f02\u5e38\u539f\u56e0')>=0)continue;"
+             "try{var _jc=await s.Range('J'+(1+_r));"
+             "await (_jc.Value=[['\u5f02\u5e38\u539f\u56e0\uff1a\u5b89\u5168\u9a8c\u8bc1']]);"
+             "try{await (_jc.Font.Color=255)}catch(_e2){}_fx++;}catch(_e3){}}}catch(_e4){}};")
     _new2 = ("if(P.indexOf('\u76d2\u5b50\u65e0\u6548')>=0){try{var _nr=await s.Range('N1:N4');"
              "_nr.Interior.Pattern=-4142;_nr.Borders.LineStyle=0;"
              "await (await s.Range('N3')).ClearContents();"
              "await (await s.Range('N1')).ClearContents();}catch(_e){}};"
+             + _heal +
              "const k=await s.Range('K1');")
 
     def _js(idxs, prefixes, max_row=400):
