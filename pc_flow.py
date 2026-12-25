@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26inv1"
+FLOW_VER = "2026-12-26ui2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16049,7 +16049,7 @@ def _mh_upd_dialog(parent, api, panel):
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
                                    QLineEdit, QCheckBox, QProgressBar, QTableWidget,
                                    QTableWidgetItem, QFileDialog, QHeaderView,
-                                   QPlainTextEdit, QAbstractItemView)
+                                   QPlainTextEdit, QAbstractItemView, QFrame)
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor
     import threading as _th
@@ -16059,31 +16059,104 @@ def _mh_upd_dialog(parent, api, panel):
 
     dlg = QDialog(parent)
     dlg.setWindowTitle("数据上传")
+    dlg.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+    try:
+        dlg.setAttribute(Qt.WA_TranslucentBackground, True)
+    except Exception:
+        pass
     dlg.resize(1120, 660)
-    dlg.setStyleSheet("""
-        QDialog{background:#22252b;}
-        QLabel{color:#e6edf3;font-size:12.5px;}
-        QPushButton{height:30px;border:0;border-radius:6px;background:#409eff;color:#fff;
+    # 无边框圆角卡片，跟主程序同一套深色 UI
+    _outer = QVBoxLayout(dlg)
+    _outer.setContentsMargins(0, 0, 0, 0)
+
+    class _Card(QFrame):
+        def __init__(self, owner=None):
+            super().__init__()
+            self._owner = owner
+            self._press = None
+
+        def mousePressEvent(self, e):
+            try:
+                if e.button() == Qt.LeftButton:
+                    self._press = (e.globalPosition().toPoint()
+                                   - self._owner.frameGeometry().topLeft())
+            except Exception:
+                pass
+            super().mousePressEvent(e)
+
+        def mouseMoveEvent(self, e):
+            try:
+                if self._press is not None and (e.buttons() & Qt.LeftButton):
+                    self._owner.move(e.globalPosition().toPoint() - self._press)
+                    return
+            except Exception:
+                pass
+            super().mouseMoveEvent(e)
+
+        def mouseReleaseEvent(self, e):
+            self._press = None
+            super().mouseReleaseEvent(e)
+
+    card = _Card(dlg)
+    card.setObjectName("mhcard")
+    _outer.addWidget(card)
+    card.setStyleSheet("""
+        QFrame#mhcard{background:#171a20;border:1px solid #2f353d;border-radius:14px;}
+        QLabel{color:#e6edf3;font-size:12.5px;background:transparent;}
+        QLabel#mhtitle{color:#f2f6fb;font-size:14px;font-weight:800;}
+        QPushButton{height:30px;border:0;border-radius:8px;background:#1a73e8;color:#fff;
             font-size:12.5px;padding:0 14px;}
-        QPushButton:hover{background:#66b1ff;}
-        QPushButton#go{background:#e51c23;}
-        QPushButton#go:hover{background:#f44336;}
-        QLineEdit{border:1px solid #3a3f47;border-radius:6px;padding:4px 6px;
-            color:#e6edf3;background:#1c1f24;font-size:12.5px;}
-        QCheckBox{color:#e6edf3;font-size:12.5px;}
-        QTableWidget{background:#1c1f24;color:#e6edf3;gridline-color:#2c3138;
-            border:1px solid #3a3f47;border-radius:6px;font-size:12px;}
-        QHeaderView::section{background:#2a2f36;color:#c9d1d9;border:0;padding:5px;
+        QPushButton:hover{background:#2f86f6;}
+        QPushButton#go{background:#e5484d;}
+        QPushButton#go:hover{background:#f05b60;}
+        QPushButton#mhx{background:transparent;color:#9aa4b2;font-size:14px;
+            border-radius:8px;padding:0;}
+        QPushButton#mhx:hover{background:#2a2f36;color:#ffffff;}
+        QLineEdit{border:1px solid #2f353d;border-radius:8px;padding:4px 8px;
+            color:#e6edf3;background:#12151a;font-size:12.5px;
+            selection-background-color:#1a73e8;}
+        QCheckBox{color:#c9d1d9;font-size:12.5px;background:transparent;}
+        QTableWidget{background:#12151a;alternate-background-color:#171a20;color:#e6edf3;
+            gridline-color:#2a2f36;border:1px solid #2f353d;border-radius:10px;
             font-size:12px;}
-        QProgressBar{height:12px;border:0;border-radius:6px;background:#2a2f36;
-            color:#e6edf3;text-align:center;font-size:10px;}
-        QProgressBar::chunk{background:#409eff;border-radius:6px;}
-        QPlainTextEdit{border:1px solid #3a3f47;border-radius:6px;background:#1c1f24;
-            color:#e6edf3;font-size:12.5px;}
+        QTableWidget::item{border-bottom:1px solid #232931;padding:2px 4px;}
+        QTableWidget::item:selected{background:#1a3a63;color:#ffffff;}
+        QTableCornerButton::section{background:#1f242c;border:0;}
+        QHeaderView{background:#1f242c;border:0;}
+        QHeaderView::section{background:#1f242c;color:#b8c2cf;border:0;
+            border-right:1px solid #2a2f36;border-bottom:1px solid #2a2f36;
+            padding:6px 4px;font-size:12px;font-weight:700;}
+        QProgressBar{height:12px;border:1px solid #2a2f36;border-radius:7px;
+            background:#12151a;color:#e6edf3;text-align:center;font-size:10px;}
+        QProgressBar::chunk{background:#1a73e8;border-radius:6px;}
+        QPlainTextEdit{border:1px solid #2f353d;border-radius:10px;background:#12151a;
+            color:#e6edf3;font-size:12.5px;padding:6px;}
+        QScrollBar:vertical{background:transparent;width:10px;margin:2px;}
+        QScrollBar::handle:vertical{background:#39414c;border-radius:5px;min-height:26px;}
+        QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}
+        QScrollBar:add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}
+        QScrollBar:horizontal{background:transparent;height:10px;margin:2px;}
+        QScrollBar::handle:horizontal{background:#39414c;border-radius:5px;min-width:26px;}
+        QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}
     """)
-    v = QVBoxLayout(dlg)
-    v.setContentsMargins(14, 12, 14, 12)
+    v = QVBoxLayout(card)
+    v.setContentsMargins(16, 12, 16, 14)
     v.setSpacing(10)
+
+    _tb = QHBoxLayout()
+    _tb.setSpacing(8)
+    _lb_t = QLabel("数据上传")
+    _lb_t.setObjectName("mhtitle")
+    _b_x = QPushButton("✕")
+    _b_x.setObjectName("mhx")
+    _b_x.setFixedSize(28, 26)
+    _b_x.setCursor(Qt.PointingHandCursor)
+    _b_x.setToolTip("关闭")
+    _b_x.clicked.connect(dlg.reject)
+    _tb.addWidget(_lb_t)
+    _tb.addStretch()
+    _tb.addWidget(_b_x)
+    v.addLayout(_tb)
 
     bar = QHBoxLayout()
     bar.setSpacing(8)
@@ -16319,6 +16392,13 @@ def _mh_upd_dialog(parent, api, panel):
     b_add.clicked.connect(_add_row)
     b_del.clicked.connect(_del_rows)
     b_ok.clicked.connect(_submit)
+    # 无边框卡片：开在父窗口中间
+    try:
+        if parent is not None:
+            pg = parent.window().frameGeometry()
+            dlg.move(pg.center().x() - 560, max(pg.top() + 40, pg.center().y() - 330))
+    except Exception:
+        pass
     return dlg
 
 
