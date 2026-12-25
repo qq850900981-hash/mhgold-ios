@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui19"
+FLOW_VER = "2026-12-26ui20"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -15940,8 +15940,18 @@ def _mh_upd_payload(api, row):
     data = {}
     for name, val in (row or {}).items():
         vt = types.get(name, "字符串")
+        _v = val
+        # 换号数据被粘成一行（历史=A=1=区=N · 历史=B=1=区=N）时自动拆回多行，别把多条挤在一格里
+        try:
+            if name == "换号数据" and isinstance(_v, str) and "\n" not in _v and " · " in _v:
+                _ps = [p.strip() for p in _v.split(" · ") if p.strip()]
+                if len(_ps) >= 2 and all(p.startswith("历史=") for p in _ps):
+                    _v = "\n".join(_ps)
+                    _log("upd bind lines split n=%d" % len(_ps))
+        except Exception:
+            pass
         data[name] = {"bgcolor": "", "textcolor": "",
-                      "value": _mh_upd_cast(vt, val), "valueType": vt}
+                      "value": _mh_upd_cast(vt, _v), "valueType": vt}
     try:
         import datetime as _dt
         if "更新时间" not in data:
