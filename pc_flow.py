@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui21"
+FLOW_VER = "2026-12-26ui22"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1537,13 +1537,39 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             _st("清理账号：后台换号数据共 %d 个账号（保留这些）" % len(targets))
         else:
             _st("清理账号：后台换号数据共 %d 个账号" % len(targets))
-        # 真正可删的名单：只删 WPS「盒子库存（已用）」「盒子无效」里确实已经用过的账号。
-        # 换号数据之外的未知账号（可能还没用、只是没同步进换号数据）一律留着，绝不误删。
-        kill = _clean_used_emails()
-        if not kill:
-            _st("清理跳过：没读到已用/无效清单，一个账号都不删")
-            return True
-        _st("清理账号：可删（已用/无效）%d 个，其余账号全部保留" % len(kill))
+        # 清理规则（用户定稿）：只对比本机后台「换号数据」——在里面的一律保留，不在的全部删掉。
+        # 不再读 WPS「已用/无效」表：那条规则会把本机换号数据里的号也当多余删掉，且 CDP 读表会拖慢投屏。
+        kill = set()
+        _st("清理账号：只按本机换号数据清理（保留 %d 个，其余删除）" % len(targets))
+
+        def _lev(a, b):
+            if a == b:
+                return 0
+            la, lb = len(a), len(b)
+            if not la:
+                return lb
+            if not lb:
+                return la
+            prev = list(range(lb + 1))
+            for i in range(1, la + 1):
+                cur = [i] + [0] * lb
+                ca = a[i - 1]
+                for j in range(1, lb + 1):
+                    cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != b[j - 1]))
+                prev = cur
+            return prev[lb]
+
+        def _in_tg(x):
+            """是不是本机换号数据里的账号。读不出来/太模糊一律当成「在」，宁可留着绝不误删。"""
+            s = str(x or "").strip().lower()
+            if not s or "@" not in s:
+                return True
+            if s in targets:
+                return True
+            for t in targets:
+                if t and abs(len(t) - len(s)) <= 2 and _lev(s, t) <= 2:
+                    return True
+            return False
         # 90 秒太长：机器停在「标题页↔用户中心」来回时，界面一直闪但进不了账号列表，
         # 看起来就是卡死。25 秒进不去就按「清理执行不了」跳过，继续登录。
         q = _clean_nav_to_list(w, stop_fn=stop_fn, status_fn=status_fn, timeout=25.0)
@@ -1648,10 +1674,8 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     break
             if hit is None:
                 return False
-            if hit[0] not in kill:
-                return False
-            # 本机后台「换号数据」里的账号一律不删（哪怕它在已用/无效表里出现过也别动）
-            if str(hit[0]).strip().lower() in targets:
+            # 清理规则：只对比本机后台「换号数据」，在里面的不删
+            if _in_tg(hit[0]):
                 _st("清理：%s 在本机换号数据里，跳过不删" % hit[0])
                 return False
             mins = _ocr_find_delete_minus_all(qc)
@@ -1703,8 +1727,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             return qq, it, _clean_entries_w(it)
 
         def _extras_of(entries):
-            ex = [e for e in entries if (e[0] in kill)
-                  and (str(e[0]).strip().lower() not in targets)
+            ex = [e for e in entries if (not _in_tg(e[0]))
                   and float(e[3] if len(e) > 3 else 0) >= 0.72
                   and 0.12 <= float(e[2]) <= 0.97
                   and int(fails.get(e[0], 0)) < 2]
