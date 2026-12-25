@@ -16427,18 +16427,33 @@ def _mh_bindup_install():
     gp = _s.modules.get("gold_panel")
     if gp is None:
         return
+    ut = _s.modules.get("ui_tweak")
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 14
+    RP._mh_bindup_ver = 15
+    if not getattr(RP, "_mh_bindup_init_ok", False):
+        try:
+            _orig_init = RP.__init__
+
+            def _init(self, *a, **kw):
+                _orig_init(self, *a, **kw)
+                _mh_bindup_bindw(self)
+
+            RP.__init__ = _init
+            RP._mh_bindup_init_ok = True
+            _log("bindup init wrapped")
+        except Exception as e:
+            _log("bindup init wrap err %r" % (e,))
     try:
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import QTimer
         for w in QApplication.instance().allWidgets():
             if type(w).__name__ == "RecvPanel":
                 _mh_bindup_bindw(w)
-        t = globals().get("_MH_BINDUP_TIMER")
+        holder = ut if ut is not None else gp
+        t = getattr(holder, "_MH_BINDUP_TIMER", None)
         if t is None or not t.isActive():
             def _tick():
                 try:
@@ -16448,10 +16463,10 @@ def _mh_bindup_install():
                 except Exception:
                     pass
             t = QTimer()
-            t.setInterval(2000)
+            t.setInterval(1500)
             t.timeout.connect(_tick)
             t.start()
-            globals()["_MH_BINDUP_TIMER"] = t
+            holder._MH_BINDUP_TIMER = t
     except Exception as e:
         _log("bindup timer err %r" % (e,))
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
