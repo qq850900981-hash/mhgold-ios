@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup14"
+FLOW_VER = "2026-12-26boxmv1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4071,7 +4071,7 @@ def _wps_note_invalid_reason(cdp, email, reason):
               "const tt=String(row[c]||'').trim().toLowerCase();"
               "if(tt&&tt.indexOf(em)>=0){hit=r+1;break;}}if(hit)break;}"
               "if(!hit)return 'norow';"
-              "let tcol='K';"
+              "let tcol='L';"
               "try{const k1=String((await (await s.Range('K1')).Value)||'');"
               "if(k1.indexOf('数据总量')>=0)tcol='L';}catch(e){}"
               "try{const j1=await s.Range('J1');"
@@ -16461,3 +16461,59 @@ try:
     _mh_bindup_install()
 except Exception as _e_bu:
     _log("bindup install err %r" % (_e_bu,))
+
+
+# ==================== 数据总量框右移（M1:Q2） ====================
+
+_MH_BOXMV = {"ok": False}
+
+
+def _mh_boxmv_js(idxs, prefixes, max_row=400):
+    """同 _wps_total_js，但总量框写 M1:Q2；顺手清掉 K1:O2 的旧框（否则挡住 K 列数据）。"""
+    import json as _json
+    return ("""(async()=>{const PS=%s;const MAXR=%d;const IDXS=%s;"""
+            """const wb=await WPSOpenApi.Application.ActiveWorkbook;const sh=await wb.Worksheets;"""
+            """let cnt=-1;const out=[];"""
+            """for(let pi=0;pi<PS.length;pi++){const P=PS[pi];let idx=IDXS[pi]||0;let nm='';"""
+            """if(idx>0){try{nm=String(await (await sh.Item(idx)).Name)}catch(e){idx=0}}"""
+            """if(!idx||nm.indexOf(P)<0){if(cnt<0)cnt=await sh.Count;idx=0;"""
+            """for(let i=1;i<=cnt;i++){try{const t=String(await (await sh.Item(i)).Name);"""
+            """if(t.indexOf(P)>=0){idx=i;nm=t;break}}catch(e){}}}"""
+            """if(!idx){out.push({p:P,idx:0,err:'nosheet'});continue}"""
+            """const s=await sh.Item(idx);"""
+            """const v=await (await s.Range('A1:I'+MAXR)).Value;let n=0;"""
+            """for(const r of (v||[])){let any=false;for(let j=0;j<9;j++){const c=(r||[])[j];"""
+            """if(String(c==null?'':c).trim()!==''){any=true;break}}if(any)n++}"""
+            """try{const ov=String((await (await s.Range('K1')).Value)||'');"""
+            """if(ov.indexOf('数据总量')>=0){try{await (await s.Range('K1:O2')).UnMerge()}catch(e){}"""
+            """try{await (await s.Range('K1')).Formula=''}catch(e){}}}catch(e){}"""
+            """const k=await s.Range('M1');const cur=String((await k.Value)||'');"""
+            """const want='数据总量：'+n+'条';let wrote=false,setup=false;"""
+            """if(cur.indexOf('数据总量')<0){try{const box=await s.Range('M1:Q2');"""
+            """try{await box.Merge()}catch(e){}"""
+            """const c=await s.Range('M1');"""
+            """try{await (c.Font.Color=255);await (c.Font.Bold=true);await (c.Font.Size=14);"""
+            """await (c.HorizontalAlignment=-4108)}catch(e){}setup=true}catch(e){}}"""
+            """if(cur.trim()!==want){try{k.Formula=want;wrote=true}catch(e){}}"""
+            """out.push({p:P,idx:idx,name:nm,n:n,cur:cur,want:want,wrote:wrote,setup:setup})}"""
+            """return JSON.stringify(out)})()""") % (
+        _json.dumps(list(prefixes)), int(max_row), _json.dumps(list(idxs)))
+
+
+def _mh_boxmv_install():
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None:
+        return
+    try:
+        ut._wps_total_js = _mh_boxmv_js
+        _MH_BOXMV["ok"] = True
+        _log("total box -> M1:Q2 armed ver=%s" % FLOW_VER)
+    except Exception as e:
+        _log("total box move err %r" % (e,))
+
+
+try:
+    _mh_boxmv_install()
+except Exception as _e_bm:
+    _log("boxmv install err %r" % (_e_bm,))
