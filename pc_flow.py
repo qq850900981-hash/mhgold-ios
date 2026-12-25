@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26boxmv5"
+FLOW_VER = "2026-12-26boxmv6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -3796,16 +3796,19 @@ def _wps_purge_blank(cdp, sheet_prefix):
     只删「最后一个数据行之前」的空行，表尾大片空白不动。返回删除行数。"""
     try:
         import json as _json
+        if "无效" in str(sheet_prefix):
+            return "skip invalid"
         js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
               "const sh=await wb.Worksheets;const cnt=await sh.Count;let s=null;"
               "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const np=await it.Name;const nm=String(np);"
               "if(nm.indexOf(" + _json.dumps(str(sheet_prefix)) + ")>=0){s=it;break;}}"
               "if(!s)return 'nosheet';"
-              "const v=await (await s.Range('A1:I500')).Value;let last=0;const blank=[];"
+              "const v=await (await s.Range('A1:L500')).Value;let last=0;const blank=[];"
               "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
-              "for(let c=0;c<9;c++){const t=row[c];if(String(t==null?'':t).trim()!==''){any=true;break}}"
+              "for(let c=0;c<12;c++){const t=row[c];if(String(t==null?'':t).trim()!==''){any=true;break}}"
               "if(any)last=r+1;else blank.push(r+1);}"
               "const inB=blank.filter(function(r){return r<last});"
+              "if(inB.length>8)return 'tooMany '+inB.length;"
               "let del=0;"
               "for(let k=inB.length-1;k>=0;k--){const r=inB[k];"
               "try{const rg=await s.Range('A'+r+':L'+r);await rg.Delete(-4162);del++;}catch(e){}}"
