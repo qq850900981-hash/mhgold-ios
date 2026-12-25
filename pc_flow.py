@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup12"
+FLOW_VER = "2026-12-25bindup13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16322,17 +16322,12 @@ def _mh_upd_dialog(parent, api, panel):
 def _mh_bind_upload(self):
     """「数据上传」：照后台那套（选文件/粘贴 → 分割 → 预览 → 提交，逐台更新或新增）。"""
     try:
-        if getattr(self, "page", 0) != 2:
-            self.stat.setText("这条在绑定数据页使用")
-            try:
-                from PySide6.QtCore import QTimer as _QT
-                _QT.singleShot(2500, self.update_cards)
-            except Exception:
-                pass
-            return
         api = _mh_upd_api(self)
         if api is None or not str(getattr(api, "token", "") or "").strip():
-            self.stat.setText("后台没登录上（检查 gold.json 账号/安全码）")
+            try:
+                self.stat.setText("后台没登录上（检查 gold.json 账号/安全码）")
+            except Exception:
+                pass
             return
         dlg = _mh_upd_dialog(self, api, self)
         dlg.exec()
@@ -16368,6 +16363,25 @@ def _mh_bindup_refresh(panel):
         _log("bindup refresh err %r" % (e,))
 
 
+def _mh_bindup_bindw(w):
+    """把面板上的「数据上传」按钮重新连到新流程（旧按钮在初始化时连的是旧方法）。"""
+    try:
+        if getattr(w, "_mh_bindup_ok", False):
+            return
+        b = getattr(w, "btn_bind_up", None)
+        if b is None:
+            return
+        try:
+            b.clicked.disconnect()
+        except Exception:
+            pass
+        b.clicked.connect(lambda _=False, ww=w: _mh_bind_upload(ww))
+        w._mh_bindup_ok = True
+        _log("bindup btn rebound %r" % (id(w),))
+    except Exception as e:
+        _log("bindup bind err %r" % (e,))
+
+
 def _mh_bindup_install():
     import sys as _s
     gp = _s.modules.get("gold_panel")
@@ -16376,10 +16390,30 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 11:
-        return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 11
+    RP._mh_bindup_ver = 12
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QTimer
+        for w in QApplication.instance().allWidgets():
+            if type(w).__name__ == "RecvPanel":
+                _mh_bindup_bindw(w)
+        t = globals().get("_MH_BINDUP_TIMER")
+        if t is None or not t.isActive():
+            def _tick():
+                try:
+                    for w in QApplication.instance().allWidgets():
+                        if type(w).__name__ == "RecvPanel":
+                            _mh_bindup_bindw(w)
+                except Exception:
+                    pass
+            t = QTimer()
+            t.setInterval(2000)
+            t.timeout.connect(_tick)
+            t.start()
+            globals()["_MH_BINDUP_TIMER"] = t
+    except Exception as e:
+        _log("bindup timer err %r" % (e,))
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
