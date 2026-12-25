@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui10"
+FLOW_VER = "2026-12-26ui11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5907,13 +5907,10 @@ def _mh_doubao_btn_install():
 
 try:
     _mh_doubao_btn_install()
-    _T6 = globals().get("_T")
-    _tm6 = _T6.get("timer") if isinstance(_T6, dict) else None
-    if _tm6 is not None:
-        try:
-            _tm6.timeout.connect(_mh_doubao_btn_install)
-        except Exception:
-            pass
+    # 注意：这里绝对不能再把 _mh_doubao_btn_install 挂到面板每 1 秒的刷新定时器上。
+    # 每次热载都会重新执行本段，connect 会一次次叠加（曾经叠到 6 个），
+    # 结果就是每秒重建好几个按钮、主线程布局反复重算，投屏直接卡成每两秒一顿。
+    # 按钮只靠 RecvPanel 的 pull/showEvent 钩子装一次即可。
 except Exception as _e_db6:
     _log("doubao btn install err %r" % (_e_db6,))
 
