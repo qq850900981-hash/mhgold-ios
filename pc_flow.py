@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui14"
+FLOW_VER = "2026-12-26ui15"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16259,20 +16259,22 @@ def _mh_upd_dialog(parent, api, panel):
     b_del = QPushButton("删除选中行")
     bar2.addWidget(b_add)
     bar2.addWidget(b_del)
-    lb_start = QLabel("起始编号:")
+    lb_start = QLabel("起始序号:")
     lb_start.setStyleSheet("color:#d5dbe3;background:transparent;")
-    ed_start = QLineEdit("")
+    ed_start = QLineEdit("1")
     ed_start.setFixedWidth(74)
     ed_start.setFixedHeight(28)
-    ed_start.setPlaceholderText("如 141")
+    ed_start.setPlaceholderText("1")
     ed_start.setStyleSheet("QLineEdit{border:1px solid #3a3f47;border-radius:6px;"
                            "background:#1c1f24;color:#e6edf3;padding:3px 6px;font-size:12.5px;"
-                           "selection-background-color:#409eff;}")
-    ed_start.setToolTip("填起始编号，下面按行顺序依次填 141、142、143…")
-    b_num = QPushButton("按顺序填设备名")
+                           "text-align:center;selection-background-color:#409eff;}")
+    ed_start.setToolTip("起始序号：下面按行顺序依次填 1、2、3…")
+    b_num = QPushButton("连续填入")
+    b_clear = QPushButton("清空全部")
     bar2.addWidget(lb_start)
     bar2.addWidget(ed_start)
     bar2.addWidget(b_num)
+    bar2.addWidget(b_clear)
     bar2.addStretch()
     v.addLayout(bar2)
 
@@ -16439,6 +16441,17 @@ def _mh_upd_dialog(parent, api, panel):
             it.setText(str(base + i))
         lb_prog.setText("已填设备名 %d ~ %d（共 %d 行）" % (base, base + n - 1, n))
 
+    def _clear_all():
+        try:
+            tb.setRowCount(0)
+        except Exception:
+            pass
+        try:
+            box.setPlainText("")
+        except Exception:
+            pass
+        lb_prog.setText("0/0")
+
     from PySide6.QtCore import Qt, QTimer
     res = {"done": 0, "total": 0, "fin": None, "skip": 0}
 
@@ -16507,6 +16520,7 @@ def _mh_upd_dialog(parent, api, panel):
     b_add.clicked.connect(_add_row)
     b_del.clicked.connect(_del_rows)
     b_num.clicked.connect(_fill_by_num)
+    b_clear.clicked.connect(_clear_all)
     b_ok.clicked.connect(_submit)
     # 无边框卡片：开在父窗口中间
     try:
