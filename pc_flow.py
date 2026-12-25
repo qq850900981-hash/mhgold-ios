@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui9"
+FLOW_VER = "2026-12-26ui10"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5823,6 +5823,22 @@ def _mh_doubao_btn_install():
     if _w6 is None:
         return
     _b6 = _MH_DB_ST.get("btn")
+    # 把历史上泄漏出来的重复按钮收掉，只留一个
+    try:
+        _cands6 = [_x8 for _x8 in _w6.findChildren(_QPB6)
+                   if _x8.objectName() == "mhDoubaoBtn"]
+        if _cands6:
+            if _b6 is None or _b6 not in _cands6:
+                _b6 = _cands6[0]
+            for _d8 in _cands6:
+                if _d8 is not _b6:
+                    try:
+                        _d8.hide()
+                        _d8.deleteLater()
+                    except Exception:
+                        pass
+    except Exception:
+        pass
     if _b6 is None:
         # 热载会把模块全局重置，旧按钮还在窗口上：先按 objectName 认回来，避免叠两个
         try:
@@ -5833,11 +5849,12 @@ def _mh_doubao_btn_install():
         except Exception:
             pass
     if _b6 is not None:
+        # 只做幂等处理：面板被隐藏/最小化时 isVisible() 为 False，这时绝不能删掉重建，
+        # 否则这个函数被定时器每几秒调一次就成了「每几秒新建一个按钮」，主线程布局重算会把投屏卡住。
         try:
-            if _b6.parent() is not _w6 or not _b6.isVisible():
-                _b6.hide()
-                _b6.deleteLater()
-                _b6 = None
+            if _b6.parent() is not _w6:
+                _b6.setParent(_w6)
+                _b6.show()
         except Exception:
             _b6 = None
     if _b6 is None:
