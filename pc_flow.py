@@ -16422,35 +16422,48 @@ def _mh_bindup_bindw(w):
         _log("bindup bind err %r" % (e,))
 
 
+def _mh_bindup_wrap_init(cls):
+    try:
+        if getattr(cls, "_mh_bindup_init_ok", False):
+            return
+        _orig_init = cls.__init__
+
+        def _init(self, *a, **kw):
+            _orig_init(self, *a, **kw)
+            _mh_bindup_bindw(self)
+
+        cls.__init__ = _init
+        cls._mh_bindup_init_ok = True
+        _log("bindup init wrapped %s" % getattr(cls, "__name__", "?"))
+    except Exception as e:
+        _log("bindup init wrap err %r" % (e,))
+
+
 def _mh_bindup_install():
     import sys as _s
     gp = _s.modules.get("gold_panel")
     if gp is None:
         return
     ut = _s.modules.get("ui_tweak")
-    RP = getattr(gp, "RecvPanel", None)
-    if RP is None:
-        return
-    RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 15
-    if not getattr(RP, "_mh_bindup_init_ok", False):
+    hit = []
+    for nm, obj in list(vars(gp).items()):
+        if isinstance(obj, type) and hasattr(obj, "bind_upload"):
+            try:
+                obj.bind_upload = _mh_bind_upload
+                obj._mh_bindup_ver = 16
+                hit.append(nm)
+            except Exception:
+                pass
+    for nm in hit:
         try:
-            _orig_init = RP.__init__
-
-            def _init(self, *a, **kw):
-                _orig_init(self, *a, **kw)
-                _mh_bindup_bindw(self)
-
-            RP.__init__ = _init
-            RP._mh_bindup_init_ok = True
-            _log("bindup init wrapped")
-        except Exception as e:
-            _log("bindup init wrap err %r" % (e,))
+            _mh_bindup_wrap_init(getattr(gp, nm))
+        except Exception:
+            pass
     try:
         from PySide6.QtWidgets import QApplication
         from PySide6.QtCore import QTimer
         for w in QApplication.instance().allWidgets():
-            if type(w).__name__ == "RecvPanel":
+            if hasattr(w, "btn_bind_up"):
                 _mh_bindup_bindw(w)
         holder = ut if ut is not None else gp
         t = getattr(holder, "_MH_BINDUP_TIMER", None)
@@ -16458,7 +16471,7 @@ def _mh_bindup_install():
             def _tick():
                 try:
                     for w in QApplication.instance().allWidgets():
-                        if type(w).__name__ == "RecvPanel":
+                        if hasattr(w, "btn_bind_up"):
                             _mh_bindup_bindw(w)
                 except Exception:
                     pass
@@ -16469,7 +16482,7 @@ def _mh_bindup_install():
             holder._MH_BINDUP_TIMER = t
     except Exception as e:
         _log("bindup timer err %r" % (e,))
-    _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
+    _log("bind upload patched (后台同款上传) ver=%s cls=%r" % (FLOW_VER, hit))
 
 
 try:
