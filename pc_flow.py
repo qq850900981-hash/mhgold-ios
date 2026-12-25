@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui15"
+FLOW_VER = "2026-12-26ui16"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17174,6 +17174,203 @@ def _mh_total_js_patch():
 
 try:
     _mh_total_js_patch()
+except Exception:
+    pass
+
+
+# ==================== 侧栏「无效」：只认屏幕上的这个账号，不认识就不动表 ====================
+def _mh_move_used_to_invalid(cdp, el):
+    """账号已经被搬到「盒子库存（已用）」后再点无效：从已用搬到无效，再删已用那一行。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    el = str(el or "").strip().lower()
+    if ut is None or not el:
+        return False, "无账号"
+    try:
+        if not ut._wps_open_sheet(cdp, "盒子库存"):
+            return False, "未找到「盒子库存（已用）」"
+        phys = list(ut._wps_read_region_rows(cdp, 400) or [])
+        hit = 0
+        for i, line in enumerate(phys):
+            for c in str(line).split("\t"):
+                if c.strip().lower() == el:
+                    hit = i + 1
+                    break
+            if hit:
+                break
+        if not hit:
+            return False, "全新、已用里都没有这个账号"
+        target = ut._wps_row_to_nine(phys[hit - 1])
+        if not ut._wps_open_sheet(cdp, "盒子无效"):
+            return False, "未找到「盒子无效」"
+        dst = list(ut._wps_read_region_rows(cdp, 400) or [])
+        next_row = len(dst) + 1
+        saved = None
+        try:
+            saved = ut._win_clip_get()
+        except Exception:
+            saved = None
+        try:
+            ut._win_clip_set(target)
+            ut._wps_select_range(cdp, "A%d" % next_row)
+            cdp.key("v", "KeyV", 86, 2)
+            _time.sleep(0.9)
+        finally:
+            try:
+                ut._win_clip_set(saved)
+            except Exception:
+                pass
+        back = [x for x in (ut._wps_read_region_rows(cdp, next_row + 2, max(1, next_row - 1)) or [])]
+        ok_back = any(ut._wps_norm_row(x) == ut._wps_norm_row(target) for x in back)
+        if not ok_back:
+            ok_back = any(el in str(x).lower() for x in back)
+        if not ok_back:
+            return False, "写入「盒子无效」失败"
+        if not ut._wps_open_sheet(cdp, "盒子库存"):
+            return False, "切回「盒子库存」失败"
+        try:
+            _wps_delete_row_at(cdp, hit, sheet_prefix="盒子库存")
+        except Exception as _e_dr:
+            _log("used del row err %r" % (_e_dr,))
+        try:
+            _wps_note_invalid_reason(cdp, el, "安全验证")
+        except Exception:
+            pass
+        _log("wps move used->invalid ok acct=%s row=%d" % (el, hit))
+        return True, ""
+    except Exception as e:
+        _log("wps move used->invalid err %r" % (e,))
+        return False, str(e)[:50]
+
+
+def _mh_move_sync_ex(acct, raw, dst, reason=None):
+    """移动一条：源表找不到时，invalid 再从「盒子库存（已用）」搬；绝不拿别的行顶替。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None:
+        return False, "WPS 模块未加载"
+    lk = None
+    cdp = None
+    try:
+        try:
+            lk = ut._wps_lock()
+        except Exception:
+            lk = None
+        if lk is not None:
+            lk.acquire()
+        cdp, err = ut._wps_connect()
+        if cdp is None:
+            return False, err or "未连接 WPS 表格"
+        if dst == "invalid":
+            ok, msg = _wps_move_to_sheet(cdp, raw, acct, "盒子无效", "盒子无效",
+                                        note=(reason or "安全验证"))
+            if ok:
+                return True, ""
+            el = str(acct or "").strip().lower()
+            if el:
+                ok2, msg2 = _mh_move_used_to_invalid(cdp, el)
+                if ok2:
+                    return True, ""
+                return False, msg2 or msg
+            return False, msg
+        return _wps_move_to_sheet(cdp, raw, acct, "盒子库存（已用", "盒子库存（已用）")
+    except Exception as e:
+        _log("wps move ex err %r" % (e,))
+        return False, str(e)[:60]
+    finally:
+        try:
+            if cdp is not None:
+                cdp.close()
+        except Exception:
+            pass
+        try:
+            if lk is not None:
+                lk.release()
+        except Exception:
+            pass
+
+
+def _mh_side_invalid_click(w, btn):
+    """「无效」：只处理画面上识别到的这个邮箱；识别不到就提示，绝不拿「盒子（全新）」第一条顶替。"""
+    import sys as _s
+    import threading as _th
+    ut = _s.modules.get("ui_tweak")
+
+    def _tip(s):
+        try:
+            if ut is not None:
+                ut._show_btn_tip(btn, s)
+        except Exception:
+            pass
+
+    if getattr(w, "_mh_wps_moving", False):
+        _tip("正在处理…")
+        return
+    acct = ""
+    try:
+        acct = str(_ocr_login_box_email(w) or "").strip().lower()
+    except Exception as _e1:
+        _log("side invalid ocr err %r" % (_e1,))
+    if not acct:
+        pend = getattr(w, "_mh_wps_pending", None)
+        if isinstance(pend, dict):
+            acct = str(pend.get("acct") or "").strip().lower()
+    if not acct:
+        _tip("没识别到邮箱，先把要标无效的账号显示在画面上")
+        _log("side invalid: no acct on screen, abort（不动表）")
+        return
+    try:
+        _nb = getattr(w, "_mh_no_bind_accts", None)
+        if not isinstance(_nb, set):
+            _nb = set()
+            w._mh_no_bind_accts = _nb
+        _nb.add(acct)
+    except Exception:
+        pass
+    try:
+        w._mh_wps_moving = True
+        w._mh_wps_move_result = None
+    except Exception:
+        pass
+    _tip("识别到 %s，移入盒子无效…" % acct)
+    _log("side invalid acct=%s" % acct)
+
+    def _worker():
+        ok, msg = _mh_move_sync_ex(acct, "", "invalid", reason="安全验证")
+        _log("side invalid done acct=%s ok=%s msg=%s" % (acct, ok, msg))
+        try:
+            w._mh_wps_move_result = {"ok": bool(ok), "msg": str(msg or ""),
+                                     "acct": acct, "dst": "invalid", "btn": btn}
+        except Exception:
+            pass
+
+    try:
+        _th.Thread(target=_worker, daemon=True).start()
+    except Exception as e:
+        _log("side invalid thread err %r" % (e,))
+        try:
+            w._mh_wps_moving = False
+        except Exception:
+            pass
+        _tip("操作失败")
+
+
+def _mh_inv_click_patch():
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None:
+        return
+    ut._wps_move_sync = _mh_move_sync_ex
+    ut._side_invalid_click = _mh_side_invalid_click
+    ut._mh_inv_click_patched = True
+    try:
+        _log("invalid click patched: screen-acct only + used->invalid")
+    except Exception:
+        pass
+
+
+try:
+    _mh_inv_click_patch()
 except Exception:
     pass
 
