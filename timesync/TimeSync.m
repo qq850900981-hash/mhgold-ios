@@ -918,7 +918,25 @@ static void ts_start_http_server(void)
         }
 
         if (epoch <= 0) {
-            [self setStatus:@"对时失败：没取到网络时间\n可在下方填写投屏电脑授时地址后重试" color:[UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0]];
+            // 时间没取到也照样把时区/24 小时制/语言/地区刷成中国，不用再去设置里手改
+            NSString *helper0 = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+            BOOL wasCN = tzIsChina();
+            NSString *tzOut = @"";
+            if (!wasCN) {
+                runRootSetTimezone(helper0, &tzOut);
+                usleep(300000);
+            }
+            BOOL tzNow = tzIsChina();
+            NSString *tzLine = wasCN ? @"时区：中国 ✓"
+                                     : (tzNow ? @"时区：已改为中国 ✓"
+                                              : @"时区：写入失败（仍是外区时区）");
+            NSMutableString *failMsg = [NSMutableString stringWithFormat:
+                @"对时失败：没取到网络时间\n%@\n可在下方填写投屏电脑授时地址后重试", tzLine];
+            if (!tzNow) {
+                NSString *clean0 = [tzOut stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (clean0.length > 0) [failMsg appendFormat:@"\n%@", clean0];
+            }
+            [self setStatus:failMsg color:[UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0]];
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.syncing = NO;
                 self.syncButton.enabled = YES;
