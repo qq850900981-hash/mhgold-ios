@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup9"
+FLOW_VER = "2026-12-25bindup10"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16048,6 +16048,7 @@ def _mh_upd_dialog(parent, api, panel):
                                    QTableWidgetItem, QFileDialog, QHeaderView,
                                    QPlainTextEdit, QAbstractItemView)
     from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
     import threading as _th
 
     fields = [f for f in _mh_upd_types(api) if f != "更新时间"]
@@ -16090,7 +16091,7 @@ def _mh_upd_dialog(parent, api, panel):
     bar.addWidget(b_input)
     bar.addWidget(ck)
     bar.addWidget(QLabel("分割符:"))
-    ed_delim = QLineEdit("\t")
+    ed_delim = QLineEdit("—")
     ed_delim.setFixedWidth(56)
     ed_delim.setStyleSheet("QLineEdit{border:1px solid #3a3f47;border-radius:6px;"
                            "background:#1c1f24;color:#e6edf3;padding:3px 6px;font-size:12.5px;"
@@ -16132,6 +16133,7 @@ def _mh_upd_dialog(parent, api, panel):
     tb = QTableWidget(0, len(cols))
     tb.setHorizontalHeaderLabels(cols)
     tb.verticalHeader().setVisible(False)
+    tb.verticalHeader().setDefaultSectionSize(30)
     tb.setSelectionBehavior(QAbstractItemView.SelectRows)
     tb.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
     try:
@@ -16188,7 +16190,7 @@ def _mh_upd_dialog(parent, api, panel):
             lb_prog.setText("没有数据：先选文件或粘贴")
             return
         delim = ed_delim.text()
-        if delim == "":
+        if delim in ("", "—", "\\t", "tab", "TAB"):
             delim = "\t"
         rows = _mh_upd_parse(txt, delim, ck.isChecked(), names)
         _fill(rows)
@@ -16318,10 +16320,10 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 8:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 9:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 8
+    RP._mh_bindup_ver = 9
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
