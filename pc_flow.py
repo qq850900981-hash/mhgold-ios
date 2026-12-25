@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup11"
+FLOW_VER = "2026-12-25bindup12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16248,6 +16248,9 @@ def _mh_upd_dialog(parent, api, panel):
             tb.removeRow(r)
         _renum()
 
+    from PySide6.QtCore import Qt, QTimer
+    res = {"done": 0, "total": 0, "fin": None, "skip": 0}
+
     def _submit():
         all_rows = _rows_from_table()
         rows = [r for r in all_rows if str(r.get("设备名", "") or "").strip()]
@@ -16256,39 +16259,56 @@ def _mh_upd_dialog(parent, api, panel):
             lb_prog.setText("没有可提交的行（设备名不能为空）")
             return
         b_ok.setEnabled(False)
-        total = len(rows)
+        res["done"] = 0
+        res["total"] = len(rows)
+        res["skip"] = skipped
+        res["fin"] = None
+        prog.setValue(0)
+        lb_prog.setText("0/%d" % len(rows))
 
         def _tick(done, tot):
-            try:
-                from PySide6.QtCore import QTimer as _QT
-                _QT.singleShot(0, lambda: (prog.setValue(int(done * 100 / max(1, tot))),
-                                           lb_prog.setText("%d/%d" % (done, tot))))
-            except Exception:
-                pass
+            res["done"] = done
+            res["total"] = tot
 
         def _job():
-            upd, add, fail = _mh_upd_apply(panel, rows, _tick)
             try:
-                from PySide6.QtCore import QTimer as _QT
-                def _done():
-                    b_ok.setEnabled(True)
-                    tail = ("（跳过空设备名 %d 行）" % skipped) if skipped else ""
-                    lb_prog.setText("更新 %d · 新增 %d · 失败 %d（共 %d）%s"
-                                    % (upd, add, fail, total, tail))
-                    try:
-                        if hasattr(panel, "stat"):
-                            panel.stat.setText("数据上传 · 更新 %d · 新增 %d · 失败 %d" % (upd, add, fail))
-                    except Exception:
-                        pass
-                    try:
-                        _mh_bindup_refresh(panel)
-                    except Exception:
-                        pass
-                _QT.singleShot(0, _done)
+                res["fin"] = _mh_upd_apply(panel, rows, _tick)
+            except Exception as e:
+                _log("upd submit err %r" % (e,))
+                res["fin"] = (-1, -1, -1)
+
+        _th.Thread(target=_job, daemon=True).start()
+
+    def _poll():
+        fin = res["fin"]
+        if fin is None:
+            prog.setValue(int(res["done"] * 100 / max(1, res["total"])))
+            lb_prog.setText("%d/%d" % (res["done"], res["total"]))
+            return
+        timer.stop()
+        upd, add, fail = fin
+        b_ok.setEnabled(True)
+        prog.setValue(100)
+        tail = ("（跳过空设备名 %d 行）" % res["skip"]) if res["skip"] else ""
+        if upd < 0:
+            lb_prog.setText("提交失败：后台没登录上或网络不通")
+        else:
+            lb_prog.setText("更新 %d · 新增 %d · 失败 %d（共 %d）%s"
+                            % (upd, add, fail, res["total"], tail))
+            try:
+                if hasattr(panel, "stat"):
+                    panel.stat.setText("数据上传 · 更新 %d · 新增 %d · 失败 %d" % (upd, add, fail))
+            except Exception:
+                pass
+            try:
+                _mh_bindup_refresh(panel)
             except Exception:
                 pass
 
-        _th.Thread(target=_job, daemon=True).start()
+    timer = QTimer(dlg)
+    timer.setInterval(200)
+    timer.timeout.connect(_poll)
+    timer.start()
 
     b_file.clicked.connect(_read_files)
     b_input.clicked.connect(lambda: box.setFocus())
@@ -16356,10 +16376,10 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 10:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 11:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 10
+    RP._mh_bindup_ver = 11
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
