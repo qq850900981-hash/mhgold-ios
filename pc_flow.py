@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui2"
+FLOW_VER = "2026-12-26ui3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16099,7 +16099,31 @@ def _mh_upd_dialog(parent, api, panel):
 
     card = _Card(dlg)
     card.setObjectName("mhcard")
+    try:
+        card.setAttribute(Qt.WA_StyledBackground, True)
+    except Exception:
+        pass
     _outer.addWidget(card)
+
+    def _paint(wdg, bg):
+        """QSS 万一被全局浅色主题顶掉，palette 兜底上深色底。"""
+        try:
+            from PySide6.QtGui import QPalette
+            wdg.setAutoFillBackground(True)
+            pal = wdg.palette()
+            c = QColor(bg)
+            pal.setColor(QPalette.Window, c)
+            pal.setColor(QPalette.Base, c)
+            pal.setColor(QPalette.Button, c)
+            pal.setColor(QPalette.Text, QColor("#e6edf3"))
+            pal.setColor(QPalette.WindowText, QColor("#e6edf3"))
+            pal.setColor(QPalette.ButtonText, QColor("#e6edf3"))
+            pal.setColor(QPalette.Base, c)
+            wdg.setPalette(pal)
+        except Exception:
+            pass
+
+    _paint(card, "#171a20")
     card.setStyleSheet("""
         QFrame#mhcard{background:#171a20;border:1px solid #2f353d;border-radius:14px;}
         QLabel{color:#e6edf3;font-size:12.5px;background:transparent;}
@@ -16197,6 +16221,8 @@ def _mh_upd_dialog(parent, api, panel):
     box = QPlainTextEdit()
     box.setPlaceholderText("把数据粘这里（一行一条，列用上面的分割符隔开，顺序和设备名/卡密/换号数据…一致）")
     box.setFixedHeight(92)
+    _paint(box, "#12151a")
+    _paint(box.viewport(), "#12151a")
     v.addWidget(box)
 
     bar2 = QHBoxLayout()
@@ -16220,6 +16246,13 @@ def _mh_upd_dialog(parent, api, panel):
         for i, nm in enumerate(names, start=1):
             tb.setColumnWidth(i, 150 if nm == "换号数据" else 104)
         tb.setColumnWidth(len(names) + 1, 56)
+        tb.setShowGrid(True)
+        tb.setAlternatingRowColors(False)
+        _paint(tb, "#12151a")
+        _paint(tb.viewport(), "#12151a")
+        tb.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        _paint(tb.horizontalHeader(), "#1f242c")
+        _paint(tb, "#12151a")
     except Exception:
         pass
     v.addWidget(tb, 1)
