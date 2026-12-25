@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui7"
+FLOW_VER = "2026-12-26ui8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16124,6 +16124,14 @@ def _mh_upd_dialog(parent, api, panel):
             pass
 
     _paint(card, "#171a20")
+    try:
+        from PySide6.QtGui import QPalette as _QP
+        _pal = dlg.palette()
+        for _r in (_QP.WindowText, _QP.Text, _QP.ButtonText, _QP.ToolTipText):
+            _pal.setColor(_r, QColor("#e6edf3"))
+        dlg.setPalette(_pal)
+    except Exception:
+        pass
     card.setStyleSheet("""
         QFrame#mhcard{background:#171a20;border:1px solid #2f353d;border-radius:14px;}
         QLabel{color:#e6edf3;font-size:12.5px;background:transparent;}
@@ -16158,8 +16166,8 @@ def _mh_upd_dialog(parent, api, panel):
         QScrollBar:vertical{background:transparent;width:10px;margin:2px;}
         QScrollBar::handle:vertical{background:#39414c;border-radius:5px;min-height:26px;}
         QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}
-        QScrollBar:add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}
-        QScrollBar:horizontal{background:transparent;height:10px;margin:2px;}
+        QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}
+        QScrollBar:horizontal{background:transparent;height:0px;margin:0px;}
         QScrollBar::handle:horizontal{background:#39414c;border-radius:5px;min-width:26px;}
         QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}
     """)
