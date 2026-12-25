@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui13"
+FLOW_VER = "2026-12-26ui14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16259,6 +16259,20 @@ def _mh_upd_dialog(parent, api, panel):
     b_del = QPushButton("删除选中行")
     bar2.addWidget(b_add)
     bar2.addWidget(b_del)
+    lb_start = QLabel("起始编号:")
+    lb_start.setStyleSheet("color:#d5dbe3;background:transparent;")
+    ed_start = QLineEdit("")
+    ed_start.setFixedWidth(74)
+    ed_start.setFixedHeight(28)
+    ed_start.setPlaceholderText("如 141")
+    ed_start.setStyleSheet("QLineEdit{border:1px solid #3a3f47;border-radius:6px;"
+                           "background:#1c1f24;color:#e6edf3;padding:3px 6px;font-size:12.5px;"
+                           "selection-background-color:#409eff;}")
+    ed_start.setToolTip("填起始编号，下面按行顺序依次填 141、142、143…")
+    b_num = QPushButton("按顺序填设备名")
+    bar2.addWidget(lb_start)
+    bar2.addWidget(ed_start)
+    bar2.addWidget(b_num)
     bar2.addStretch()
     v.addLayout(bar2)
 
@@ -16401,6 +16415,30 @@ def _mh_upd_dialog(parent, api, panel):
             tb.removeRow(r)
         _renum()
 
+    def _fill_by_num():
+        t = str(ed_start.text() or "").strip()
+        if not t.isdigit():
+            lb_prog.setText("先在「起始编号」里填数字，例如 141")
+            return
+        base = int(t)
+        if tb.rowCount() == 0:
+            try:
+                _do_parse()
+            except Exception:
+                pass
+        di = (names.index("设备名") + 1) if ("设备名" in names) else 1
+        n = tb.rowCount()
+        if n <= 0:
+            lb_prog.setText("表里还没有数据：先粘贴或点「添加一行数据」")
+            return
+        for i in range(n):
+            it = tb.item(i, di)
+            if it is None:
+                it = _mk("")
+                tb.setItem(i, di, it)
+            it.setText(str(base + i))
+        lb_prog.setText("已填设备名 %d ~ %d（共 %d 行）" % (base, base + n - 1, n))
+
     from PySide6.QtCore import Qt, QTimer
     res = {"done": 0, "total": 0, "fin": None, "skip": 0}
 
@@ -16468,6 +16506,7 @@ def _mh_upd_dialog(parent, api, panel):
     b_parse.clicked.connect(_do_parse)
     b_add.clicked.connect(_add_row)
     b_del.clicked.connect(_del_rows)
+    b_num.clicked.connect(_fill_by_num)
     b_ok.clicked.connect(_submit)
     # 无边框卡片：开在父窗口中间
     try:
