@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui8"
+FLOW_VER = "2026-12-26ui9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16992,6 +16992,8 @@ def _mh_inv_paint():
 
 
 def _mh_inv_install():
+    # 已按用户要求回退：表内按钮 + 选区轮询整套停用（投屏优先，不做任何周期性读写 WPS）
+    return
     import sys as _s
     if not _MH_INV_CFG.get("watch"):
         _MH_INV_CFG["watch"] = True
@@ -17022,6 +17024,43 @@ def _mh_inv_install():
         _mh_inv_log("invalid pump err %r" % (e,))
     _mh_inv_log("invalid cells armed ver=%s (N1 复制 / N3 清理)" % FLOW_VER)
 
+
+def _mh_total_fore_gate():
+    """投屏优先：「数据总量」守护只在 WPS 是前台窗口时才真去读写表，其余时候空转返回。
+    否则每 2.5 秒一次 CDP 读写会让投屏固定每两三秒卡一下。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    if ut is None:
+        return
+    if getattr(ut, "_mh_total_gated", False):
+        return
+    orig = getattr(ut, "_wps_total_sync_once", None)
+    if orig is None:
+        return
+
+    def _g(*a, **kw):
+        try:
+            if not _mh_fore_wps():
+                return False
+        except Exception:
+            return False
+        try:
+            return orig(*a, **kw)
+        except Exception:
+            return False
+
+    ut._wps_total_sync_once = _g
+    ut._mh_total_gated = True
+    try:
+        _log("wps total gated: only when WPS in front")
+    except Exception:
+        pass
+
+
+try:
+    _mh_total_fore_gate()
+except Exception:
+    pass
 
 try:
     _mh_inv_install()
