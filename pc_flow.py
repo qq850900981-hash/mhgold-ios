@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup1"
+FLOW_VER = "2026-12-25bindup2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16027,14 +16027,19 @@ def _mh_bindup_parse_devs(text):
 def _mh_bindup_dialog(parent, api, has_sel, n_sel):
     """上传框：设备号（可空、支持 1,3,5-9）+ 各字段输入。"""
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-                                   QLabel, QLineEdit, QPlainTextEdit, QPushButton)
+                                   QLabel, QLineEdit, QPlainTextEdit, QPushButton, QFrame)
     from PySide6.QtCore import Qt
 
     dlg = QDialog(parent)
     dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
     dlg.setAttribute(Qt.WA_TranslucentBackground, True)
-    dlg.resize(680, 560)
-    card = QVBoxLayout(dlg)
+    dlg.resize(700, 660)
+    outer = QVBoxLayout(dlg)
+    outer.setContentsMargins(0, 0, 0, 0)
+    cardw = QFrame()
+    cardw.setObjectName("mh_bindup_card")
+    outer.addWidget(cardw)
+    card = QVBoxLayout(cardw)
     card.setContentsMargins(0, 0, 0, 0)
     inner = QVBoxLayout()
     inner.setContentsMargins(18, 16, 18, 16)
@@ -16081,8 +16086,8 @@ def _mh_bindup_dialog(parent, api, has_sel, n_sel):
     inner.addLayout(rowb)
     card.addLayout(inner)
     dlg.setStyleSheet("""
-        QDialog{background:#22252b;border:1px solid #3a3f47;border-radius:12px;}
-        QLabel{color:#e6edf3;font-size:12.5px;font-weight:600;}
+        QFrame#mh_bindup_card{background:#22252b;border:1px solid #3a3f47;border-radius:12px;}
+        QLabel{color:#e6edf3;font-size:12.5px;font-weight:600;background:transparent;}
         QLineEdit,QPlainTextEdit{border:1px solid #3a3f47;border-radius:6px;padding:6px;
             font-size:12.5px;color:#e6edf3;background:#1c1f24;}
     """)
