@@ -16021,6 +16021,26 @@ def _mh_upd_apply(panel, rows, on_tick=None):
     return upd, add, fail
 
 
+def _mh_upd_api(panel):
+    """拿一个有 token 的后台 api：面板已登录就用它，否则按 gold.json 自动登录。"""
+    api = getattr(panel, "api", None)
+    if api is not None and str(getattr(api, "token", "") or "").strip():
+        return api
+    try:
+        api2 = _mh_bind_api(panel)
+    except Exception as e:
+        _log("upd api err %r" % (e,))
+        api2 = None
+    if api2 is not None and str(getattr(api2, "token", "") or "").strip():
+        try:
+            panel.api = api2
+        except Exception:
+            pass
+        _log("upd api auto-login ok")
+        return api2
+    return api
+
+
 def _mh_upd_dialog(parent, api, panel):
     """照后台「数据上传」窗做的本地版。"""
     from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
@@ -16252,9 +16272,9 @@ def _mh_bind_upload(self):
             except Exception:
                 pass
             return
-        api = getattr(self, "api", None)
+        api = _mh_upd_api(self)
         if api is None or not str(getattr(api, "token", "") or "").strip():
-            self.stat.setText("先登录后台（数据上传要联网）")
+            self.stat.setText("后台没登录上（检查 gold.json 账号/安全码）")
             return
         dlg = _mh_upd_dialog(self, api, self)
         dlg.exec()
