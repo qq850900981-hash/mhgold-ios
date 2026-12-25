@@ -16072,6 +16072,9 @@ def _mh_upd_dialog(parent, api, panel):
     bar.addWidget(QLabel("分割符:"))
     ed_delim = QLineEdit("\t")
     ed_delim.setFixedWidth(56)
+    ed_delim.setStyleSheet("QLineEdit{border:1px solid #3a3f47;border-radius:6px;"
+                           "background:#1c1f24;color:#e6edf3;padding:3px 6px;font-size:12.5px;"
+                           "selection-background-color:#409eff;}")
     ed_delim.setToolTip("默认制表符（从 Excel 复制就是它），可改成 , 或 | 等")
     bar.addWidget(ed_delim)
     b_parse = QPushButton("开始处理")
