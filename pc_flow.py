@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26boxmv6"
+FLOW_VER = "2026-12-26inv1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16542,3 +16542,278 @@ try:
     _mh_boxmv_install()
 except Exception as _e_bm:
     _log("boxmv install err %r" % (_e_bm,))
+
+
+# ===== MH_INVBTN ===== 盒子无效：一键复制全部 / 一键清理全部
+_MH_INV_ST = {}
+
+
+def _mh_inv_log(s):
+    try:
+        _log(s)
+    except Exception:
+        pass
+
+
+def _mh_inv_sheet_js(action):
+    """action: read / clear"""
+    head = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+            "const sh=await wb.Worksheets;const cnt=await sh.Count;let s=null;"
+            "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const nm=String(await it.Name);"
+            "if(nm.indexOf('盒子无效')>=0){s=it;break;}}"
+            "if(!s)return 'nosheet';")
+    if action == "read":
+        return (head +
+                "const v=await (await s.Range('A1:L500')).Value;const out=[];"
+                "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];const cells=[];let any=false;"
+                "for(let c=0;c<12;c++){const t=String(row[c]==null?'':row[c]);cells.push(t);"
+                "if(t.trim()!=='')any=true;}"
+                "if(any)out.push(cells);}"
+                "return JSON.stringify(out);}catch(e){return 'err '+String(e&&e.message||e)}})()")
+    return (head +
+            "const v=await (await s.Range('A1:L500')).Value;const rs=[];"
+            "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
+            "for(let c=0;c<12;c++){if(String(row[c]==null?'':row[c]).trim()!==''){any=true;break}}"
+            "if(any)rs.push(r+1);}"
+            "let del=0;"
+            "for(let k=rs.length-1;k>=0;k--){const r=rs[k];"
+            "try{const rg=await s.Range('A'+r+':L'+r);await rg.Delete(-4162);del++;}catch(e){}}"
+            "return 'del '+del;}}catch(e){return 'err '+String(e&&e.message||e)})()")
+
+
+def _mh_inv_worker(job, action):
+    """后台线程：连 WPS → 切「盒子无效」→ 读/清。结果写进 _MH_INV_ST[job]。"""
+    import sys as _s
+    res = {"ok": False, "msg": "", "rows": 0, "text": ""}
+    try:
+        ut = _s.modules.get("ui_tweak")
+        if ut is None:
+            res["msg"] = "内部模块未就绪"
+            return
+        cdp, err = ut._wps_connect()
+        if cdp is None:
+            res["msg"] = "WPS 未连接：%s" % (err or "")
+            return
+        try:
+            if not ut._wps_open_sheet(cdp, "盒子无效"):
+                res["msg"] = "WPS 里没找到「盒子无效」表"
+                return
+            raw = str(cdp.ev(_mh_inv_sheet_js(action)) or "")
+            if raw == "nosheet":
+                res["msg"] = "WPS 里没找到「盒子无效」表"
+                return
+            if raw.startswith("err"):
+                res["msg"] = "读取失败：" + raw[:60]
+                return
+            if action == "read":
+                import json as _json
+                rows = _json.loads(raw or "[]")
+                if not rows:
+                    res["msg"] = "「盒子无效」表里没有数据"
+                    return
+                lines = []
+                for r in rows:
+                    cells = [str(c) for c in r]
+                    while cells and cells[-1].strip() == "":
+                        cells.pop()
+                    lines.append("\t".join(cells))
+                txt = "\n".join(lines)
+                try:
+                    ut._win_clip_set(txt)
+                except Exception as e:
+                    res["msg"] = "写剪贴板失败：%s" % (str(e)[:40],)
+                    return
+                res.update(ok=True, rows=len(rows), text=txt,
+                           msg="已复制 %d 行到剪贴板" % len(rows))
+            else:
+                if raw.startswith("del"):
+                    n = int((raw.split() + ["0"])[1] or 0)
+                    res.update(ok=True, rows=n, msg="已清理 %d 行" % n)
+                else:
+                    res["msg"] = "清理失败：" + raw[:60]
+        finally:
+            try:
+                cdp.close()
+            except Exception:
+                pass
+    except Exception as e:
+        res["msg"] = "出错：%s" % (str(e)[:60],)
+    finally:
+        _MH_INV_ST[job] = res
+        _mh_inv_log("invalid %s -> %s" % (action, res.get("msg")))
+
+
+def _mh_inv_status(w, txt):
+    for name in ("set_status", "status_msg", "show_status"):
+        f = getattr(w, name, None)
+        if callable(f):
+            try:
+                f(txt)
+                return
+            except Exception:
+                continue
+    try:
+        from PySide6.QtWidgets import QToolTip
+        from PySide6.QtGui import QCursor
+        QToolTip.showText(QCursor.pos(), txt)
+    except Exception:
+        pass
+
+
+def _mh_inv_run(w, action, btn):
+    try:
+        from PySide6.QtCore import QTimer
+        job = "%s-%d" % (action, int(_time.time() * 1000))
+        _MH_INV_ST[job] = None
+        if btn is not None:
+            try:
+                btn.setEnabled(False)
+            except Exception:
+                pass
+        _mh_inv_status(w, "正在连接 WPS…" if action == "read" else "正在清理…")
+        _th.Thread(target=_mh_inv_worker, args=(job, action), daemon=True).start()
+        holder = {"n": 0}
+
+        def _poll():
+            r = _MH_INV_ST.get(job)
+            if r is None:
+                holder["n"] += 1
+                if holder["n"] < 100:
+                    QTimer.singleShot(200, _poll)
+                elif btn is not None:
+                    try:
+                        btn.setEnabled(True)
+                    except Exception:
+                        pass
+                return
+            _MH_INV_ST.pop(job, None)
+            if btn is not None:
+                try:
+                    btn.setEnabled(True)
+                except Exception:
+                    pass
+            _mh_inv_status(w, r.get("msg") or "")
+            try:
+                w.render()
+            except Exception:
+                pass
+        QTimer.singleShot(200, _poll)
+    except Exception as e:
+        _mh_inv_log("invalid run err %r" % (e,))
+
+
+def _mh_inv_ask(w, action, btn):
+    if action == "clear":
+        try:
+            from PySide6.QtWidgets import QMessageBox
+            r = QMessageBox.question(
+                w, "清理「盒子无效」",
+                "把「盒子无效」表里所有有数据的行整行删掉，删了没法撤回。\n确定清理？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if r != QMessageBox.Yes:
+                return
+        except Exception:
+            pass
+    _mh_inv_run(w, action, btn)
+
+
+def _mh_inv_bindw(w):
+    """在面板工具条上加两个按钮（只加一次）。"""
+    try:
+        if getattr(w, "_mh_inv_ok", False):
+            return
+        bar = getattr(w, "tool_data", None)
+        if bar is None:
+            return
+        lay = bar.layout()
+        if lay is None:
+            return
+        from PySide6.QtWidgets import QPushButton
+        b1 = QPushButton("一键复制无效")
+        b1.setObjectName("gMini")
+        b1.setToolTip("把 WPS「盒子无效」表里有数据的行整段复制到剪贴板")
+        b2 = QPushButton("一键清理无效")
+        b2.setObjectName("gMini")
+        b2.setToolTip("把 WPS「盒子无效」表里有数据的行整行删掉")
+        b1.clicked.connect(lambda _=False, ww=w, bb=b1: _mh_inv_ask(ww, "read", bb))
+        b2.clicked.connect(lambda _=False, ww=w, bb=b2: _mh_inv_ask(ww, "clear", bb))
+        idx = lay.count()
+        if idx > 0:
+            try:
+                it = lay.itemAt(idx - 1)
+                if it is not None and it.spacerItem() is not None:
+                    idx = idx - 1
+            except Exception:
+                pass
+        lay.insertWidget(idx, b1)
+        lay.insertWidget(idx + 1, b2)
+        w.btn_inv_copy = b1
+        w.btn_inv_clear = b2
+        w._mh_inv_ok = True
+        _mh_inv_log("invalid btn added %r" % (id(w),))
+    except Exception as e:
+        _mh_inv_log("invalid bind err %r" % (e,))
+
+
+def _mh_inv_wrap_init(cls):
+    try:
+        if getattr(cls, "_mh_inv_init_ok", False):
+            return
+        _orig = cls.__init__
+
+        def _init(self, *a, **kw):
+            _orig(self, *a, **kw)
+            _mh_inv_bindw(self)
+
+        cls.__init__ = _init
+        cls._mh_inv_init_ok = True
+        _mh_inv_log("invalid init wrapped %s" % getattr(cls, "__name__", "?"))
+    except Exception as e:
+        _mh_inv_log("invalid init wrap err %r" % (e,))
+
+
+def _mh_inv_install():
+    import sys as _s
+    gp = _s.modules.get("gold_panel")
+    if gp is None:
+        return
+    ut = _s.modules.get("ui_tweak")
+    hit = []
+    for nm, obj in list(vars(gp).items()):
+        if isinstance(obj, type) and hasattr(obj, "tool_data"):
+            hit.append(nm)
+    for nm in hit:
+        try:
+            _mh_inv_wrap_init(getattr(gp, nm))
+        except Exception:
+            pass
+    try:
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QTimer
+        for w in QApplication.instance().allWidgets():
+            if hasattr(w, "tool_data"):
+                _mh_inv_bindw(w)
+        holder = ut if ut is not None else gp
+        t = getattr(holder, "_MH_INVBTN_TIMER", None)
+        if t is None or not t.isActive():
+            def _tick():
+                try:
+                    for w in QApplication.instance().allWidgets():
+                        if hasattr(w, "tool_data") and not getattr(w, "_mh_inv_ok", False):
+                            _mh_inv_bindw(w)
+                except Exception:
+                    pass
+            t = QTimer()
+            t.setInterval(2000)
+            t.timeout.connect(_tick)
+            t.start()
+            holder._MH_INVBTN_TIMER = t
+    except Exception as e:
+        _mh_inv_log("invalid timer err %r" % (e,))
+    _mh_inv_log("invalid btn patched ver=%s cls=%r" % (FLOW_VER, hit))
+
+
+try:
+    _mh_inv_install()
+except Exception as _e_iv:
+    _mh_inv_log("invalid install err %r" % (_e_iv,))
