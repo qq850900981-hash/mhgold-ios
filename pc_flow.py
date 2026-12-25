@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup4"
+FLOW_VER = "2026-12-25bindup5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16032,15 +16032,8 @@ def _mh_bindup_dialog(parent, api, has_sel, n_sel):
 
     dlg = QDialog(parent)
     dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-    dlg.setAttribute(Qt.WA_TranslucentBackground, True)
     dlg.resize(700, 660)
-    outer = QVBoxLayout(dlg)
-    outer.setContentsMargins(0, 0, 0, 0)
-    cardw = QFrame()
-    cardw.setObjectName("mh_bindup_card")
-    cardw.setAttribute(Qt.WA_StyledBackground, True)
-    outer.addWidget(cardw)
-    card = QVBoxLayout(cardw)
+    card = QVBoxLayout(dlg)
     card.setContentsMargins(0, 0, 0, 0)
     inner = QVBoxLayout()
     inner.setContentsMargins(18, 16, 18, 16)
@@ -16087,7 +16080,7 @@ def _mh_bindup_dialog(parent, api, has_sel, n_sel):
     inner.addLayout(rowb)
     card.addLayout(inner)
     dlg.setStyleSheet("""
-        QFrame#mh_bindup_card{background:#22252b;border:1px solid #3a3f47;border-radius:12px;}
+        QDialog{background:#22252b;border:1px solid #3a3f47;border-radius:12px;}
         QLabel{color:#e6edf3;font-size:12.5px;font-weight:600;background:transparent;}
         QLineEdit,QPlainTextEdit{border:1px solid #3a3f47;border-radius:6px;padding:6px;
             font-size:12.5px;color:#e6edf3;background:#1c1f24;}
@@ -16191,14 +16184,14 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 3:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 4:
         return
     RP.bind_upload = _mh_bind_upload
     try:
         RP._parse_devs = staticmethod(_mh_bindup_parse_devs)
     except Exception:
         pass
-    RP._mh_bindup_ver = 3
+    RP._mh_bindup_ver = 4
     _log("bind upload patched (新增行) ver=%s" % FLOW_VER)
 
 
