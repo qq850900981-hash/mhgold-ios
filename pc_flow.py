@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui20"
+FLOW_VER = "2026-12-26ui21"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -1650,6 +1650,10 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                 return False
             if hit[0] not in kill:
                 return False
+            # 本机后台「换号数据」里的账号一律不删（哪怕它在已用/无效表里出现过也别动）
+            if str(hit[0]).strip().lower() in targets:
+                _st("清理：%s 在本机换号数据里，跳过不删" % hit[0])
+                return False
             mins = _ocr_find_delete_minus_all(qc)
             if not mins:
                 return False
@@ -1700,6 +1704,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
 
         def _extras_of(entries):
             ex = [e for e in entries if (e[0] in kill)
+                  and (str(e[0]).strip().lower() not in targets)
                   and float(e[3] if len(e) > 3 else 0) >= 0.72
                   and 0.12 <= float(e[2]) <= 0.97
                   and int(fails.get(e[0], 0)) < 2]
