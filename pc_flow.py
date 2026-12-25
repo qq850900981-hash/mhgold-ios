@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui5"
+FLOW_VER = "2026-12-26ui6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16171,8 +16171,8 @@ def _mh_upd_dialog(parent, api, panel):
     _tb.setSpacing(8)
     _lb_t = QLabel("数据上传")
     _lb_t.setObjectName("mhtitle")
-    _lb_t.setStyleSheet("QLabel{color:#f2f6fb;font-size:14px;font-weight:800;"
-                        "background:transparent;}")
+    _lb_t.setStyleSheet("color:#f2f6fb;font-size:14px;font-weight:800;"
+                        "background:transparent;")
     _b_x = QPushButton("✕")
     _b_x.setObjectName("mhx")
     _b_x.setFixedSize(28, 26)
@@ -16189,13 +16189,13 @@ def _mh_upd_dialog(parent, api, panel):
     b_file = QPushButton("点击选择文件")
     b_input = QPushButton("点击输入数据")
     ck = QCheckBox("本地去重")
-    ck.setStyleSheet("QCheckBox{color:#d5dbe3;font-size:12.5px;background:transparent;}"
+    ck.setStyleSheet("color:#d5dbe3;font-size:12.5px;background:transparent;"
                      "QCheckBox::indicator{width:14px;height:14px;}")
     bar.addWidget(b_file)
     bar.addWidget(b_input)
     bar.addWidget(ck)
     _lb_delim = QLabel("分割符:")
-    _lb_delim.setStyleSheet("QLabel{color:#d5dbe3;background:transparent;}")
+    _lb_delim.setStyleSheet("color:#d5dbe3;background:transparent;")
     bar.addWidget(_lb_delim)
     ck.setMinimumWidth(82)
     ed_delim = QLineEdit("Tab")
@@ -16219,7 +16219,7 @@ def _mh_upd_dialog(parent, api, panel):
     prog.setValue(0)
     lb_prog = QLabel("0/0")
     lb_prog.setAlignment(Qt.AlignRight)
-    lb_prog.setStyleSheet("QLabel{color:#d5dbe3;background:transparent;}")
+    lb_prog.setStyleSheet("color:#d5dbe3;background:transparent;")
     hb = QHBoxLayout()
     hb.addWidget(prog, 1)
     hb.addWidget(lb_prog)
