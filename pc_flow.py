@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup7"
+FLOW_VER = "2026-12-25bindup8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16318,10 +16318,10 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 6:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 7:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 6
+    RP._mh_bindup_ver = 7
     _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
