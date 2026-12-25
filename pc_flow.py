@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25bindup6"
+FLOW_VER = "2026-12-25bindup7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -15878,17 +15878,13 @@ except Exception as _e_st:
     _log("stop install err %r" % (_e_st,))
 
 
-# ==================== 绑定数据·数据上传（可新增行） ====================
-# 1) 打包版 gold_panel.bind_upload 里对列表调用 .items()，点上传直接异常，按钮像没用；
-# 2) 它只能改勾选行，后台缺行时无法新增。
-# 这里整段换掉：勾选了行就改这些行；填了设备号就给这些设备号新增/覆盖（后台 insertOneData）。
-_MH_BINDUP = {"types": None}
+# ==================== 绑定数据·数据上传（照后台：文件/粘贴 + 分割符 + 预览 + 提交新增） ====================
+_MH_UPD = {"types": None}
 
 
-def _mh_bindup_types(api):
-    """绑定数据字段名+类型（缓存）。"""
-    if _MH_BINDUP["types"]:
-        return _MH_BINDUP["types"]
+def _mh_upd_types(api):
+    if _MH_UPD["types"]:
+        return _MH_UPD["types"]
     out = []
     try:
         st = api.settings("绑定数据") or {}
@@ -15897,182 +15893,353 @@ def _mh_bindup_types(api):
             if n:
                 out.append((n, c.get("字段类型") or "字符串"))
     except Exception as e:
-        _log("bindup settings err %r" % (e,))
+        _log("upd settings err %r" % (e,))
     if not out:
         out = [("设备名", "字符串"), ("卡密", "字符串"), ("换号数据", "字符串"),
                ("安全锁", "字符串"), ("人脸", "逻辑"), ("代理ip", "字符串"),
                ("禁止运行的ipAB段", "字符串"), ("备注", "字符串"), ("备注2", "字符串")]
-    _MH_BINDUP["types"] = out
+    _MH_UPD["types"] = out
     return out
 
 
-def _mh_bindup_parse_devs(text):
-    """设备号：141 / 141,142 / 145-150 / 145~150 都认，去重保序。"""
-    import re as _r
-    out, seen = [], set()
-    for part in _r.split(r"[,，\s、]+", str(text or "")):
-        if not part:
-            continue
-        m = _r.match(r"^(\d+)\s*[-~到]\s*(\d+)$", part)
-        if m:
-            a, b = int(m.group(1)), int(m.group(2))
-            if a > b:
-                a, b = b, a
-            cand = [str(i) for i in range(a, b + 1)]
-        else:
-            cand = [str(int(x)) for x in _r.findall(r"\d+", part)]
-        for x in cand:
-            if x not in seen:
-                seen.add(x)
-                out.append(x)
-    return out
-
-
-def _mh_bindup_cast(vtype, val):
+def _mh_upd_cast(vt, val):
     s = "" if val is None else str(val)
-    if vtype == "数字":
+    if vt == "数字":
         try:
             f = float(s)
             return int(f) if f.is_integer() else f
         except Exception:
             return 0
-    if vtype == "逻辑":
+    if vt == "逻辑":
         return str(s).strip().lower() in ("1", "true", "是", "真", "y", "yes")
-    if vtype == "数组":
+    if vt == "数组":
         return [x for x in re.split(r"[,，\s]+", s) if x]
     return s
 
 
-def _mh_bindup_payload(api, fields):
-    """字段值 → 后台 Data 结构。"""
+def _mh_upd_payload(api, row):
+    """一行 {字段:值} → 后台 Data 结构。"""
+    types = dict(_mh_upd_types(api))
     data = {}
-    types = dict(_mh_bindup_types(api))
-    for name, val in (fields or {}).items():
+    for name, val in (row or {}).items():
         vt = types.get(name, "字符串")
         data[name] = {"bgcolor": "", "textcolor": "",
-                      "value": _mh_bindup_cast(vt, val), "valueType": vt}
+                      "value": _mh_upd_cast(vt, val), "valueType": vt}
     try:
         import datetime as _dt
-        now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if "更新时间" not in data:
-            data["更新时间"] = {"bgcolor": "", "textcolor": "", "value": now,
+            data["更新时间"] = {"bgcolor": "", "textcolor": "",
+                               "value": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                                "valueType": "字符串"}
     except Exception:
         pass
     return data
 
 
-def _mh_bindup_find(rows, key):
+def _mh_upd_find(rows, key):
     k = str(key or "").strip()
     for r in rows or []:
         d = r.get("d") if isinstance(r, dict) else None
-        if not isinstance(d, dict):
-            continue
-        if str(d.get("设备名", d.get("设备", "")) or "").strip() == k:
+        if isinstance(d, dict) and str(d.get("设备名", d.get("设备", "")) or "").strip() == k:
             return r
     return None
 
 
-def _mh_bindup_apply(panel, devs, fields, sel=None):
-    """devs 每台写一份 fields：后台已有行就改，没有就新增。返回 (upd, add, fail)。"""
+def _mh_upd_read_file(path):
+    for enc in ("utf-8-sig", "utf-8", "gbk"):
+        try:
+            with open(path, "r", encoding=enc) as f:
+                return f.read()
+        except Exception:
+            continue
+    return ""
+
+
+def _mh_upd_parse(text, delim, dedup, fields):
+    """文本 → [{字段:值}]，按表头顺序逐列映射。"""
+    t = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [x for x in t.split("\n") if x.strip()]
+    if dedup:
+        seen, keep = set(), []
+        for x in lines:
+            if x in seen:
+                continue
+            seen.add(x)
+            keep.append(x)
+        lines = keep
+    out = []
+    for ln in lines:
+        cols = ln.split(delim) if delim else [ln]
+        row = {}
+        for i, val in enumerate(cols):
+            if i >= len(fields):
+                break
+            row[fields[i]] = val.strip()
+        if row:
+            out.append(row)
+    return out
+
+
+def _mh_upd_apply(panel, rows, on_tick=None):
+    """逐行提交：后台已有这台设备就更新，没有就新增。返回 (upd, add, fail)。"""
     api = getattr(panel, "api", None)
     if api is None or not str(getattr(api, "token", "") or "").strip():
         return 0, 0, -1
     upd = add = fail = 0
-    payload = _mh_bindup_payload(api, fields)
     try:
-        rows, _tot = api.rows("绑定数据", page_size=1000)
-    except Exception as e:
-        _log("bindup rows err %r" % (e,))
-        rows = list(getattr(panel, "bind_rows", None) or [])
-    for key in devs:
+        exist, _t = api.rows("绑定数据", page_size=1000)
+    except Exception:
+        exist = list(getattr(panel, "bind_rows", None) or [])
+    total = len(rows)
+    for i, row in enumerate(rows):
+        key = str(row.get("设备名", "") or "").strip()
         try:
-            row = _mh_bindup_find(rows, key)
-            if row is not None:
-                res = api.edit_data("绑定数据", [row.get("_id")], payload)
-                if int((res or {}).get("code") or 0) == 200:
-                    upd += 1
-                    try:
-                        for f, p in payload.items():
-                            row.setdefault("d", {})[f] = p.get("value")
-                    except Exception:
-                        pass
-                else:
-                    fail += 1
+            payload = _mh_upd_payload(api, row)
+            hit = _mh_upd_find(exist, key) if key else None
+            if hit is not None:
+                res = api.edit_data("绑定数据", [hit.get("_id")], payload)
+                ok = int((res or {}).get("code") or 0) == 200
+                upd += 1 if ok else 0
             else:
                 body = {"ProjectName": "绑定数据", "DeviceInfo": "web",
-                        "Data": dict(payload, **{"设备名": {"bgcolor": "", "textcolor": "",
-                                                           "value": str(key),
-                                                           "valueType": "字符串"}})}
-                res = api._post("/user/admin/operate/data/v2/insertOneData", body)
-                if int((res or {}).get("code") or 0) == 200:
-                    add += 1
-                else:
-                    fail += 1
-                    _log("bindup insert key=%s msg=%r" % (key, (res or {}).get("msg")))
+                        "DataList": [payload]}
+                res = api._post("/user/admin/operate/data/v2/insertManyData", body)
+                ok = int((res or {}).get("code") or 0) == 200
+                add += 1 if ok else 0
+            if not ok:
+                fail += 1
+                _log("upd row%s key=%s msg=%r" % (i + 1, key, (res or {}).get("msg")))
         except Exception as e:
             fail += 1
-            _log("bindup key=%s err %r" % (key, e))
-    for r in (sel or []):
-        try:
-            res = api.edit_data("绑定数据", [r.get("_id")], payload)
-            if int((res or {}).get("code") or 0) == 200:
-                upd += 1
-            else:
-                fail += 1
-        except Exception:
-            fail += 1
-    _log("bindup done upd=%d add=%d fail=%d" % (upd, add, fail))
+            _log("upd row%s key=%s err %r" % (i + 1, key, e))
+        if on_tick:
+            try:
+                on_tick(i + 1, total)
+            except Exception:
+                pass
+    _log("upd done upd=%d add=%d fail=%d" % (upd, add, fail))
     return upd, add, fail
 
 
-def _mh_bindup_dialog(parent, api, has_sel, n_sel):
-    """复用打包版的批量绑定框（样式跟程序一致），在顶上插一行「设备号」。"""
-    import sys as _s
-    gp = _s.modules.get("gold_panel")
-    dlg = gp.BindDataDialog(n_sel, parent)
+def _mh_upd_dialog(parent, api, panel):
+    """照后台「数据上传」窗做的本地版。"""
+    from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel,
+                                   QLineEdit, QCheckBox, QProgressBar, QTableWidget,
+                                   QTableWidgetItem, QFileDialog, QHeaderView,
+                                   QPlainTextEdit, QAbstractItemView)
+    from PySide6.QtCore import Qt
+    import threading as _th
+
+    fields = [f for f in _mh_upd_types(api) if f != "更新时间"]
+    names = [f for f, _t in fields]
+
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("数据上传")
+    dlg.resize(1120, 660)
+    dlg.setStyleSheet("""
+        QDialog{background:#22252b;}
+        QLabel{color:#e6edf3;font-size:12.5px;}
+        QPushButton{height:30px;border:0;border-radius:6px;background:#409eff;color:#fff;
+            font-size:12.5px;padding:0 14px;}
+        QPushButton:hover{background:#66b1ff;}
+        QPushButton#go{background:#e51c23;}
+        QPushButton#go:hover{background:#f44336;}
+        QLineEdit{border:1px solid #3a3f47;border-radius:6px;padding:4px 6px;
+            color:#e6edf3;background:#1c1f24;font-size:12.5px;}
+        QCheckBox{color:#e6edf3;font-size:12.5px;}
+        QTableWidget{background:#1c1f24;color:#e6edf3;gridline-color:#2c3138;
+            border:1px solid #3a3f47;border-radius:6px;font-size:12px;}
+        QHeaderView::section{background:#2a2f36;color:#c9d1d9;border:0;padding:5px;
+            font-size:12px;}
+        QProgressBar{height:12px;border:0;border-radius:6px;background:#2a2f36;
+            color:#e6edf3;text-align:center;font-size:10px;}
+        QProgressBar::chunk{background:#409eff;border-radius:6px;}
+        QPlainTextEdit{border:1px solid #3a3f47;border-radius:6px;background:#1c1f24;
+            color:#e6edf3;font-size:12.5px;}
+    """)
+    v = QVBoxLayout(dlg)
+    v.setContentsMargins(14, 12, 14, 12)
+    v.setSpacing(10)
+
+    bar = QHBoxLayout()
+    bar.setSpacing(8)
+    b_file = QPushButton("点击选择文件")
+    b_input = QPushButton("点击输入数据")
+    ck = QCheckBox("本地去重")
+    bar.addWidget(b_file)
+    bar.addWidget(b_input)
+    bar.addWidget(ck)
+    bar.addWidget(QLabel("分割符:"))
+    ed_delim = QLineEdit("\t")
+    ed_delim.setFixedWidth(56)
+    ed_delim.setToolTip("默认制表符（从 Excel 复制就是它），可改成 , 或 | 等")
+    bar.addWidget(ed_delim)
+    b_parse = QPushButton("开始处理")
+    b_ok = QPushButton("提交")
+    b_ok.setObjectName("go")
+    bar.addWidget(b_parse)
+    bar.addWidget(b_ok)
+    bar.addStretch()
+    v.addLayout(bar)
+
+    prog = QProgressBar()
+    prog.setRange(0, 100)
+    prog.setValue(0)
+    lb_prog = QLabel("0/0")
+    lb_prog.setAlignment(Qt.AlignRight)
+    hb = QHBoxLayout()
+    hb.addWidget(prog, 1)
+    hb.addWidget(lb_prog)
+    v.addLayout(hb)
+
+    box = QPlainTextEdit()
+    box.setPlaceholderText("把数据粘这里（一行一条，列用上面的分割符隔开，顺序和设备名/卡密/换号数据…一致）")
+    box.setFixedHeight(92)
+    v.addWidget(box)
+
+    bar2 = QHBoxLayout()
+    b_add = QPushButton("添加一行数据")
+    b_del = QPushButton("删除选中行")
+    bar2.addWidget(b_add)
+    bar2.addWidget(b_del)
+    bar2.addStretch()
+    v.addLayout(bar2)
+
+    cols = ["序号"] + names
+    tb = QTableWidget(0, len(cols))
+    tb.setHorizontalHeaderLabels(cols)
+    tb.verticalHeader().setVisible(False)
+    tb.setSelectionBehavior(QAbstractItemView.SelectRows)
+    tb.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
     try:
-        dlg.setWindowTitle("数据上传（勾选行=改这些行；填设备号=新增/覆盖）")
+        tb.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        tb.setColumnWidth(0, 56)
+        for i, nm in enumerate(names, start=1):
+            tb.setColumnWidth(i, 150 if nm == "换号数据" else 108)
     except Exception:
         pass
-    from PySide6.QtWidgets import QLineEdit, QLabel
-    ed = QLineEdit(dlg)
-    ed.setPlaceholderText("设备号/窗口号：141 或 141,142 或 145-150（留空=只改勾选行）")
-    try:
-        lay = dlg.layout()
-        form = None
-        for i in range(lay.count()):
-            it = lay.itemAt(i)
-            if it is not None and it.layout() is not None and it.layout().rowCount() > 0:
-                form = it.layout()
-                break
-        if form is not None:
-            form.insertRow(0, QLabel("设备号"), ed)
-        else:
-            lay.insertWidget(0, ed)
-    except Exception as e:
-        _log("bindup dialog insert row err %r" % (e,))
-    dlg.ed_dev = ed
+    v.addWidget(tb, 1)
 
-    def _vals():
-        devs = _mh_bindup_parse_devs(ed.text())
-        fields = {}
-        for f, w in (getattr(dlg, "ed", {}) or {}).items():
+    st = {"text": []}
+
+    def _read_files():
+        try:
+            fs, _ = QFileDialog.getOpenFileNames(dlg, "选择文本文件", "",
+                                                 "文本文件 (*.txt *.csv);;所有文件 (*.*)")
+        except Exception:
+            fs = []
+        got = 0
+        for p in fs or []:
+            txt = _mh_upd_read_file(p)
+            if txt:
+                st["text"].append(txt)
+                got += 1
+        if got:
+            box.setPlainText("\n".join(st["text"]))
+
+    def _fill(rows):
+        tb.setRowCount(0)
+        for i, row in enumerate(rows):
+            tb.insertRow(i)
+            it0 = QTableWidgetItem(str(i + 1))
+            it0.setFlags(Qt.ItemIsEnabled)
+            tb.setItem(i, 0, it0)
+            for j, nm in enumerate(names, start=1):
+                tb.setItem(i, j, QTableWidgetItem(str(row.get(nm, "") if row.get(nm) is not None else "")))
+        lb_prog.setText("0/%d" % len(rows))
+
+    def _rows_from_table():
+        out = []
+        for i in range(tb.rowCount()):
+            row = {}
+            for j, nm in enumerate(names, start=1):
+                it = tb.item(i, j)
+                row[nm] = (it.text() if it is not None else "")
+            if any(str(v or "").strip() for v in row.values()):
+                out.append(row)
+        return out
+
+    def _do_parse():
+        txt = box.toPlainText()
+        if not str(txt or "").strip():
+            lb_prog.setText("没有数据：先选文件或粘贴")
+            return
+        delim = ed_delim.text()
+        if delim == "":
+            delim = "\t"
+        rows = _mh_upd_parse(txt, delim, ck.isChecked(), names)
+        _fill(rows)
+        lb_prog.setText("0/%d" % len(rows))
+
+    def _add_row():
+        i = tb.rowCount()
+        tb.insertRow(i)
+        it0 = QTableWidgetItem(str(i + 1))
+        it0.setFlags(Qt.ItemIsEnabled)
+        tb.setItem(i, 0, it0)
+        for j in range(1, len(names) + 1):
+            tb.setItem(i, j, QTableWidgetItem(""))
+
+    def _del_rows():
+        sel = sorted({ix.row() for ix in tb.selectedIndexes()}, reverse=True)
+        for r in sel:
+            tb.removeRow(r)
+        for i in range(tb.rowCount()):
+            it = tb.item(i, 0)
+            if it is None:
+                it = QTableWidgetItem("")
+                tb.setItem(i, 0, it)
+            it.setText(str(i + 1))
+
+    def _submit():
+        rows = _rows_from_table()
+        if not rows:
+            lb_prog.setText("没有可提交的行")
+            return
+        b_ok.setEnabled(False)
+        total = len(rows)
+
+        def _tick(done, tot):
             try:
-                v = w.toPlainText() if hasattr(w, "toPlainText") else w.text()
+                from PySide6.QtCore import QTimer as _QT
+                _QT.singleShot(0, lambda: (prog.setValue(int(done * 100 / max(1, tot))),
+                                           lb_prog.setText("%d/%d" % (done, tot))))
             except Exception:
-                v = ""
-            if str(v or "").strip():
-                fields[f] = v
-        return devs, fields
+                pass
 
-    dlg.values = _vals
+        def _job():
+            upd, add, fail = _mh_upd_apply(panel, rows, _tick)
+            try:
+                from PySide6.QtCore import QTimer as _QT
+                def _done():
+                    b_ok.setEnabled(True)
+                    lb_prog.setText("更新 %d · 新增 %d · 失败 %d（共 %d）" % (upd, add, fail, total))
+                    try:
+                        if hasattr(panel, "stat"):
+                            panel.stat.setText("数据上传 · 更新 %d · 新增 %d · 失败 %d" % (upd, add, fail))
+                    except Exception:
+                        pass
+                    try:
+                        _mh_bindup_refresh(panel)
+                    except Exception:
+                        pass
+                _QT.singleShot(0, _done)
+            except Exception:
+                pass
+
+        _th.Thread(target=_job, daemon=True).start()
+
+    b_file.clicked.connect(_read_files)
+    b_input.clicked.connect(lambda: box.setFocus())
+    b_parse.clicked.connect(_do_parse)
+    b_add.clicked.connect(_add_row)
+    b_del.clicked.connect(_del_rows)
+    b_ok.clicked.connect(_submit)
     return dlg
 
 
 def _mh_bind_upload(self):
-    """「数据上传」新版：改勾选行 + 按设备号新增行。"""
-    import threading as _th
+    """「数据上传」：照后台那套（选文件/粘贴 → 分割 → 预览 → 提交，逐台更新或新增）。"""
     try:
         if getattr(self, "page", 0) != 2:
             self.stat.setText("这条在绑定数据页使用")
@@ -16086,31 +16253,8 @@ def _mh_bind_upload(self):
         if api is None or not str(getattr(api, "token", "") or "").strip():
             self.stat.setText("先登录后台（数据上传要联网）")
             return
-        sel = list(self._sel_rows() or [])
-        dlg = _mh_bindup_dialog(self, api, bool(sel), len(sel))
-        if dlg.exec() != 1:
-            return
-        devs, fields = dlg.values()
-        if not devs and not sel:
-            self.stat.setText("没勾选行也没填设备号")
-            return
-        if not fields:
-            self.stat.setText("没有填写内容")
-            return
-        self.stat.setText("数据上传中…")
-        panel = self
-
-        def _job():
-            upd, add, fail = _mh_bindup_apply(panel, devs, fields, sel)
-            msg = ("数据上传 · 未登录后台" if fail < 0
-                   else "数据上传 · 更新 %d · 新增 %d · 失败 %d" % (upd, add, fail))
-            try:
-                from PySide6.QtCore import QTimer as _QT
-                _QT.singleShot(0, lambda: (panel.stat.setText(msg), _mh_bindup_refresh(panel)))
-            except Exception:
-                pass
-
-        _th.Thread(target=_job, daemon=True).start()
+        dlg = _mh_upd_dialog(self, api, self)
+        dlg.exec()
     except Exception as e:
         _log("bind upload err %r" % (e,))
         try:
@@ -16144,7 +16288,6 @@ def _mh_bindup_refresh(panel):
 
 
 def _mh_bindup_install():
-    """把面板的「数据上传」换成新版（可新增行）。"""
     import sys as _s
     gp = _s.modules.get("gold_panel")
     if gp is None:
@@ -16152,11 +16295,11 @@ def _mh_bindup_install():
     RP = getattr(gp, "RecvPanel", None)
     if RP is None:
         return
-    if getattr(RP, "_mh_bindup_ver", 0) >= 5:
+    if getattr(RP, "_mh_bindup_ver", 0) >= 6:
         return
     RP.bind_upload = _mh_bind_upload
-    RP._mh_bindup_ver = 5
-    _log("bind upload patched (新增行) ver=%s" % FLOW_VER)
+    RP._mh_bindup_ver = 6
+    _log("bind upload patched (后台同款上传) ver=%s" % FLOW_VER)
 
 
 try:
