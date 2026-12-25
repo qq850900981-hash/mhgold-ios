@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-25cleanloop9"
+FLOW_VER = "2026-12-25bindgap1"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -350,55 +350,43 @@ def _safe_verify_invalid_flow(w, stop_fn=None, status_fn=None, acct=""):
             _tapf(0.703, 0.274)
             _time.sleep(1.2)
 
-        # 1) 安全验证/账号风险页：只点最上面那条导航栏的箭头/「关闭」，
-        #    不要点网页内容里的「< 返回」（那层退不出去，会一直在页面里打转）
+        # 1) 「登录安全验证」/账号风险页：左上角「‹ 关闭」点一次就够，点完立即往下走
+        #    （原来多候选反复点 + 补点，一次要磨十几秒还被判“关不掉”）
         q0 = _shot_q()
-        fx, fy = 0.050, 0.068
-        _cpos = None
+        _q0_is_vc = False
         try:
-            _cpos = _topleft_close_pos(q0)
+            _q0_is_vc = (_ocr_login_state_q(q0) == "verify_code") if q0 is not None else False
         except Exception:
+            _q0_is_vc = False
+        if q0 is not None and (_is_on_verify(q0) or _q0_is_vc):
             _cpos = None
-        if _cpos is not None:
-            _st("安全验证：识别到左上角关闭按钮，点击关闭")
-            _time.sleep(0.3)
+            try:
+                _cpos = _topleft_close_pos(q0)
+            except Exception:
+                _cpos = None
+            if _cpos is None:
+                try:
+                    for _itc in (_clean_ocr_q(q0) or []):
+                        if "关闭" in str(_itc.get("text") or ""):
+                            _cpos = (float(_itc.get("fx") or 0.041), float(_itc.get("fy") or 0.066))
+                            break
+                except Exception:
+                    _cpos = None
+            if _cpos is None:
+                _cpos = (0.041, 0.066)
+            _st("安全验证：点左上角「关闭」（%.3f,%.3f）" % (_cpos[0], _cpos[1]))
             _tapf(_cpos[0], _cpos[1])
-        else:
-            _st("安全验证：点最上面的返回箭头")
-            _time.sleep(0.5)
-            _tapf(fx, fy)
-        _time.sleep(1.4)
-        for attempt in range(3):
-            if _stop():
-                return False
-            q = _shot_q()
-            if q is None or not _is_on_verify(q):
-                break
-            _cp2 = None
+            _time.sleep(1.0)
+            _q_chk = _shot_q()
+            _q_chk_vc = False
             try:
-                _cp2 = _topleft_close_pos(q)
+                _q_chk_vc = (_ocr_login_state_q(_q_chk) == "verify_code") if _q_chk is not None else False
             except Exception:
-                _cp2 = None
-            if _cp2 is not None:
-                _st("安全验证：识别到左上角关闭按钮，点击关闭%s" % ("（补点）" if attempt else ""))
-                _tapf(_cp2[0], _cp2[1])
-                _time.sleep(1.4)
-                continue
-            has_close = False
-            try:
-                for it in (_clean_ocr_q(q) or []):
-                    if "关闭" in str(it.get("text") or ""):
-                        has_close = True
-                        break
-            except Exception:
-                pass
-            if has_close:
-                _st("安全验证：点左上角「关闭」")
-                _tapf(0.085, 0.068)
-            else:
-                _st("安全验证：再点一次返回箭头")
-                _tapf(fx, fy)
-            _time.sleep(1.4)
+                _q_chk_vc = False
+            if _q_chk is not None and (_is_on_verify(_q_chk) or _q_chk_vc):
+                _st("安全验证：补点一次关闭")
+                _tapf(0.041, 0.066)
+                _time.sleep(1.0)
 
         # 2) 关闭后会回到邮箱账号密码登录框：点登录框右上角 ✕ 把登录框叉掉
         for attempt in range(3):
@@ -550,6 +538,17 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
             if state == "tips" and _ocr_tips_is_abnormal_q(qimg):
                 _st("当前停在温馨提示弹窗（异常账号界面），转异常账号处理")
                 return False
+            if state == "role_list":
+                if _can_tap("prep_role_close", 2.2):
+                    _st("角色/选服页：点右上角 ✕ 关闭")
+                    for _rx, _ry in ((0.910, 0.065), (0.935, 0.062), (0.948, 0.032)):
+                        try:
+                            _tapf(_rx, _ry)
+                        except Exception:
+                            pass
+                        _time.sleep(0.45)
+                _time.sleep(0.5)
+                continue
             if state in ("settings", "logout_confirm"):
                 # 设置页/确认登出弹窗：按登出流程点下去（这里只负责把账号切出，之后识别到哪个界面再从哪继续）
                 if state == "settings":
@@ -569,7 +568,8 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                 _vw = _vw.replace(" ", "").replace("\u3000", "")
             except Exception:
                 _vw = ""
-            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw):
+            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw) \
+                    or ("请求失败" in _vw) or ("网易账号安全中心" in _vw) or _is_safe_verify_page(qimg):
                 _vn = int(last_tap.get("_verify_n", 0) or 0) + 1
                 last_tap["_verify_n"] = _vn
                 if _vn >= 3:
@@ -1465,6 +1465,42 @@ def _clean_dmode(qimg, items=None):
     return False
 
 
+def _clean_used_emails():
+    """读 WPS「盒子库存（已用）」+「盒子无效」里已经用过的账号，清理只删这些，别的一律不动。"""
+    out = set()
+    try:
+        port = _wps_find_port()
+        if not port:
+            return out
+        cdp = _WpsCDP(port)
+    except Exception:
+        return out
+    try:
+        import json as _json
+        js = ("(async()=>{const wb=await WPSOpenApi.Application.ActiveWorkbook;const sh=await wb.Worksheets;"
+              "const cnt=await sh.Count;const out=[];"
+              "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const nm=String(await it.Name);"
+              "if(nm.indexOf('盒子库存')<0&&nm.indexOf('盒子无效')<0)continue;"
+              "const v=await (await it.Range('A1:I400')).Value;"
+              "for(const r of (v||[])){const row=r||[];for(let c=0;c<9;c++){"
+              "const t=String(row[c]==null?'':row[c]).trim().toLowerCase();"
+              "if(t.indexOf('@163.com')>0)out.push(t);}}}"
+              "return JSON.stringify(out)})()")
+        arr = _json.loads(cdp.ev(js) or "[]")
+        for x in (arr or []):
+            x = str(x or "").strip().lower()
+            if "@" in x:
+                out.add(x)
+    except Exception as e:
+        _log("clean used emails err %r" % (e,))
+    finally:
+        try:
+            cdp.close()
+        except Exception:
+            pass
+    return out
+
+
 def _clean_account_list(w, stop_fn=None, status_fn=None):
     _CLEAN_DIAG = False
     """清理账号列表：删除不在当前设备后台「换号数据」中的登录记录。
@@ -1489,13 +1525,25 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
     try:
         targets, err = _clean_get_bind_emails(w)
         if err == "后台换号数据为空":
-            targets = set()
-            _st("清理账号：后台换号数据为空，清除账号列表全部账号")
+            _st("清理跳过：后台换号数据为空（WPS 未连上/未读取），一个账号都不删")
+            return True
         elif err or not targets:
             _st("清理失败：%s" % (err or "后台换号数据为空"))
             return False
+        elif len(targets) < 10:
+            # 注意：换号数据来自金币面板内存里的绑定数据（不是 WPS 表格），个位数是真实值，
+            # 以前在这里直接跳过会让「清理」永远不执行、点上去像没反应。只记录，不拦。
+            _log("clean small targets=%d（按实测数据执行）" % len(targets))
+            _st("清理账号：后台换号数据共 %d 个账号（保留这些）" % len(targets))
         else:
             _st("清理账号：后台换号数据共 %d 个账号" % len(targets))
+        # 真正可删的名单：只删 WPS「盒子库存（已用）」「盒子无效」里确实已经用过的账号。
+        # 换号数据之外的未知账号（可能还没用、只是没同步进换号数据）一律留着，绝不误删。
+        kill = _clean_used_emails()
+        if not kill:
+            _st("清理跳过：没读到已用/无效清单，一个账号都不删")
+            return True
+        _st("清理账号：可删（已用/无效）%d 个，其余账号全部保留" % len(kill))
         # 90 秒太长：机器停在「标题页↔用户中心」来回时，界面一直闪但进不了账号列表，
         # 看起来就是卡死。25 秒进不去就按「清理执行不了」跳过，继续登录。
         q = _clean_nav_to_list(w, stop_fn=stop_fn, status_fn=status_fn, timeout=25.0)
@@ -1600,7 +1648,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
                     break
             if hit is None:
                 return False
-            if _clean_email_in_targets(hit[0], targets):
+            if hit[0] not in kill:
                 return False
             mins = _ocr_find_delete_minus_all(qc)
             if not mins:
@@ -1651,7 +1699,7 @@ def _clean_account_list(w, stop_fn=None, status_fn=None):
             return qq, it, _clean_entries_w(it)
 
         def _extras_of(entries):
-            ex = [e for e in entries if (not _clean_email_in_targets(e[0], targets))
+            ex = [e for e in entries if (e[0] in kill)
                   and float(e[3] if len(e) > 3 else 0) >= 0.72
                   and 0.12 <= float(e[2]) <= 0.97
                   and int(fails.get(e[0], 0)) < 2]
@@ -2168,8 +2216,30 @@ except NameError:
     _is_safe_verify_page_orig = _is_safe_verify_page
 
 
+def _is_safe_verify_fail_page(img):
+    """安全验证网页的失败页（标题「安全验证」+「请求失败，请返回重试」/「网易账号安全中心」）也算安全验证页，
+    否则会被判成 unknown 卡死不动。"""
+    try:
+        items = _ocr_region_q(img, 0.0, 0.0, 1.0, 1.0) or []
+    except Exception:
+        return False
+    t = "".join(str(it.get("text") or "") for it in items).replace(" ", "").replace("\u3000", "")
+    if not t:
+        return False
+    if ("请求失败" in t) and (("返回重试" in t) or ("安全验证" in t) or ("网易账号安全中心" in t)):
+        return True
+    if ("安全验证" in t) and ("网易账号安全中心" in t):
+        return True
+    return False
+
+
 def _is_safe_verify_page(img):
-    """安全验证页识别（含：请输入任意手机验证 / 账号存在被盗风险·通过修改密码）。"""
+    """安全验证页识别（含：请输入任意手机验证 / 账号存在被盗风险·通过修改密码 / 网页失败页）。"""
+    try:
+        if _is_safe_verify_fail_page(img):
+            return True
+    except Exception:
+        pass
     try:
         if _is_safe_verify_phone_page(img) or _is_safe_verify_risk_page(img):
             return True
@@ -2210,6 +2280,13 @@ def _ocr_login_state_q(img):
 
 # ==================== 一键连：账号清理执行不了就跳过 ====================
 def _lian_worker(w, btn, count):
+    try:
+        if getattr(w, "_mh_worker_on", False):
+            _log("lian worker dup blocked dev=%s" % _live_dev_no(w))
+            return
+        w._mh_worker_on = True
+    except Exception:
+        pass
     try:
         _tok1224 = int(getattr(w, "_mh_lian_run_id", 0) or 0) + 1
         w._mh_lian_run_id = _tok1224
@@ -2302,10 +2379,7 @@ def _lian_worker(w, btn, count):
             # 当前停在哪就从哪继续：停在登录流程中间的界面（邮箱账号密码页/其他账号登录页/手机号登录页）
             # 就直接从该界面往下登录，不回退去跑前面的「清理账号列表」流程
             set_status("一键连前清理账号列表（后台换号数据）…")
-            _clean_ok = _clean_account_list(
-                w,
-                stop_fn=lambda ww=w: _lian_stopped(ww),
-                status_fn=lambda s_: set_status(s_))
+            _clean_ok = _clean_account_list(w, stop_fn=lambda: _lian_stopped(w), status_fn=set_status)
             if _lian_stopped(w):
                 set_status("已停止")
                 return
@@ -2313,6 +2387,7 @@ def _lian_worker(w, btn, count):
                 set_status("账号清理执行不了，跳过清理，继续登录流程")
                 _log("lian clean skip dev=%s" % _live_dev_no(w))
             set_status("账号清理完成，继续登录流程…")
+        _cur_ref = {"acct": "", "pwd": "", "line": "", "slot": 0}
         attempt = 0
         while ok_count < count:
             if _lian_stopped(w):
@@ -2323,60 +2398,93 @@ def _lian_worker(w, btn, count):
                 set_status("尝试次数过多，已停止")
                 break
             step = min(count, ok_count + 1)
-            set_status("第%d/%d号：读取「盒子（全新）」…" % (step, count))
-            _wlk = _wps_lock()
-            _wgot = False
-            if _wlk is not None:
-                _tw0 = _time.time()
-                _warned = False
-                while True:
-                    try:
-                        _wgot = bool(_wlk.acquire(timeout=0.3))
-                    except TypeError:
-                        _wlk.acquire()
-                        _wgot = True
-                    except Exception:
-                        _wgot = False
-                    if _wgot:
-                        break
-                    if _lian_stopped(w):
-                        break
-                    try:
-                        w._flow_beat = _time.time()
-                    except Exception:
-                        pass
-                    if (not _warned) and _time.time() - _tw0 > 3.0:
-                        _warned = True
-                        set_status("第%d/%d号：WPS 正被其它窗口占用，排队等待…" % (step, count))
+            _reuse_row = bool(_cur_ref["acct"]) and _cur_ref["slot"] == step and not _lian_stopped(w)
+            if _reuse_row:
+                row_line, acct, pwd = _cur_ref["line"], _cur_ref["acct"], _cur_ref["pwd"]
+                set_status("第%d/%d号：继续本号 %s（不重新取号，一个界面只归本号）…" % (step, count, acct))
             else:
-                _wgot = True
-            if _wlk is not None and not _wgot:
-                if _lian_stopped(w):
-                    set_status("已停止")
-                break
-            try:
-                _wps_ok = bool(_wps_open_sheet(cdp, "盒子（全新"))
-                rows = _wps_read_rows(cdp) if _wps_ok else []
-            finally:
+                set_status("第%d/%d号：读取「盒子（全新）」…" % (step, count))
+                _wlk = _wps_lock()
+                _wgot = False
+                _wtout = False
+                if _wlk is not None:
+                    _tw0 = _time.time()
+                    _warned = False
+                    while True:
+                        try:
+                            _wgot = bool(_wlk.acquire(timeout=0.3))
+                        except TypeError:
+                            _wlk.acquire()
+                            _wgot = True
+                        except Exception:
+                            _wgot = False
+                        if _wgot:
+                            break
+                        if _lian_stopped(w):
+                            break
+                        try:
+                            w._flow_beat = _time.time()
+                        except Exception:
+                            pass
+                        if (not _warned) and _time.time() - _tw0 > 3.0:
+                            _warned = True
+                            set_status("第%d/%d号：WPS 正被其它窗口占用，排队等待…" % (step, count))
+                        # 总等待上限：不能让一个窗口的 WPS 卡死把这里无限挂住（表现为助手卡死不动）
+                        if _time.time() - _tw0 > 45.0:
+                            _wtout = True
+                            break
+                else:
+                    _wgot = True
+                if _wlk is not None and not _wgot:
+                    if _lian_stopped(w):
+                        set_status("已停止")
+                        break
+                    if _wtout:
+                        try:
+                            _wto_n = int(getattr(w, "_mh_wps_wait_timeout_n", 0) or 0) + 1
+                            w._mh_wps_wait_timeout_n = _wto_n
+                        except Exception:
+                            _wto_n = 1
+                        if _wto_n >= 3:
+                            set_status("第%d/%d号：WPS 连续 %d 次占用超时，本号跳过" % (step, count, _wto_n))
+                            try:
+                                w._mh_wps_wait_timeout_n = 0
+                            except Exception:
+                                pass
+                            break
+                        set_status("第%d/%d号：WPS 被其它窗口占用超过 45 秒，稍后重试（第%d次）" % (step, count, _wto_n))
+                        _time.sleep(1.5)
+                        continue
+                    break
                 try:
-                    if _wlk is not None:
-                        _wlk.release()
+                    w._mh_wps_wait_timeout_n = 0
                 except Exception:
                     pass
-            if not _wps_ok:
-                set_status("WPS 未找到「盒子（全新）」")
-                break
-            _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows))
-            if not rows:
-                set_status("「盒子（全新）」没有数据")
-                break
-            row_line, _pick_err = _lian_pick_row(w, rows)
-            if not row_line:
-                set_status(_pick_err or "「盒子（全新）」没有数据")
-                break
-            acct, pwd = _wps_parse_login_row(row_line)
-            if not acct or not pwd:
-                set_status("数据无法解析：%s" % str(row_line)[:24])
+                try:
+                    _wps_ok = bool(_wps_open_sheet(cdp, "盒子（全新"))
+                    rows = _wps_read_rows(cdp) if _wps_ok else []
+                finally:
+                    try:
+                        if _wlk is not None:
+                            _wlk.release()
+                    except Exception:
+                        pass
+                if not _wps_ok:
+                    set_status("WPS 未找到「盒子（全新）」")
+                    break
+                _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows))
+                if not rows:
+                    set_status("「盒子（全新）」没有数据")
+                    break
+                row_line, _pick_err = _lian_pick_row(w, rows)
+                if not row_line:
+                    set_status(_pick_err or "「盒子（全新）」没有数据")
+                    break
+                acct, pwd = _wps_parse_login_row(row_line)
+                _cur_ref.update({"acct": acct, "pwd": pwd, "line": row_line, "slot": step})
+                _cur_acct, _cur_pwd, _cur_line, _cur_slot = acct, pwd, row_line, step
+                if not acct or not pwd:
+                    set_status("数据无法解析：%s" % str(row_line)[:24])
                 break
             set_status("第%d/%d号：识别当前界面并进入登录…" % (step, count))
 
@@ -2391,7 +2499,8 @@ def _lian_worker(w, btn, count):
                     set_status("已停止")
                     return False
                 if _kind == "safe_verify":
-                    set_status("第%d/%d号：检测到安全验证，按异常账号处理…" % (step, count))
+                    # 安全验证只是登录风控，不是账号异常：点关闭后继续登录本号，绝不写进「盒子无效」
+                    set_status("第%d/%d号：检测到安全验证，点关闭后继续登录（不移入盒子无效）…" % (step, count))
                     _sv_ok = _safe_verify_invalid_flow(
                         w, stop_fn=lambda ww=w: _lian_stopped(ww),
                         status_fn=lambda s_: set_status("第%d/%d号：%s" % (step, count, s_)),
@@ -2399,10 +2508,9 @@ def _lian_worker(w, btn, count):
                     if _lian_stopped(w):
                         set_status("已停止")
                         return False
-                    if not _sv_ok:
-                        set_status("第%d/%d号：安全验证关闭/切换账号失败，跳过清理，继续下一号" % (step, count))
-                        _log("lian safe skip-clean dev=%s" % _live_dev_no(w))
-                    _tag = "安全验证"
+                    _log("lian safe close ok=%s retry-same-acct dev=%s" % (_sv_ok, _live_dev_no(w)))
+                    set_status("第%d/%d号：安全验证已关闭，继续登录本号" % (step, count))
+                    return True
                 else:
                     set_status("第%d/%d号：未进入游戏，开始异常账号清理…" % (step, count))
                     _inv_ok = _invalid_account_flow(
@@ -2433,9 +2541,23 @@ def _lian_worker(w, btn, count):
                     moved, mmsg = True, ""
                     set_status("第%d/%d号：账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动" % (step, count, acct))
                 elif not _is_face_now:
-                    moved, mmsg = True, ""
-                    set_status("第%d/%d号：账号 %s 不是人脸异常（%s），不写入「盒子无效」，直接下一号" % (
-                        step, count, acct, str(_flow_inv_reason_get() or _tag or "未进游戏")))
+                    _mv_acct = ""
+                    try:
+                        _mv_acct = _ocr_login_box_email(w) or ""
+                    except Exception:
+                        _mv_acct = ""
+                    if not _mv_acct:
+                        _mv_acct = acct
+                    if _mv_acct and _mv_acct != acct:
+                        set_status("第%d/%d号：图上邮箱 %s 与当前账号 %s 不一致，不动 WPS，跳过本号（防串号）" % (step, count, _mv_acct, acct))
+                        _log("lian acct mismatch no-move dev=%s img=%s cur=%s" % (_live_dev_no(w), _mv_acct, acct))
+                        _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
+                        invalid_count += 1
+                        return True
+                    _raw_use = row_line
+                    set_status("第%d/%d号：异常账号，识别图中邮箱 %s，直接移入「盒子无效」…" % (step, count, _mv_acct))
+                    moved, mmsg = _wps_move_sync(_mv_acct, _raw_use, "invalid",
+                                                 reason=(_tag or _flow_inv_reason_get() or "异常账号"))
                 else:
                     if _lian_stopped(w):
                         set_status("已停止")
@@ -2446,8 +2568,9 @@ def _lian_worker(w, btn, count):
                     set_status("WPS 写入「盒子无效」失败：%s" % mmsg)
                     return False
                 invalid_count += 1
+                _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
                 if not _is_face_now and not _uc_face_moved:
-                    set_status("第%d/%d号为异常账号（非人脸，未写入「盒子无效」），准备下一号" % (step, count))
+                    set_status("第%d/%d号为异常账号（非人脸）：已识别邮箱并记入「盒子无效」，准备下一号" % (step, count))
                 elif _tag:
                     set_status("第%d/%d号为异常账号（%s）：已关闭验证并记入「盒子无效」" % (step, count, _tag))
                 else:
@@ -2585,6 +2708,7 @@ def _lian_worker(w, btn, count):
             except Exception:
                 pass
             ok_count += 1
+            _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
             set_status("第%d/%d号完成：登录成功→绑定填入换号数据→移入「盒子库存（已用）」" % (step, count))
         else:
             if invalid_count:
@@ -2618,9 +2742,9 @@ def _lian_worker(w, btn, count):
                 _curtok = int(getattr(_LIAN_RUN_TLS, "token", 0) or 0)
             except Exception:
                 _curtok = 0
-            if (not _curtok) or _curtok == int(getattr(w, "_mh_lian_run_id", 0) or 0):
-                w._mh_lian_running = False
-                w._mh_lian_done = ok_count
+            w._mh_lian_running = False
+            w._mh_worker_on = False
+            w._mh_lian_done = ok_count
         except Exception:
             pass
 
@@ -2771,6 +2895,50 @@ if not _existing_wd:
 
 # ==================== 验证码防错发/重发 ====================
 # ===== 验证码防错发/重发 =====
+_VERIFY_TXT_PATS = (
+    r"发送\s*[：:，,。\.]?\s*([0-9]{4,8})(?![0-9])",
+    r"(?<![0-9])([0-9]{5,8})(?![0-9])\s*至",
+)
+
+
+def _ocr_verify_text_code(img_rgb, wpx=None, hpx=None):
+    """从「登录安全验证」页正文里按「发送 X 至 Y」结构取验证码，返回 (code, box, txt)。
+
+    手机号/收信号码是 10 位以上的长串，正则用前后非数字边界后不会再被截成 6 位。"""
+    try:
+        from PySide6.QtGui import QImage
+        import re as _re3
+        if wpx is None:
+            wpx = img_rgb.width()
+        if hpx is None:
+            hpx = img_rgb.height()
+        _rgb = (img_rgb if img_rgb.format() == QImage.Format_RGB888
+                else img_rgb.convertToFormat(QImage.Format_RGB888))
+        for _rr in ((0.0, 0.16, 1.0, 0.80), (0.0, 0.0, 1.0, 1.0)):
+            _its = _ocr_region_q(_rgb, _rr[0], _rr[1], _rr[2], _rr[3]) or []
+            _txt = "".join(str(x.get("text") or "") for x in _its)
+            if not _txt:
+                continue
+            for _p in _VERIFY_TXT_PATS:
+                for _m in _re3.finditer(_p, _txt):
+                    _cd = _m.group(1)
+                    if not _cd or len(_cd) < 4 or len(_cd) >= 10:
+                        continue
+                    _bx = None
+                    for _x in _its:
+                        if _cd and _cd in str(_x.get("text") or ""):
+                            _bx = (int(_x["x0"] * wpx), int(_x["y0"] * hpx),
+                                   int(_x["x1"] * wpx), int(_x["y1"] * hpx))
+                            break
+                    if _bx is None:
+                        _bx = (int(wpx * 0.25), int(hpx * 0.42),
+                               int(wpx * 0.75), int(hpx * 0.52))
+                    return _cd, _bx, _txt
+    except Exception as _e:
+        _log("ocr text code err %r" % (_e,))
+    return None, None, None
+
+
 def _ocr_verify_screen_once(w, shot_bytes=None):
     """识别投屏上的登录安全验证页：返回 {'code':'482579','btn':(x,y),'w':736,'h':414} 或 None。"""
     try:
@@ -2796,6 +2964,24 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
                 tot += 1
         if float(white) / max(1, tot) < 0.55:
             return None
+        # 正文「发送 X 至 Y」结构优先：印刷体整行文本 OCR 比逐字模板稳，命中即返回，
+        # 避免图形切分把 13 位手机号或页面右侧数字误当成 6 位验证码
+        try:
+            _tcd, _tbx, _ttx = _ocr_verify_text_code(img_rgb, wpx, hpx)
+        except Exception:
+            _tcd, _tbx, _ttx = None, None, ""
+        if _tcd:
+            try:
+                _rgb_t = img_rgb.convertToFormat(QImage.Format_RGB888)
+                _btn_t = _ocr_find_send_btn_rgb(_rgb_t)
+            except Exception:
+                _btn_t = None
+            _log("ocr text first code=%s box=%r btn=%r txt=%.60s"
+                 % (_tcd, _tbx, _btn_t[0] if _btn_t else None, _ttx or ""))
+            return {"code": _tcd, "box": _tbx,
+                    "btn": _btn_t[0] if _btn_t else None,
+                    "btn_box": _btn_t[1] if _btn_t else None,
+                    "w": wpx, "h": hpx}
         # 找白色页面主体的横向范围，排除右侧投屏工具栏（红按钮/文字会让整屏连成一个文本带）
         x0, x1 = 0, wpx - 1
         try:
@@ -2854,6 +3040,7 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
         # 用列投影把每个字符切开，找连续 6 个窄数字（手机号是 13 位长串，会被排除）。
         try:
             # 不同清晰度/抗锯齿下相邻数字可能粘连或断裂，多阈值尝试列切分
+            _cand = []
             for th in (210, 180, 170, 160, 150, 140):
                 for (by0, by1) in bands:
                     bh = by1 - by0 + 1
@@ -2882,17 +3069,19 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
                         if rw < 2:
                             # 细小标点不打断同一串数字（数字 1 很窄，宽度 3~4 像素，不能跳过）
                             continue
-                        if rw > 12:
-                            if len(cur) == 6:
-                                groups.append(cur)
-                            cur = []
-                            continue
                         ys = [y for y in range(by0, by1 + 1)
                               if any(buf[y * bpl + x] < th for x in range(a, b + 1))]
                         if not ys:
                             continue
                         ya, yb = min(ys), max(ys)
                         ch = yb - ya + 1
+                        # 字宽上限必须按字高动态给：736x414 的高清投屏一个数字宽 15~16px，
+                        # 写死 >12 就当成「长串」整行断开，验证码一个都切不出来（表现为 no code）
+                        if rw > max(16, int(round(ch * 1.15))):
+                            if len(cur) == 6:
+                                groups.append(cur)
+                            cur = []
+                            continue
                         if ch < 10 or ch > 26:
                             if len(cur) == 6:
                                 groups.append(cur)
@@ -2919,12 +3108,38 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
                         groups.append(cur)
                     for g in groups:
                         if len(g) == 6 and sum(c[5] for c in g) / 6.0 >= 0.72:
-                            code = "".join(c[4] for c in g)
-                            box = (g[0][0], min(c[2] for c in g), g[-1][1], max(c[3] for c in g))
-                            btn = _ocr_find_send_btn_rgb(img_rgb.convertToFormat(QImage.Format_RGB888))
-                            _log("ocr inline code=%s box=%r btn=%r th=%s" % (code, box, btn[0] if btn else None, th))
-                            return {"code": code, "box": box, "btn": btn[0] if btn else None,
-                                    "btn_box": btn[1] if btn else None, "w": wpx, "h": hpx}
+                            _cand.append((sum(c[5] for c in g) / 6.0,
+                                          "".join(c[4] for c in g),
+                                          (g[0][0], min(c[2] for c in g), g[-1][1], max(c[3] for c in g)),
+                                          th))
+            # 多阈值逐位投票：某一档把 3 看成 2 也带不偏整串
+            if _cand:
+                _slot = []
+                for _k in range(6):
+                    _vd = {}
+                    for _s2, _cd, _bx, _t2 in _cand:
+                        _vd[_cd[_k]] = _vd.get(_cd[_k], 0.0) + _s2
+                    _slot.append(max(_vd.items(), key=lambda kv: kv[1])[0])
+                _code = "".join(_slot)
+                _best = max(_cand, key=lambda t: t[0])
+                _box = _best[2]
+                # 文本交叉校验：正文「发送 X 至 Y」结构最可靠，图形切分容易把
+                # 13 位手机号/收信号码切成 6 位错码，两者不一致时以文本为准
+                try:
+                    _tcode, _tbox, _ttxt = _ocr_verify_text_code(img_rgb, wpx, hpx)
+                except Exception:
+                    _tcode, _tbox, _ttxt = None, None, ""
+                if _tcode and _tcode != _code:
+                    _log("ocr code fix inline=%s text=%s txt=%.60s"
+                         % (_code, _tcode, _ttxt or ""))
+                    _code = _tcode
+                    _box = _tbox or _box
+                btn = _ocr_find_send_btn_rgb(img_rgb.convertToFormat(QImage.Format_RGB888))
+                _log("ocr inline code=%s cand=%s box=%r btn=%r th=%s n=%d"
+                     % (_code, ",".join("%s@%s" % (t[1], t[3]) for t in _cand), _box,
+                        btn[0] if btn else None, _best[3], len(_cand)))
+                return {"code": _code, "box": _box, "btn": btn[0] if btn else None,
+                        "btn_box": btn[1] if btn else None, "w": wpx, "h": hpx}
         except Exception as _ie:
             _log("ocr inline err %r" % (_ie,))
         found = []
@@ -3012,6 +3227,22 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
             if len(run) == 6:
                 found.append(run)
         if not found:
+            # 文本兜底：验证码直接印在正文句子里（“请使用任意手机号发送 931571 至 1069…”），
+            # 小字逐字模板切分经常整串丢弃，这里用整行文本 OCR + 「发送 X 至 Y」结构兜住
+            _cd, _bx, _txt = None, None, ""
+            try:
+                _cd, _bx, _txt = _ocr_verify_text_code(img_rgb, wpx, hpx)
+            except Exception as _te:
+                _log("ocr text err %r" % (_te,))
+            if _cd:
+                _rgb2 = img_rgb.convertToFormat(QImage.Format_RGB888)
+                _btn = _ocr_find_send_btn_rgb(_rgb2)
+                _log("ocr text code=%s box=%r btn=%r txt=%.60s"
+                     % (_cd, _bx, _btn[0] if _btn else None, _txt or ""))
+                return {"code": _cd, "box": _bx,
+                        "btn": _btn[0] if _btn else None,
+                        "btn_box": _btn[1] if _btn else None,
+                        "w": wpx, "h": hpx}
             if _OCR.get("debug"):
                 _log("ocr no 6-digit run")
             return None
@@ -3019,6 +3250,15 @@ def _ocr_verify_screen_once(w, shot_bytes=None):
         rn = found[0]
         code = "".join(c[5] for c in rn)
         box = (min(c[0] for c in rn), min(c[2] for c in rn), max(c[1] for c in rn), max(c[3] for c in rn))
+        # 同样以正文「发送 X 至 Y」结构复核一次，图形切分把长串数字切碎时靠它纠正
+        try:
+            _tcd, _tbx, _ttx = _ocr_verify_text_code(img_rgb, wpx, hpx)
+        except Exception:
+            _tcd, _tbx, _ttx = None, None, ""
+        if _tcd and _tcd != code:
+            _log("ocr code fix img=%s text=%s txt=%.60s" % (code, _tcd, _ttx or ""))
+            code = _tcd
+            box = _tbx or box
         btn = _ocr_find_send_btn_rgb(img_rgb.convertToFormat(QImage.Format_RGB888))
         return {"code": code, "box": box, "btn": btn[0] if btn else None,
                 "btn_box": btn[1] if btn else None, "w": wpx, "h": hpx}
@@ -3525,6 +3765,60 @@ def _invalid_account_flow(w, stop_fn=None, status_fn=None, acct=""):
     return _invalid_account_flow_orig(w, stop_fn=stop_fn, status_fn=_stf_, acct=acct)
 
 
+def _wps_delete_row_at(cdp, row_no, expect_next=None, max_row=900, sheet_prefix="盒子（全新"):
+    """只删这一行：走 WPS JSAPI 把 A{row}:I{row} 下方上移，不动其它列、不重写整表。
+    成功返回 True；失败返回 False，由调用方回退（整表重写）。"""
+    try:
+        rn = int(row_no)
+        if rn < 1:
+            return False
+        import json as _json_d
+        js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+              "const sh=await wb.Worksheets;let s=null;"
+              "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
+              "if(nm.indexOf(" + _json_d.dumps(str(sheet_prefix)) + ")>=0){s=x;break;}}"
+              "if(!s)return 'nosheet';"
+              "const rg=await s.Range('A" + str(rn) + ":I" + str(rn) + "');"
+              "await rg.Delete(-4162);"
+              "return 'ok';}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = str(cdp.ev(js) or "")
+        _log("wps del row api row=%s res=%s" % (rn, r[:60]))
+        if r.startswith("ok"):
+            return True
+        return False
+    except Exception as e:
+        _log("wps del row api err row=%s %r" % (row_no, e))
+        return False
+
+
+def _wps_purge_blank(cdp, sheet_prefix):
+    """把指定盒子表内部（数据区中间）的整行空行删掉，按 A:L 整行上移，时间列跟着走。
+    只删「最后一个数据行之前」的空行，表尾大片空白不动。返回删除行数。"""
+    try:
+        import json as _json
+        js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+              "const sh=await wb.Worksheets;const cnt=await sh.Count;let s=null;"
+              "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const np=await it.Name;const nm=String(np);"
+              "if(nm.indexOf(" + _json.dumps(str(sheet_prefix)) + ")>=0){s=it;break;}}"
+              "if(!s)return 'nosheet';"
+              "const v=await (await s.Range('A1:I500')).Value;let last=0;const blank=[];"
+              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
+              "for(let c=0;c<9;c++){const t=row[c];if(String(t==null?'':t).trim()!==''){any=true;break}}"
+              "if(any)last=r+1;else blank.push(r+1);}"
+              "const inB=blank.filter(function(r){return r<last});"
+              "let del=0;"
+              "for(let k=inB.length-1;k>=0;k--){const r=inB[k];"
+              "try{const rg=await s.Range('A'+r+':L'+r);await rg.Delete(-4162);del++;}catch(e){}}"
+              "return 'del '+del;}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = str(cdp.ev(js) or "")
+        if r.startswith("del") and not r.endswith(" 0"):
+            _log("wps purge blank %s -> %s" % (sheet_prefix, r[:24]))
+        return r
+    except Exception as e:
+        _log("wps purge blank err %r" % (e,))
+        return ""
+
+
 def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
     """把「盒子（全新）」一行规范化后移到目标表末尾，再从源表清掉。"""
     try:
@@ -3595,12 +3889,16 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         phys = _wps_read_region_rows(cdp, 400)
         dest_rows = []
         seen = set()
-        for x in phys:
+        _last_nz = 0
+        for _pi, x in enumerate(phys):
             nx = _wps_norm_row(x)
-            if nx and nx.lower() not in seen:
+            if not nx:
+                continue
+            _last_nz = _pi + 1
+            if nx.lower() not in seen:
                 seen.add(nx.lower())
                 dest_rows.append(nx)
-        next_row = len(phys) + 1
+        next_row = _last_nz + 1
         _wps_escape_copy(cdp)
         _saved_clip = _win_clip_get()
         try:
@@ -3616,26 +3914,59 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
             _time.sleep(0.90)
         finally:
             _win_clip_set(_saved_clip)
-        # 只回读刚粘贴的那一小段（前后各留一行），别整表 400 行再读一遍
-        after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, next_row + 2, max(1, next_row - 1))]
-        after_rows = [x for x in after_rows if x]
-        ok_dest = any(x == target for x in after_rows)
-        if not ok_dest and email:
-            ok_dest = any(str(email).lower() in x.lower() for x in after_rows)
-        dest_count = sum(1 for x in phys if _wps_norm_row(x)) + 1
-        if not ok_dest:
-            _wps_replace_open_sheet(cdp, dest_rows, dest_rows + [target],
-                                    clear_rows=max(len(phys) + 5, 60))
-            after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, 400)]
+        # 只回读刚粘贴的那一小段（前后各留一行）；WPS 大表粘贴偶尔要 1~3 秒才落地，多次轮询避免误判失败
+        after_rows = []
+        ok_dest = False
+        for _try in range(8):
+            try:
+                after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, next_row + 2, max(1, next_row - 1))]
+            except Exception:
+                after_rows = []
             after_rows = [x for x in after_rows if x]
             ok_dest = any(x == target for x in after_rows)
             if not ok_dest and email:
                 ok_dest = any(str(email).lower() in x.lower() for x in after_rows)
+            if ok_dest:
+                break
+            _time.sleep(0.5)
+        dest_count = sum(1 for x in phys if _wps_norm_row(x)) + 1
+        if not ok_dest:
+            # 单行重试：重新定位末尾行再粘一次。绝不整表重写，避免动到未使用的账号行
+            try:
+                _wps_escape_copy(cdp)
+                _physA = _wps_read_region_rows(cdp, 900)
+                _nextA = 1
+                for _pi2, _x2 in enumerate(_physA):
+                    if _wps_norm_row(_x2):
+                        _nextA = _pi2 + 2
+                _svA = _win_clip_get()
+                try:
+                    _win_clip_set(target)
+                    _wps_select_range(cdp, "A%d" % _nextA)
+                    cdp.key("v", "KeyV", 86, 2)
+                    _time.sleep(0.85)
+                finally:
+                    _win_clip_set(_svA)
+                after_rows = [_wps_norm_row(x) for x in _wps_read_region_rows(cdp, _nextA + 2, max(1, _nextA - 1))]
+                after_rows = [x for x in after_rows if x]
+                ok_dest = any(x == target for x in after_rows)
+                if not ok_dest and email:
+                    ok_dest = any(str(email).lower() in x.lower() for x in after_rows)
+                if ok_dest:
+                    dest_count = sum(1 for x in _physA if _wps_norm_row(x)) + 1
+            except Exception as _e_rp:
+                _log("wps dest repaste err %r" % (_e_rp,))
             if not ok_dest:
+                _log("wps dest write failed acct=%s dest=%s（未整表重写，源表保持原样）" % (email, dest_label))
                 return False, "写入「%s」失败" % dest_label
-            dest_count = len(after_rows)
         if dest_label == "盒子无效":
             _fama_apply_acc_counts(invalid=dest_count)
+        try:
+            # 每次写入后顺手清掉目标表内部空行，避免越攒越多
+            if (dest_count or 0) <= 1200:
+                _wps_purge_blank(cdp, dest_prefix)
+        except Exception as _e_pb:
+            _log("wps purge dest err %r" % (_e_pb,))
         try:
             # 「数据总量」K1 由后台守护线程每 2.5 秒直接刷新，这里不再反复读/写 K1（每次省 1~3 秒）
             if not _WPS_TOTAL_WATCH.get("thread"):
@@ -3643,13 +3974,55 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         except Exception as _e_tb:
             _log("wps dest total box err %r" % (_e_tb,))
 
-        # 2) 从「盒子（全新）」清掉该行
+        # 2) 从「盒子（全新）」清掉该行：只删这一行（选中整行 + Ctrl+-），不整表清空重写
         if not _wps_open_sheet(cdp, "盒子（全新"):
             return False, "切回「盒子（全新）」失败"
-        remaining = rows[:idx] + rows[idx + 1:]
-        # _wps_replace_open_sheet 内部已回读整表比对（不一致会重试并回滚），不再重复整表读取校验
-        if not _wps_replace_open_sheet(cdp, rows, remaining, clear_rows=len(rows) + 5):
-            return False, "清空源表后校验失败"
+        _deleted = False
+        try:
+            _phys2 = _wps_read_region_rows(cdp, 900)
+            _ip = -1
+            for _i2, _r2 in enumerate(_phys2):
+                if _wps_norm_row(_r2) == _wps_norm_row(target):
+                    _ip = _i2
+                    break
+            if _ip < 0 and el:
+                for _i2, _r2 in enumerate(_phys2):
+                    if any(c.strip().lower() == el for c in str(_r2).split("\t")):
+                        _ip = _i2
+                        break
+            if _ip >= 0:
+                _next_line = ""
+                for _r3 in _phys2[_ip + 1:]:
+                    if _wps_norm_row(_r3):
+                        _next_line = _r3
+                        break
+                _deleted = bool(_wps_delete_row_at(cdp, _ip + 1, expect_next=_next_line))
+        except Exception as _e_del:
+            _log("wps del src row err %r" % (_e_del,))
+            _deleted = False
+        if _deleted:
+            _ph3 = _wps_read_region_rows(cdp, 900)
+            remaining = [_wps_norm_row(x) for x in _ph3 if _wps_norm_row(x)]
+            if any(_wps_norm_row(x) == _wps_norm_row(target) for x in _ph3):
+                _log("wps del row verify fail, retry single row (no rewrite)")
+                _deleted = False
+        if not _deleted:
+            # 再试一次：重读定位后按行号删（只动这一行，绝不整表重写）
+            try:
+                _ph4 = _wps_read_region_rows(cdp, 900)
+                for _i4, _r4 in enumerate(_ph4):
+                    if _wps_norm_row(_r4) == _wps_norm_row(target):
+                        _wps_delete_row_at(cdp, _i4 + 1)
+                        break
+                _ph5 = _wps_read_region_rows(cdp, 900)
+                _deleted = not any(_wps_norm_row(x) == _wps_norm_row(target) for x in _ph5)
+                if _deleted:
+                    remaining = [_wps_norm_row(x) for x in _ph5 if _wps_norm_row(x)]
+            except Exception as _e_d2:
+                _log("wps del src row retry err %r" % (_e_d2,))
+        if not _deleted:
+            _log("wps del src row failed acct=%s（不整表重写，未使用账号一行未动）" % (email,))
+            return False, "源表删除该行失败"
         _fama_apply_acc_counts(unused=_wps_count_unused_rows(remaining))
         try:
             if not _WPS_TOTAL_WATCH.get("thread"):
@@ -3667,6 +4040,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
             _log("buhao record err %r" % (_e_h,))
         try:
             _wps_open_sheet(cdp, "盒子（全新")
+            _wps_purge_blank(cdp, "盒子（全新")
         except Exception:
             pass
         _log("wps move ok acct=%s dest=%s left=%d took=%.1fs" % (
@@ -3678,53 +4052,63 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
 
 
 def _wps_note_invalid_reason(cdp, email, reason):
-    '''在「盒子无效」最后一行 J 列（备注）写异常原因。'''
-    t = str(reason or "").strip()
-    el = str(email or "").strip().lower()
-    if not t:
+    '''「盒子无效」该账号所在行：J 列写异常原因，右侧列写精确到秒的时间（文本、红字）。'''
+    import json as _json
+    t = str(reason or "").strip() or "未知"
+    em = str(email or "").strip().lower()
+    if not em:
         return False
-    if not _wps_open_sheet(cdp, "盒子无效"):
-        return False
-    phys = []
-    for _try in range(2):
-        phys = _wps_read_region_rows(cdp, 400)
-        if phys:
-            break
-        _time.sleep(0.35)
-    row_no = 0
-    if el:
-        for i, x in enumerate(phys):
-            if el in str(x).lower():
-                row_no = i + 1
-    if not row_no:
-        row_no = len(phys)
-    if row_no < 1:
-        return False
-    _wps_escape_copy(cdp)
-    _saved = _win_clip_get()
+    ts = _time.strftime("%Y-%m-%d %H:%M:%S")
     try:
-        _win_clip_set("异常原因：" + t)
-        _wps_select_range(cdp, "J%d" % row_no)
-        cdp.key("v", "KeyV", 86, 2)
-        _time.sleep(0.7)
-    finally:
-        _win_clip_set(_saved)
-    _log("wps note invalid row=%d acct=%s reason=%s" % (row_no, el, t))
-    try:
-        _wps_open_sheet(cdp, "盒子（全新")
-    except Exception:
-        pass
-    return True
+        js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
+              "const sh=await wb.Worksheets;let s=null;"
+              "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
+              "if(nm.indexOf('盒子无效')>=0){s=x;break;}}"
+              "if(!s)return 'nosheet';"
+              "const v=await (await s.Range('A1:I500')).Value;let hit=0;"
+              "const em=" + _json.dumps(em) + ";"
+              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
+              "const tt=String(row[c]||'').trim().toLowerCase();"
+              "if(tt&&tt.indexOf(em)>=0){hit=r+1;break;}}if(hit)break;}"
+              "if(!hit)return 'norow';"
+              "let tcol='K';"
+              "try{const k1=String((await (await s.Range('K1')).Value)||'');"
+              "if(k1.indexOf('数据总量')>=0)tcol='L';}catch(e){}"
+              "try{const j1=await s.Range('J1');"
+              "if(!String((await j1.Value)||'').trim()){await (j1.Value=[['异常原因']]);}}catch(e){}"
+              "const cj=await s.Range('J'+hit);"
+              "try{await (cj.NumberFormat='@');}catch(e){}"
+              "await (cj.Value=" + _json.dumps([["异常原因：" + t]]) + ");"
+              "try{await (cj.Font.Color=255);}catch(e){}"
+              "try{const jw=await s.Range('J2');await (jw.ColumnWidth=22);}catch(e){}"
+              "const ct=await s.Range(tcol+hit);"
+              "try{await (ct.NumberFormat='@');}catch(e){}"
+              "await (ct.Value=" + _json.dumps([[ts]]) + ");"
+              "try{await (ct.Font.Color=255);}catch(e){}"
+              "try{const tw=await s.Range(tcol+'2');await (tw.ColumnWidth=20);}catch(e){}"
+              "return 'ok row='+hit+' col='+tcol+' ts='+" + _json.dumps(ts) + ";"
+              "}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = cdp.ev(js)
+        _log("wps note invalid acct=%s reason=%s res=%s" % (em, t, r))
+        return "ok" in str(r or "")
+    except Exception as _e:
+        _log("wps note invalid err %r" % (_e,))
+        return False
+
+
+def _wps_note_invalid_time(cdp, email, row_no):
+    '''兼容旧调用：原因与时间已由 _wps_note_invalid_reason 一次写入。'''
+    return ""
 
 
 def _wps_used_date_write(cdp, email):
-    '''在「盒子库存（已用）」该账号所在行的 J 列写放入日期（YYYY-MM-DD）。'''
+    '''在「盒子库存（已用）」该账号所在行的 J 列写放入时间（YYYY-MM-DD HH:MM:SS，含分秒）。'''
     try:
         import json as _json
         em = str(email or "").strip().lower()
         if not em:
             return ""
-        d = _time.strftime("%Y-%m-%d")
+        d = _time.strftime("%Y-%m-%d %H:%M:%S")
         js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
               "const sh=await wb.Worksheets;let s=null;"
               "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
@@ -3734,9 +4118,10 @@ def _wps_used_date_write(cdp, email):
               "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
               "if(String(row[c]||'').trim().toLowerCase()===" + _json.dumps(em) + "){hit=r+1;break;}}if(hit)break;}"
               "if(!hit)return 'norow';"
-              "try{const h=await (await s.Range('J1')).Value;if(!String(h||'').trim()){await ((await s.Range('J1')).Value='放入日期');}}catch(e){}"
+              "try{const h=await (await s.Range('J1')).Value;if(!String(h||'').trim()){await ((await s.Range('J1')).Value='放入时间');}}catch(e){}"
               "const rg=await s.Range('J'+hit);"
               "await (rg.Value=" + _json.dumps([[d]]) + ");"
+              "try{await (rg.NumberFormat='@');}catch(e){}"
               "try{await (rg.Font.Color=255);}catch(e){}\n"
               "return 'ok '+hit;}catch(e){return 'err '+String(e&&e.message||e)}})()")
         r = cdp.ev(js)
@@ -3751,7 +4136,7 @@ def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None)
     ok, msg = _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label)
     if ok and "盒子无效" in str(dest_label or ""):
         try:
-            _wps_note_invalid_reason(cdp, email, note or _flow_inv_reason_get())
+            _wps_note_invalid_reason(cdp, email, note or _flow_inv_reason_get() or "安全验证")
         except Exception as _e:
             _log("wps note invalid err %r" % (_e,))
     if ok and "盒子库存" in str(dest_label or ""):
@@ -3761,6 +4146,37 @@ def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None)
             _log("wps used date wrap err %r" % (_e,))
     return ok, msg
 
+
+def _ocr_login_box_email(w=None):
+    """邮箱账号密码登录页：识别输入框里的邮箱（异常账号直接移入「盒子无效」用）。"""
+    import re as _re_e
+    try:
+        q = None
+        try:
+            q = _shot_q()
+        except Exception:
+            q = None
+        if q is None and w is not None:
+            try:
+                from PySide6.QtGui import QImage as _QIm
+                _im = _dev_shot_image(w)
+                q = _im.convertToFormat(_QIm.Format_RGB888) if _im is not None else None
+            except Exception:
+                q = None
+        if q is not None:
+            for _rg in ((0.26, 0.32, 0.66, 0.44), (0.20, 0.26, 0.72, 0.50), (0.0, 0.0, 1.0, 1.0)):
+                try:
+                    items = _ocr_region_q(q, _rg[0], _rg[1], _rg[2], _rg[3]) or []
+                except Exception:
+                    items = []
+                txt = "".join(str(x.get("text") or "") for x in items)
+                m = _re_e.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,6}", txt)
+                if m:
+                    _log("ocr login email hit=%s rg=%s" % (m.group(0).lower(), _rg,))
+                    return m.group(0).lower()
+    except Exception as e:
+        _log("ocr login email err %r" % (e,))
+    return ""
 
 def _wps_move_invalid_row(cdp, row_line, email, reason=""):
     return _wps_move_to_sheet(cdp, row_line, email, "盒子无效", "盒子无效",
@@ -3795,7 +4211,7 @@ def _wps_move_sync_orig(acct, raw, dst):
 
 def _wps_move_sync(acct, raw, dst, reason=""):
     if dst == "invalid":
-        _rk = reason or _flow_inv_reason_get()
+        _rk = reason or _flow_inv_reason_get() or "安全验证"
         lk = _wps_lock()
         if lk is not None:
             lk.acquire()
@@ -4136,6 +4552,27 @@ def _fill_bind_data(w, btn):
     except Exception:
         ok_uc, em_uc = False, ""
     if not ok_uc:
+        # 兜底：绑定填的必须是当前设备画面上正在登录的账号，
+        # 不能因为没识别成「用户中心」就回退去 WPS 盒子（全新）第一条（会填错号）。
+        try:
+            import re as _re_fb
+            _qf = _dev_shot_image(w)
+            _emf = ""
+            if _qf is not None:
+                try:
+                    _itf = _ocr_region_q(_qf, 0.0, 0.0, 1.0, 1.0) or []
+                except Exception:
+                    _itf = []
+                _txf = "".join(str(x.get("text") or "") for x in _itf)
+                _mf = _re_fb.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,6}", _txf)
+                if _mf:
+                    _emf = _mf.group(0).lower()
+            if _emf:
+                ok_uc, em_uc = True, _emf
+                _log("fill uc fallback by screen ocr dev=%s email=%s" % (_live_dev_no(w), _emf))
+        except Exception as _e_fb:
+            _log("fill uc fallback err %r" % (_e_fb,))
+    if not ok_uc:
         return _orig_fill_bind_data_uc(w, btn)
     dev = _live_dev_no(w)
     if not em_uc:
@@ -4345,7 +4782,38 @@ except Exception:
 
 
 def _flow_rt_fetch(timeout=12):
-    """拉取推送的登录/一键连流程（GitHub API 带 token 优先，失败回落 jsdelivr）。"""
+    """本地优先读流程源码；云端仅在本地拿不到时使用。
+    远端 token 失效、仓库还挂着残缺旧版（175266 字节）时，云端会每 3 秒把本地新版整片覆盖回去，
+    表现就是刚改好的流程过几秒又变回旧行为（验证码不识别、移错号），所以这里本地优先。"""
+    try:
+        _cand = []
+        try:
+            _cp = globals().get("_flow_rt_cache_path")
+            if callable(_cp):
+                _pv = _cp()
+                if _pv:
+                    _cand.append(_pv)
+        except Exception:
+            pass
+        try:
+            if __file__:
+                _cand.append(__file__)
+        except Exception:
+            pass
+        _cand.append("C:\\wxsniff\\pc_flow_cache.py")
+        _cand.append("D:\\梦幻投屏开发\\梦幻源码\\pc_flow.py")
+        for _p in _cand:
+            try:
+                if not _p or not str(_p).lower().endswith(".py"):
+                    continue
+                with open(_p, "r", encoding="utf-8") as _f:
+                    _body = _f.read()
+                if _body and "FLOW_VER" in _body and len(_body) > 200000:
+                    return _body
+            except Exception:
+                continue
+    except Exception as _e0:
+        _log("flow rt local fetch err %r" % (_e0,))
     try:
         return _flow_rt_fetch_cloud_unused(timeout=timeout)
     except Exception as _e:
@@ -4873,18 +5341,65 @@ def _mh_db_collect(panel=None, tag=""):
     if panel is None:
         L.append("· 没拿到面板对象")
     else:
-        try:
-            _ng = len(getattr(panel, "_raw_groups", []) or [])
-        except Exception:
-            _ng = -1
-        L.append("· 当前 %d 组 ｜ 最近拉取 %s ｜ 最近比对 %s" % (
-            _ng,
-            _mh_db_ago(getattr(panel, "_mh_pull_ts", 0)),
-            _mh_db_ago(getattr(panel, "_mh_match_ts", 0))))
-        try:
-            L.append("· 状态：%s" % (panel.lab_stat.text() or ""))
-        except Exception:
-            pass
+        _rg = getattr(panel, "_raw_groups", None)
+        if _rg is not None or hasattr(panel, "_mh_pull_ts"):
+            try:
+                _ng = len(_rg or [])
+            except Exception:
+                _ng = -1
+            _pts = float(getattr(panel, "_mh_pull_ts", 0) or 0)
+            if _pts > 0:
+                _pull_s = _mh_db_ago(_pts)
+            else:
+                # 面板没装到拉取埋点时，退回看抓取端数据文件有多新，避免误报「没跑过」
+                _rci = _mh_db_file_info(_o.path.join(r"C:\wxsniff", "rcv_raw.json"))
+                _pull_s = ("抓取端数据 %.0f 秒前" % _rci["age"]) if _rci else "不在"
+            L.append("· 当前 %d 组 ｜ 最近拉取 %s ｜ 最近比对 %s" % (
+                _ng, _pull_s, _mh_db_ago(getattr(panel, "_mh_match_ts", 0))))
+            try:
+                L.append("· 状态：%s" % (panel.lab_stat.text() or ""))
+            except Exception:
+                pass
+        else:
+            # 运行版面板没有埋点：退回读实时文件 + 真实控件，避免误报「0 组 / 没跑过」
+            _li = _mh_db_file_info(_o.path.join(r"C:\wxsniff", "live.json"))
+            _ji = _mh_db_file_info(_o.path.join(r"C:\wxsniff", "job_live.json"))
+            _lc = 0
+            try:
+                import json as _jj
+                with open(_o.path.join(r"C:\wxsniff", "live.json"), "r", encoding="utf-8") as _f3:
+                    _dd3 = _jj.load(_f3)
+                if isinstance(_dd3, dict):
+                    _lc = int(_dd3.get("count") or 0)
+                if _lc <= 0 and _li:
+                    _lc = max(0, _li["n"])
+            except Exception:
+                _lc = (_li["n"] if _li else 0)
+            _ng = 0
+            try:
+                _ng = len(getattr(panel, "groups", []) or [])
+            except Exception:
+                pass
+            _nr = _nl = 0
+            try:
+                _nr = len(getattr(panel, "rows", []) or [])
+                _nl = len(getattr(panel, "bind_rows", []) or [])
+            except Exception:
+                pass
+            L.append("· 收货 %d 条 ｜ 绑定 %d 台 ｜ 金币 %d 行 ｜ 分组 %d 组" % (_lc, _nl, _nr, _ng))
+            L.append("· 最近拉取 %s ｜ 最近比对输入 %s" % (
+                ("%.0f 秒前" % _li["age"]) if _li else "不在",
+                ("%.0f 秒前" % _ji["age"]) if _ji else "不在"))
+            _st = ""
+            for _attr in ("stat", "lab_stat"):
+                try:
+                    _st = getattr(panel, _attr).text() or ""
+                except Exception:
+                    _st = ""
+                if _st:
+                    break
+            if _st:
+                L.append("· 状态：%s" % _st)
     # 守护
     _gl = _o.path.join(r"C:\wxsniff", "guard.log")
     if _o.path.isfile(_gl):
@@ -5505,6 +6020,10 @@ def _mh_pull_lamp_install():
 
             def _on_auto_done(self, p):
                 r = _oadr(self, p)
+                try:
+                    self._mh_pull_ts = _t5.time()   # 自动拉取完成即算一次拉取（埋点补齐）
+                except Exception:
+                    pass
                 try:
                     _r7 = (p or {}).get("res") or []
                     if p and p.get("ok") and _r7:
@@ -8469,7 +8988,9 @@ def _mh_role_fast_patch():
             except Exception:
                 continue
         if _rt is None or _target is None:
-            _log("role fast patch: _ROLE_TILE not found")
+            if not globals().get("_MH_RFP_QUIET"):
+                globals()["_MH_RFP_QUIET"] = True
+                _log("role fast patch: _ROLE_TILE not found (silenced)")
             return
         _tm = _rt.get("timer")
         if _tm is None or getattr(_tm, "_mh_role_fast", False):
@@ -8672,6 +9193,10 @@ def _mh_remove_role_overlay():
                 continue
         if _target is None:
             _log("remove role overlay: module not found")
+            return
+        # 已经清过一次就当空操作：这个函数挂在 1 秒定时器上，
+        # 每趟都 app.allWidgets() 扫全部顶层窗口太贵，会把界面拖卡。
+        if _rt.get("removed"):
             return
 
         def _clean_tile(tile):
@@ -12192,6 +12717,13 @@ def _lian_pause_gate(pw):
 
 
 def _lian_stopped(w):
+    """停止判定只认两件事：显式停止标记、运行令牌被换掉。
+    不看界面按钮文字（按钮文案是最后才同步的，worker 抢跑时会被误判成已停止）。"""
+    try:
+        if bool(getattr(w, "_mh_lian_stop", False)):
+            return True
+    except Exception:
+        pass
     try:
         tok = int(getattr(_LIAN_RUN_TLS, "token", 0) or 0)
         if tok and getattr(_LIAN_RUN_TLS, "w", None) is w:
@@ -12199,16 +12731,28 @@ def _lian_stopped(w):
                 return True
     except Exception:
         pass
-    try:
-        return _lian_stopped_ui_orig(w)
-    except Exception:
-        return True
+    return False
 
 
 # ---- 步骤日志：线程安全的待写队列，GUI 线程按需刷入并智能跟随底部 ----
 def _lian_append_log(w, text):
     try:
         line = "%s  %s" % (_time.strftime("%H:%M:%S"), str(text))
+        try:
+            _mh_log_buf_add(line, w)
+        except Exception:
+            pass
+        # 优先实时输出到面板（Qt 信号会自动跨线程排队到主线程），队列只做兜底
+        _emitted = False
+        try:
+            _br = getattr(w, "_mh_lian_log_bridge", None)
+            if _br is not None:
+                _br.logged.emit(str(text))
+                _emitted = True
+        except Exception:
+            _emitted = False
+        if _emitted:
+            return
         key = id(w)
         ent = _LIAN_LOG_Q.get(key)
         if ent is None or ent[0]() is not w:
@@ -12239,10 +12783,8 @@ def _lian_drain_log_queue(w):
             return
         ent[1] = []
         box = getattr(w, "b_lian_log", None)
-        if box is None or not box.isVisible():
-            # 面板还没显示：先留最后 800 行，等面板打开再刷
-            if len(lines) > 0:
-                ent[1] = lines[-800:]
+        if box is None:
+            ent[1] = lines[-800:]
             return
         sb = box.verticalScrollBar()
         at_bottom = int(sb.value()) >= int(sb.maximum()) - 4
@@ -12809,6 +13351,17 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
             if state == "tips" and _ocr_tips_is_abnormal_q(qimg):
                 _st("当前停在温馨提示弹窗（异常账号界面），转异常账号处理")
                 return False
+            if state == "role_list":
+                if _can_tap("prep_role_close", 2.2):
+                    _st("角色/选服页：点右上角 ✕ 关闭")
+                    for _rx, _ry in ((0.910, 0.065), (0.935, 0.062), (0.948, 0.032)):
+                        try:
+                            _tapf(_rx, _ry)
+                        except Exception:
+                            pass
+                        _time.sleep(0.45)
+                _time.sleep(0.5)
+                continue
             if state in ("settings", "logout_confirm"):
                 # 设置页/确认登出弹窗：按登出流程点下去（这里只负责把账号切出，之后识别到哪个界面再从哪继续）
                 if state == "settings":
@@ -12828,7 +13381,8 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                 _vw = _vw.replace(" ", "").replace("\u3000", "")
             except Exception:
                 _vw = ""
-            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw):
+            if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw) \
+                    or ("请求失败" in _vw) or ("网易账号安全中心" in _vw) or _is_safe_verify_page(qimg):
                 _vn = int(last_tap.get("_verify_n", 0) or 0) + 1
                 last_tap["_verify_n"] = _vn
                 if _vn >= 3:
@@ -13173,6 +13727,18 @@ def _ocr_login_state_q(img):
     try:
         if _mh_phone_page_text(img):
             return "phone_login"
+    except Exception:
+        pass
+    # 选服/角色页（正式服列表 + 已有角色 + 隐藏部分角色）优先识别，否则会被误判成系统设置页
+    try:
+        _t0 = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(img, 0.0, 0.0, 1.0, 1.0) or []))
+        _t0 = _t0.replace(" ", "").replace("\u3000", "")
+        if ("隐藏部分角色" in _t0) or (("已有角色" in _t0) and (("正式服" in _t0) or ("新服推荐" in _t0))):
+            return "role_list"
+        if ("安全验证" in _t0) and (("账号存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0)):
+            return "safe_verify"
+        if ("存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0) or ("经检测您的账号" in _t0):
+            return "safe_verify"
     except Exception:
         pass
     return _ocr_login_state_q_base1224e(img)
@@ -13886,7 +14452,7 @@ def _aux_panel_value(q, label_words):
 _ROLE_SCAN_TAP_REGION_FB = (0.455, 0.586)   # 标题页区服条兜底坐标（截图2 红圈位置）
 _ROLE_SCAN_TAP_EXIST_FB = (0.201, 0.319)    # 「已有角色」按钮兜底坐标（截图3 箭头位置）
 _ROLE_SCAN_TAP_CLOSE_X = (0.928, 0.072)     # 角色/区服面板右上角红色 X（截图7 箭头位置）
-_ROLE_SCAN_MIN_LEVEL = 1                     # 角色数量按角色列表里识别到的全部角色算（不再只数 55 级以上）
+_ROLE_SCAN_MIN_LEVEL = 55                    # 只数 55 级及以上角色（角色框填前 n 个序号）
 _ROLE_SCAN_BAD_SN = ("未选择", "选择服务器", "登录游戏", "游戏下载", "客服", "发送", "验证", "风险",
                      "协议", "隐私", "下一步", "网易邮箱", "快速游戏", "同意", "立即", "提示", "尊敬")
 
@@ -13986,6 +14552,83 @@ def _role_scan_ocr_digits(q):
     except Exception as _e:
         _log("role scan digits err %r" % (_e,))
         return []
+
+
+def _role_find_close_x(qimg):
+    """在手机画面右上角找红色 ✕ 的红色像素质心，返回归一化 (x, y)；找不到返回 None。"""
+    try:
+        if qimg is None:
+            return None
+        W = int(qimg.width())
+        H = int(qimg.height())
+        if W <= 0 or H <= 0:
+            return None
+        x0 = int(W * 0.86)
+        x1 = W - 1
+        y0 = 0
+        y1 = int(H * 0.15)
+        sx = 0
+        sy = 0
+        n = 0
+        for yy in range(y0, y1, 2):
+            for xx in range(x0, x1, 2):
+                c = qimg.pixelColor(xx, yy)
+                if c.red() >= 170 and c.green() <= 95 and c.blue() <= 95:
+                    sx += xx
+                    sy += yy
+                    n += 1
+        if n < 12:
+            return None
+        return (float(sx) / n / W, float(sy) / n / H)
+    except Exception as e:
+        _log("role find close x err %r" % (e,))
+        return None
+
+
+def _role_scan_card_count(q):
+    """数角色列表页的角色卡片数：按角色卡片中部那行角色名计数。
+    名字常带数字后缀或符号（如「飞龙太子20160928」「胡子哥、」），所以判据是
+    「含 >=2 个中文字符且不是菜单词/纯数字」；左侧菜单文字（时空区被 OCR 成「空区」等）要排掉。"""
+    if q is None:
+        return 0
+    try:
+        items = _ocr_region_q(q, 0.30, 0.28, 0.90, 0.92) or []
+    except Exception:
+        return 0
+    _bad = ("已有角色", "新服推荐", "正式服", "轻享服", "隐藏部分角色", "搜索", "空区",
+            "七区", "六区", "五区", "四区", "三区", "二区", "一区", "角色", "推荐")
+    xs = []
+    for it in items:
+        try:
+            t = str(it.get("text") or "").strip().replace(" ", "").replace("\u3000", "")
+            if not t:
+                continue
+            for _b in _bad:
+                if _b in t:
+                    t = ""
+                    break
+            if not t:
+                continue
+            if len(_re.findall(r"[\u4e00-\u9fa5]", t)) < 2:
+                continue
+            fx = float(it.get("fx") or 0)
+            fy = float(it.get("fy") or 0)
+            if fx < 0.32:
+                continue
+            if not (0.455 <= fy <= 0.598):
+                continue
+            dup = False
+            for x0 in xs:
+                if abs(fx - x0) < 0.06:
+                    dup = True
+                    break
+            if dup:
+                continue
+            xs.append(fx)
+            _log("role name hit=%s fx=%.3f fy=%.3f" % (t, fx, fy))
+        except Exception:
+            continue
+    return len(xs)
 
 
 def _role_scan_flow(w, stop_fn=None, status_fn=None):
@@ -14100,6 +14743,7 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
         role_page_seen = False
         digits = []
         tries_after_seen = 0
+        q_last = q
         _t0 = _time.monotonic()
         while _time.monotonic() - _t0 < 7.0:
             if _stop():
@@ -14108,6 +14752,7 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
             if q is None:
                 _time.sleep(0.4)
                 continue
+            q_last = q
             top_t = _role_scan_ocr_text(q, 0.18, 0.10, 0.99, 0.34)
             seen_now = ("隐藏" in top_t) or ("级以下" in top_t) or ("部分角色" in top_t)
             if not seen_now:
@@ -14131,22 +14776,49 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
                 continue
             _time.sleep(0.45)
 
-        levels = [int(v) for v, _cx, _cy in digits]
+        # 同一张卡的等级字常被 OCR 出多条（坐标几乎重合），先按坐标聚类去重
+        _uniq = []
+        for _v, _cx, _cy in digits:
+            _dup = False
+            for _v2, _x2, _y2 in _uniq:
+                if abs(_cx - _x2) < 0.05 and abs(_cy - _y2) < 0.05:
+                    _dup = True
+                    break
+            if not _dup:
+                _uniq.append((int(_v), _cx, _cy))
+        levels = [v for v, _cx, _cy in _uniq]
         good = [v for v in levels if v >= _ROLE_SCAN_MIN_LEVEL]
+        # 角色数量以角色卡片数为准（列表页只显示 60 级以上角色），等级字 OCR 仅作参考
+        try:
+            cards = _role_scan_card_count(q_last)
+        except Exception:
+            cards = 0
+        _n55 = len(good)
+        if _n55 <= 0:
+            _n55 = cards
+        _log("role scan cards=%s lv55=%s levels=%s" % (cards, _n55, levels))
 
         # 4) 点右上角红色 X（截图7）关闭角色/区服页，回到标题页
         #    点一次常常关不掉（红 X 有热区偏移/动画），改成最多 4 次、每次确认角色页真的消失
         if role_page_seen or server_page_seen:
             closed = False
-            _x_cands = [(0.928, 0.072), (0.951, 0.048), (0.915, 0.062)]
+            _x_cands = [(0.990, 0.043), (0.985, 0.052), (0.948, 0.030), (0.795, 0.072)]
             for _k in range(4):
                 if _stop():
                     break
-                _xcand = _x_cands[min(_k, len(_x_cands) - 1)]
+                _fx = None
+                try:
+                    _fx = _role_find_close_x(_role_scan_shot_q(w))
+                except Exception:
+                    _fx = None
+                if _fx:
+                    _xcand = _fx
+                else:
+                    _xcand = _x_cands[min(_k, len(_x_cands) - 1)]
                 _st("点红色 X 关闭角色列表页（第%d次 %s）" % (_k + 1, _xcand))
                 _tapf(_xcand[0], _xcand[1])
-                for _j in range(6):
-                    _time.sleep(0.4)
+                for _j in range(3):
+                    _time.sleep(0.35)
                     if _stop():
                         break
                     qq = _role_scan_shot_q(w)
@@ -14169,16 +14841,13 @@ def _role_scan_flow(w, stop_fn=None, status_fn=None):
         if not role_page_seen:
             _st("未进入角色列表页，跳过角色识别（角色框保持默认）")
             return ""
-        if not levels:
-            _st("未识别到角色等级数字，跳过（角色框保持默认）")
+        if _n55 <= 0:
+            _st("未识别到55级及以上角色（等级 %s），跳过（角色框保持默认）" % (",".join(str(x) for x in sorted(levels)) or "-"))
             return ""
-        if not good:
-            _st("识别到角色等级 %s，没有55级及以上角色（角色框保持默认）" % ",".join(str(x) for x in sorted(levels)))
-            return ""
-        n = len(good)
+        n = _n55
         role_str = "".join(str(i) for i in range(1, n + 1))
-        _st("识别到角色等级 %s，共 %d 个角色 → 角色框填 %s" % (
-            ",".join(str(x) for x in sorted(levels)), n, role_str))
+        _st("识别到 %d 个55级及以上角色（等级 %s）→ 角色框填 %s" % (
+            n, (",".join(str(x) for x in sorted(levels)) or "-"), role_str))
         return role_str
     except Exception as _e:
         _log("role scan flow err %r" % (_e,))
@@ -14388,6 +15057,8 @@ except Exception:
 
 # ==================== 步骤日志独立刷新定时器（面板自身的 tick 停了，日志也能继续往下走）====================
 _MH_LIAN_LOG_TIMER = {"t": None}
+_MH_LIAN_LOG_BOXES = []
+_MH_LOG_TICK_N = [0]
 
 
 def _lian_log_timer_start():
@@ -14400,13 +15071,71 @@ def _lian_log_timer_start():
         if _appg is None:
             return
         t = _QTLG()
-        t.setInterval(300)
+        t.setInterval(500)
 
         def _tickg():
+            # 关键：不能每 tick 都 allWidgets()，138 台设备下会把主线程拖死导致面板整块不刷新
             try:
-                for _wg in _QALG.instance().allWidgets():
-                    if hasattr(_wg, "b_lian_log"):
-                        _lian_drain_log_queue(_wg)
+                import weakref as _wrL
+                _MH_LOG_TICK_N[0] += 1
+                _n = _MH_LOG_TICK_N[0]
+                if _n % 20 == 1 or not _MH_LIAN_LOG_BOXES:
+                    _found = []
+                    for _wg in _QALG.instance().allWidgets():
+                        try:
+                            if hasattr(_wg, "b_lian_log"):
+                                _found.append(_wrL.ref(_wg))
+                                continue
+                            if _wg.metaObject().className() == "QPlainTextEdit":
+                                _pn = _wg
+                                for _k in range(7):
+                                    _pn = _pn.parentWidget()
+                                    if _pn is None:
+                                        break
+                                    if "lian" in str(_pn.objectName()).lower():
+                                        _found.append(_wrL.ref(_wg))
+                                        break
+                        except Exception:
+                            pass
+                    _MH_LIAN_LOG_BOXES[:] = _found
+                _alive = []
+                for _r in _MH_LIAN_LOG_BOXES:
+                    _w = _r()
+                    if _w is None:
+                        continue
+                    _alive.append(_r)
+                    try:
+                        _lian_drain_log_queue(_w)
+                    except Exception:
+                        pass
+                    try:
+                        _box = getattr(_w, "b_lian_log", None)
+                        if _box is None:
+                            try:
+                                if _w.metaObject().className() == "QPlainTextEdit":
+                                    _box = _w
+                            except Exception:
+                                _box = None
+                        _mybuf = []
+                        try:
+                            _entb = _MH_LOG_BUF_BOX.get(id(_box)) if _box is not None else None
+                            if _entb is not None and _entb[0]() is _box:
+                                _mybuf = _entb[1]
+                        except Exception:
+                            _mybuf = []
+                        if _box is not None and _mybuf:
+                            # 只在空框（刚建好）时回填一次历史；之后一律走 append，
+                            # 避免每 500ms 用旧缓冲覆盖整框导致顺序乱跳、滚动条乱跳
+                            _cur = _box.toPlainText()
+                            if not (_cur or "").strip():
+                                _box.setPlainText("\n".join(_mybuf))
+                                try:
+                                    _box.moveCursor(_box.textCursor().End)
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                _MH_LIAN_LOG_BOXES[:] = _alive
             except Exception:
                 pass
         t.timeout.connect(_tickg)
@@ -14617,3 +15346,298 @@ except Exception as _e_rt:
     except Exception:
         pass
 
+
+# ===== 统一兜底：安全验证「请求失败/网易账号安全中心」失败页也算安全验证页 =====
+try:
+    _is_safe_verify_page_prevtxt = _is_safe_verify_page
+except Exception:
+    _is_safe_verify_page_prevtxt = None
+
+
+def _is_safe_verify_page(img):
+    try:
+        if _is_safe_verify_fail_page(img):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(_is_safe_verify_page_prevtxt(img)) if _is_safe_verify_page_prevtxt is not None else False
+    except Exception:
+        return False
+
+# ===== 自动日志面板位置修正：面板被摆到屏幕外（x>窗口右边）导致看不到日志 =====
+def _mh_fix_lian_panel_pos():
+    '''6 秒巡检一次面板位置。定位统一走 _position_lian_panel 一套公式，
+    否则两套坐标互相对跳，面板就会一直闪。'''
+    try:
+        import sys as _sfp
+        from PySide6.QtWidgets import QApplication
+        _u = _sfp.modules.get("ui_tweak")
+        _pf = getattr(_u, "_position_lian_panel", None) if _u is not None else None
+        if _pf is None:
+            return
+        for w in QApplication.allWidgets():
+            try:
+                p = getattr(w, "b_lian_panel", None)
+                if p is None or not p.isVisible():
+                    continue
+                _pf(w)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+try:
+    from PySide6.QtCore import QTimer as _MHTimerFP
+
+    _MH_FP = _MHTimerFP()
+    _MH_FP.setInterval(6000)
+    _MH_FP.timeout.connect(_mh_fix_lian_panel_pos)
+    _MH_FP.start()
+    _log("lian panel pos fixer armed")
+except Exception as _fp_e:
+    try:
+        _log("lian panel pos fixer err %r" % (_fp_e,))
+    except Exception:
+        pass
+
+_MH_LIAN_LOG_BUF = []
+_MH_LIAN_LOG_BUF_DEV = {}   # dev -> [行] 双大屏各自独立
+_MH_LOG_BUF_BOX = {}        # id(日志框) -> [weakref, [行]] 每个窗口的框自己一份
+
+
+def _mh_log_buf_add(txt, w=None):
+    """按「这一块日志框」分开存缓冲：双大屏各记各的；同一设备关掉再开新窗口也是新框、不带旧日志。"""
+    try:
+        _box = getattr(w, "b_lian_log", None) if w is not None else None
+        if _box is None:
+            return
+        _k = id(_box)
+        _ent = _MH_LOG_BUF_BOX.get(_k)
+        if _ent is None or _ent[0]() is not _box:
+            import weakref as _wrb
+            _ent = [_wrb.ref(_box), []]
+            _MH_LOG_BUF_BOX[_k] = _ent
+        _buf = _ent[1]
+        _buf.append(str(txt))
+        if len(_buf) > 600:
+            del _buf[:-400]
+    except Exception:
+        pass
+# ===== 本地热执行入口：写 C:\wxsniff\hot_exec.py 后自动在进程内生效，不需要重启 =====
+_MH_HOT_STATE = {}
+
+
+def _mh_hot_exec_watch():
+    try:
+        import os as _osH
+        _hp = r"C:\wxsniff\hot_exec.py"
+        if not _osH.path.exists(_hp):
+            return
+        _mt = _osH.path.getmtime(_hp)
+        if _MH_HOT_STATE.get("mt") == _mt:
+            return
+        _MH_HOT_STATE["mt"] = _mt
+        try:
+            _src = open(_hp, encoding="utf-8").read()
+            exec(compile(_src, _hp, "exec"), globals())
+            _log("hot exec applied")
+        except Exception as _eH:
+            _log("hot exec err %r" % (_eH,))
+    except Exception:
+        pass
+
+
+try:
+    from PySide6.QtCore import QTimer as _MHT3
+    _MH_HOT_TIMER = _MHT3()
+    _MH_HOT_TIMER.setInterval(3000)
+    _MH_HOT_TIMER.timeout.connect(_mh_hot_exec_watch)
+    _MH_HOT_TIMER.start()
+    _log("hot exec watcher armed")
+    try:
+        import os as _osH2
+        _hp2 = r"C:\wxsniff\hot_exec.py"
+        if _osH2.path.exists(_hp2):
+            _MH_HOT_STATE["mt"] = _osH2.path.getmtime(_hp2)
+    except Exception:
+        pass
+except Exception as _eT3:
+    try:
+        _log("hot watcher err %r" % (_eT3,))
+    except Exception:
+        pass
+
+
+# ==================== 绑定数据：后台缺这台设备的行就自己补（insertManyData） ====================
+# 后台「绑定数据」每台设备一行，客户端只会按 _id 改，行不在就必然报
+# 「绑定数据未找到设备141」。后台前端的「数据上传」走的是
+# /user/admin/operate/data/v2/insertManyData（DataList=[Data{字段:{value,valueType}}]），
+# 这里用同一接口把缺口补平，绑定就永远找得到行。
+_MH_BIND_GAP = {"busy": False, "last": 0.0, "done": set(), "added": 0}
+
+
+def _mh_bind_params():
+    """读本机 gold.json 的后台地址/账号（面板没登录时兜底用）。"""
+    try:
+        import os as _o, json as _j
+        p = _o.path.join(_o.environ.get("APPDATA", ""), "梦幻投屏", "gold.json")
+        with open(p, "r", encoding="utf-8") as f:
+            return _j.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _mh_bind_api():
+    """优先用金币板块已登录的 api，其次自己登一个。"""
+    try:
+        panel = _find_gold_panel()
+    except Exception:
+        panel = None
+    api = getattr(panel, "api", None) if panel is not None else None
+    if api is not None and str(getattr(api, "token", "") or "").strip():
+        return api
+    try:
+        import sys as _s
+        mod = _s.modules.get("gold_api")
+        if mod is None:
+            return None
+        cfg = _mh_bind_params()
+        if not cfg.get("host"):
+            return None
+        a = mod.Api(cfg.get("host"), cfg.get("port") or 9090)
+        a.login(cfg.get("user"), cfg.get("pass"), cfg.get("safe") or "")
+        return a
+    except Exception as e:
+        _log("bind gap api err %r" % (e,))
+        return None
+
+
+def _mh_bind_types(api):
+    """后台字段名 → 类型（取不到就用已知表头兜底）。"""
+    try:
+        st = api.settings("绑定数据") or {}
+        out = []
+        for c in (st.get("表头列表") or []):
+            n = c.get("表头名称")
+            if n:
+                out.append((n, c.get("字段类型") or "字符串"))
+        if out:
+            return out
+    except Exception as e:
+        _log("bind gap settings err %r" % (e,))
+    return [("设备名", "字符串"), ("卡密", "字符串"), ("换号数据", "字符串"),
+            ("安全锁", "字符串"), ("人脸", "逻辑"), ("代理ip", "字符串"),
+            ("禁止运行的ipAB段", "字符串"), ("备注", "字符串"), ("备注2", "字符串")]
+
+
+def _mh_bind_add_row(api, key, types=None):
+    """插一行空白设备行；成功返回 True。"""
+    import datetime as _dt2
+    types = types or _mh_bind_types(api)
+    now = _dt2.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    data = {}
+    for name, vtype in types:
+        if name in ("设备名", "设备"):
+            data[name] = {"value": str(key), "valueType": vtype}
+        elif name == "更新时间":
+            data[name] = {"value": now, "valueType": vtype}
+        elif vtype == "逻辑":
+            data[name] = {"value": False, "valueType": vtype}
+        else:
+            data[name] = {"value": "", "valueType": vtype}
+    body = {"ProjectName": "绑定数据", "DeviceInfo": "web", "DataList": [data]}
+    try:
+        r = api._post("/user/admin/operate/data/v2/insertManyData", body)
+    except Exception as e:
+        _log("bind gap insert err key=%s %r" % (key, e))
+        return False
+    ok = isinstance(r, dict) and int(r.get("code") or 0) == 200
+    _log("bind gap insert key=%s ok=%r msg=%r" % (key, ok, (r or {}).get("msg")))
+    return ok
+
+
+def _mh_bind_gap_check(max_add=6):
+    """扫一遍绑定数据，把 1..最大设备号 之间缺的行补上（每轮最多补 max_add 行）。"""
+    st = _MH_BIND_GAP
+    if st.get("busy"):
+        return
+    st["busy"] = True
+    try:
+        api = _mh_bind_api()
+        if api is None:
+            return
+        rows = []
+        try:
+            rr = api.rows("绑定数据", page_size=1000)
+            rows = rr[0] if isinstance(rr, tuple) else (rr or [])
+        except Exception as e:
+            _log("bind gap rows err %r" % (e,))
+            return
+        have = set()
+        for it in rows:
+            d = (it or {}).get("d") or {}
+            v = str(d.get("设备名", d.get("设备", "")) or "").strip()
+            if v.isdigit():
+                have.add(int(v))
+        if not have:
+            return
+        top = max(have)
+        gaps = [n for n in range(1, top + 1) if n not in have and n not in st["done"]]
+        if not gaps:
+            st["last"] = _time.time()
+            return
+        _log("bind gap found %r (top=%d have=%d)" % (gaps[:10], top, len(have)))
+        types = _mh_bind_types(api)
+        for key in gaps[:max_add]:
+            if _mh_bind_add_row(api, key, types):
+                st["done"].add(key)
+                st["added"] += 1
+        st["last"] = _time.time()
+    except Exception as e:
+        _log("bind gap check err %r" % (e,))
+    finally:
+        st["busy"] = False
+
+
+def _mh_bind_gap_install():
+    """启动 8 秒后跑一次，之后每 10 分钟补一次缺口。"""
+    try:
+        from PySide6.QtCore import QTimer as _BQT, QThread as _BTH
+    except Exception:
+        return
+    if globals().get("_MH_BIND_GAP_TIMER") is not None:
+        return
+
+    class _BWorker(_BTH):
+        def run(self):
+            try:
+                _mh_bind_gap_check()
+            except Exception as e:
+                _log("bind gap worker err %r" % (e,))
+
+    def _tick():
+        try:
+            if _MH_BIND_GAP["busy"]:
+                return
+            w = _BWorker()
+            w.start()
+            globals()["_MH_BIND_GAP_THREADS"] = (globals().get("_MH_BIND_GAP_THREADS") or []) + [w]
+            globals()["_MH_BIND_GAP_THREADS"] = [x for x in globals()["_MH_BIND_GAP_THREADS"] if x.isRunning()][-3:]
+        except Exception as e:
+            _log("bind gap tick err %r" % (e,))
+
+    t = _BQT()
+    t.setInterval(600000)
+    t.timeout.connect(_tick)
+    t.start()
+    globals()["_MH_BIND_GAP_TIMER"] = t
+    _BQT.singleShot(8000, _tick)
+    _log("bind gap timer armed ver=%s" % FLOW_VER)
+
+
+try:
+    _mh_bind_gap_install()
+except Exception as _e_bg:
+    _log("bind gap install err %r" % (_e_bg,))
