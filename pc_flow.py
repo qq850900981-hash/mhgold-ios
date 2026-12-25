@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui17"
+FLOW_VER = "2026-12-26ui18"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17155,6 +17155,10 @@ def _mh_total_js_patch():
              "if(!_an)continue;"
              "var _jv=String((_rw||[])[9]==null?'':_rw[9]).trim();"
              "if(_jv.indexOf('\u5f02\u5e38\u539f\u56e0')>=0)continue;"
+             "if(/\\d{4}-\\d{1,2}-\\d{1,2}/.test(_jv)){try{var _lc=await s.Range('L'+(1+_r));"
+             "var _lv=String((await _lc.Value)||'').trim();"
+             "if(!_lv){try{await (_lc.NumberFormat='@')}catch(_e6){};await (_lc.Value=[[_jv]]);"
+             "try{await (_lc.Font.Color=255)}catch(_e7){}}}catch(_e5){}}"
              "try{var _jc=await s.Range('J'+(1+_r));"
              "await (_jc.Value=[['\u5f02\u5e38\u539f\u56e0\uff1a\u5b89\u5168\u9a8c\u8bc1']]);"
              "try{await (_jc.Font.Color=255)}catch(_e2){}_fx++;}catch(_e3){}}}catch(_e4){}};")
