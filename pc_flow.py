@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26boxmv4"
+FLOW_VER = "2026-12-26boxmv5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16513,15 +16513,9 @@ def _wps_total_js(idxs, prefixes, max_row=400):
             """for(const r of (v||[])){let any=false;for(let j=0;j<9;j++){const c=(r||[])[j];"""
             """if(String(c==null?'':c).trim()!==''){any=true;break}}if(any)n++}"""
             """try{const ov=String((await (await s.Range('K1')).Value)||'');"""
-            """if(ov.indexOf('数据总量')>=0){try{await (await s.Range('K1:O2')).UnMerge()}catch(e){}"""
-            """try{await (await s.Range('K1')).ClearContents()}catch(e2){}}}catch(e){}"""
+            """if(ov.indexOf('数据总量')>=0){try{await (await s.Range('K1')).ClearContents()}catch(e){}}}catch(e){}"""
             """const k=await s.Range('N1');const cur=String((await k.Value)||'');"""
             """const want='数据总量：'+n+'条';let wrote=false,setup=false;"""
-            """if(cur.indexOf('数据总量')<0){try{const box=await s.Range('N1:S2');"""
-            """try{box.Merge()}catch(e){}"""
-            """const c=await s.Range('N1');"""
-            """try{c.Font.Color=255;c.Font.Bold=true;c.Font.Size=14;"""
-            """c.HorizontalAlignment=-4108}catch(e){}setup=true}catch(e){}}"""
             """if(cur.trim()!==want){try{k.Formula=want;wrote=true}catch(e){}}"""
             """out.push({p:P,idx:idx,name:nm,n:n,cur:cur,want:want,wrote:wrote,setup:setup})}"""
             """return JSON.stringify(out)})()""") % (
