@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26incell2"
+FLOW_VER = "2026-12-26incell3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -16925,18 +16925,23 @@ def _mh_inv_paint():
 
 def _mh_inv_install():
     import sys as _s
-    if _MH_INV_CFG.get("watch"):
-        _mh_inv_log("invalid watch already on")
-        return
-    _MH_INV_CFG["watch"] = True
-    try:
-        _th.Thread(target=_mh_inv_watch_loop, daemon=True).start()
-    except Exception as e:
-        _mh_inv_log("invalid watch start err %r" % (e,))
+    if not _MH_INV_CFG.get("watch"):
+        _MH_INV_CFG["watch"] = True
+        try:
+            _th.Thread(target=_mh_inv_watch_loop, daemon=True).start()
+        except Exception as e:
+            _mh_inv_log("invalid watch start err %r" % (e,))
     try:
         from PySide6.QtCore import QTimer
-        ut2 = _s.modules.get("ui_tweak")
-        holder = ut2 if ut2 is not None else _s.modules.get("gold_panel")
+        from PySide6.QtWidgets import QApplication
+        # QTimer 必须挂在面板实例上：挂 ui_tweak 模块属性会被热载回写冲掉，timer 被回收就不干活了
+        holder = None
+        for _w0 in QApplication.instance().allWidgets():
+            if hasattr(_w0, "tool_data"):
+                holder = _w0
+                break
+        if holder is None:
+            holder = _s.modules.get("ui_tweak")
         t = getattr(holder, "_MH_INV_PUMP", None)
         if t is None or not t.isActive():
             t = QTimer()
@@ -16944,12 +16949,9 @@ def _mh_inv_install():
             t.timeout.connect(_mh_inv_pump)
             t.start()
             holder._MH_INV_PUMP = t
+            _mh_inv_log("invalid pump timer on %r" % (type(holder).__name__,))
     except Exception as e:
         _mh_inv_log("invalid pump err %r" % (e,))
-    try:
-        _th.Thread(target=_mh_inv_paint, daemon=True).start()
-    except Exception:
-        pass
     _mh_inv_log("invalid cells armed ver=%s (N1 复制 / N3 清理)" % FLOW_VER)
 
 
