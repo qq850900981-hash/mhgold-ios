@@ -25,6 +25,9 @@ static int plistFileGetInt(const char *path, const char *key, int *out);
 static int plistFileSetInt(const char *path, const char *key, int v);
 static int plistFileSetBool(const char *path, const char *key, int v);
 
+#define SB_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.springboard.plist"
+#define AX_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.Accessibility.plist"
+
 static int enterMobileUser(void)
 {
     if (geteuid() == 0 && seteuid(501) == 0) return 1;
@@ -208,8 +211,6 @@ static int plistFileSetBool(const char *path, const char *key, int v);
 static int plistFileGetInt(const char *path, const char *key, int *out);
 static int plistFileSetInt(const char *path, const char *key, int v);
 static int plistFileSetBool(const char *path, const char *key, int v);
-#define SB_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.springboard.plist"
-#define AX_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.Accessibility.plist"
 
 static CFMutableDictionaryRef plistLoadMutable(const char *path, int createIfMissing)
 {
