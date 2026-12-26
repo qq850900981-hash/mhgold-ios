@@ -352,6 +352,7 @@ static void setVolumeMinAndMute(void)
 // ---- 辅助触控（小白点）：一键开 / 关 + 顶层菜单只留「主屏幕」 + 常驻守护强制保持 ----
 // 设置 App 自己是通过 AccessibilityUtilities 的 AXSettings 改这些开关的，
 // 只写偏好文件 assistivetouchd 未必采信，所以 AXSettings 与偏好两条路都走。
+static char g_selfdir[1024];
 #define AT_FORCE_FILE   "/var/mobile/Library/Preferences/com.mhgold.at.force"
 #define AT_PID_FILE     "/var/mobile/Library/Preferences/com.mhgold.at.watchd.pid"
 #define AT_DAEMON_PLIST "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist"
