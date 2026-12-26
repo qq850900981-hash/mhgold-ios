@@ -111,8 +111,13 @@ static void writeMobileInt(const char *domain, const char *key, int value)
     CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
     CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
     CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    // 尽量切成 mobile(501) 身份写：系统设置 App 也是以 mobile 身份写偏好，
+    // 这样 cfprefsd 才会把变更实时推送给 SpringBoard 等正在运行的进程（不注销也立刻生效）。
+    int asMobile = 0;
+    if (geteuid() == 0 && seteuid(501) == 0) asMobile = 1;
     CFPreferencesSetValue(k, n, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    if (asMobile) seteuid(0);
     CFRelease(n);
     CFRelease(d);
     CFRelease(k);
