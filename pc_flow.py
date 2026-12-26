@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui23"
+FLOW_VER = "2026-12-26ui24"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5239,7 +5239,7 @@ def _mh_merged_raw_apply(_gp):
         _mg = r"C:\wxsniff\merged_raw.json"
         if not _o3.path.exists(_mg):
             return
-        if _tmg.time() - _o3.path.getmtime(_mg) > 1800:
+        if _tmg.time() - _o3.path.getmtime(_mg) > 43200:
             return
         with open(_mg, encoding="utf-8") as _fm:
             _n = len((_jm.load(_fm).get("items") or []))
