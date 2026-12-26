@@ -45,6 +45,21 @@ static BOOL tzIsChina(void)
     return [[NSTimeZone localTimeZone].name isEqualToString:@"Asia/Shanghai"];
 }
 
+// 自动锁屏是否已设为「永不」：com.apple.springboard 的 SBAutoLockTime == -1
+static BOOL autoLockIsNever(void)
+{
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("SBAutoLockTime"), CFSTR("com.apple.springboard"), CFSTR("mobile"), kCFPreferencesCurrentHost);
+    BOOL never = NO;
+    if (v) {
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int val = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &val)) never = (val == -1);
+        }
+        CFRelease(v);
+    }
+    return never;
+}
+
 // ---- SNTP (UDP 123) ----
 static double ntpQuery(NSString *host, double timeoutSec)
 {
@@ -793,14 +808,14 @@ static void ts_start_http_server(void)
     [view addSubview:self.tzLabel];
     y += 60;
 
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 100)];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 150)];
     self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0];
-    self.statusLabel.font = [UIFont systemFontOfSize:17];
+    self.statusLabel.font = [UIFont systemFontOfSize:16];
     self.statusLabel.numberOfLines = 0;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.text = @"准备对时…";
     [view addSubview:self.statusLabel];
-    y += 130;
+    y += 170;
 
     self.serverField = [[UITextField alloc] initWithFrame:CGRectMake(20, y, w - 40, 44)];
     self.serverField.borderStyle = UITextBorderStyleRoundedRect;
@@ -829,7 +844,7 @@ static void ts_start_http_server(void)
     y += 74;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 已开启后台刷新";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n已开启后台刷新";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -921,17 +936,20 @@ static void ts_start_http_server(void)
             // 时间没取到也照样把时区/24 小时制/语言/地区刷成中国，不用再去设置里手改
             NSString *helper0 = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
             BOOL wasCN = tzIsChina();
+            BOOL wasLock = autoLockIsNever();
             NSString *tzOut = @"";
-            if (!wasCN) {
+            if (!wasCN || !wasLock) {
                 runRootSetTimezone(helper0, &tzOut);
                 usleep(300000);
             }
             BOOL tzNow = tzIsChina();
+            BOOL lockNow = autoLockIsNever();
             NSString *tzLine = wasCN ? @"时区：中国 ✓"
                                      : (tzNow ? @"时区：已改为中国 ✓"
                                               : @"时区：写入失败（仍是外区时区）");
             NSMutableString *failMsg = [NSMutableString stringWithFormat:
-                @"对时失败：没取到网络时间\n%@\n可在下方填写投屏电脑授时地址后重试", tzLine];
+                @"对时失败：没取到网络时间\n%@\n自动锁屏：%@\n可在下方填写投屏电脑授时地址后重试",
+                tzLine, lockNow ? @"永不 ✓" : @"写入失败"];
             if (!tzNow) {
                 NSString *clean0 = [tzOut stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 if (clean0.length > 0) [failMsg appendFormat:@"\n%@", clean0];
@@ -962,10 +980,12 @@ static void ts_start_http_server(void)
             usleep(200000);
         }
         BOOL tzOK = tzIsChina();
-        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n时区：%@ %@\n24 小时制 · 简体中文 · 中国地区",
+        BOOL lockOK = autoLockIsNever();
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n时区：%@ %@\n24 小时制 · 简体中文 · 中国地区\n自动锁屏：%@",
                                 ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
                                 formatTime((time_t)epoch), formatTime(after),
-                                tzDesc(), tzOK ? @"" : @"（写入失败，仍是外区时区）"];
+                                tzDesc(), tzOK ? @"" : @"（写入失败，仍是外区时区）",
+                                lockOK ? @"永不 ✓" : @"写入失败（仍会自动锁屏）"];
         if (!ok) {
             NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (clean.length > 0) [msg appendFormat:@"\n%@", clean];
