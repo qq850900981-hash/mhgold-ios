@@ -3,6 +3,7 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -347,6 +348,374 @@ static void setVolumeMinAndMute(void)
     fflush(stdout);
 }
 
+
+// ---- 辅助触控（小白点）：一键开 / 关 + 顶层菜单只留「主屏幕」 + 常驻守护强制保持 ----
+// 设置 App 自己是通过 AccessibilityUtilities 的 AXSettings 改这些开关的，
+// 只写偏好文件 assistivetouchd 未必采信，所以 AXSettings 与偏好两条路都走。
+#define AT_FORCE_FILE   "/var/mobile/Library/Preferences/com.mhgold.at.force"
+#define AT_PID_FILE     "/var/mobile/Library/Preferences/com.mhgold.at.watchd.pid"
+#define AT_DAEMON_PLIST "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist"
+
+static id axSettingsInstance(void)
+{
+    static id inst = nil;
+    static int tried = 0;
+    if (tried) return inst;
+    tried = 1;
+    dlopen("/System/Library/PrivateFrameworks/AccessibilityUtilities.framework/AccessibilityUtilities", RTLD_LAZY);
+    Class cls = (Class)objc_getClass("AXSettings");
+    if (!cls) return nil;
+    id (*send0)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    inst = send0((id)cls, sel_registerName("sharedInstance"));
+    return inst;
+}
+
+static int objResponds(id o, const char *selName)
+{
+    if (!o) return 0;
+    BOOL (*fn)(id, SEL, SEL) = (BOOL (*)(id, SEL, SEL))objc_msgSend;
+    return fn(o, sel_registerName("respondsToSelector:"), sel_registerName(selName)) ? 1 : 0;
+}
+
+static int atPlistEnabled(void)
+{
+    int v = 0;
+    if (readMobileInt("com.apple.Accessibility", "AssistiveTouchEnabled", &v)) return v != 0 ? 1 : 0;
+    return 0;
+}
+
+static int atEnabledNow(void)
+{
+    int asMobile = enterMobileUser();
+    id s = axSettingsInstance();
+    int on = 0;
+    if (objResponds(s, "assistiveTouchEnabled")) {
+        BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+        if (fn(s, sel_registerName("assistiveTouchEnabled"))) on = 1;
+    }
+    leaveMobileUser(asMobile);
+    if (!on) on = atPlistEnabled();
+    return on;
+}
+
+static void notifyAccessibility(void)
+{
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.apple.accessibility.cache.assistivetouch"), NULL, NULL, true);
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         CFSTR("com.apple.accessibility.api"), NULL, NULL, true);
+}
+
+// 「主屏幕」菜单项
+static id atMakeHomeItem(void)
+{
+    Class cls = (Class)objc_getClass("AXAssistiveTouchLayoutItem");
+    if (!cls) return nil;
+    id (*send1)(id, SEL, id) = (id (*)(id, SEL, id))objc_msgSend;
+    id (*send0)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    if (objResponds((id)cls, "layoutItemWithActionType:"))
+        return send1((id)cls, sel_registerName("layoutItemWithActionType:"), (id)CFSTR("Home"));
+    if (objResponds((id)cls, "itemWithActionType:"))
+        return send1((id)cls, sel_registerName("itemWithActionType:"), (id)CFSTR("Home"));
+    id item = send0((id)cls, sel_registerName("alloc"));
+    item = send0(item, sel_registerName("init"));
+    if (!item) return nil;
+    void (*set1)(id, SEL, id) = (void (*)(id, SEL, id))objc_msgSend;
+    if (objResponds(item, "setActionType:"))
+        set1(item, sel_registerName("setActionType:"), (id)CFSTR("Home"));
+    return item;
+}
+
+static int atMenuHomeOnly(id s)
+{
+    if (!objResponds(s, "setAssistiveTouchMainScreenCustomization:")) return 0;
+    id item = atMakeHomeItem();
+    if (!item) return 0;
+    id (*send1)(id, SEL, id) = (id (*)(id, SEL, id))objc_msgSend;
+    id arr = send1((id)objc_getClass("NSArray"), sel_registerName("arrayWithObject:"), item);
+    if (!arr) return 0;
+    void (*set1)(id, SEL, id) = (void (*)(id, SEL, id))objc_msgSend;
+    set1(s, sel_registerName("setAssistiveTouchMainScreenCustomization:"), arr);
+    return 1;
+}
+
+// 偏好层兜底：AXSettings 没有那套方法时，直接写菜单项为只有 Home
+static void atPlistMenuHomeOnly(void)
+{
+    CFStringRef one = CFSTR("Home");
+    CFArrayRef arr = CFArrayCreate(NULL, (const void **)&one, 1, &kCFTypeArrayCallBacks);
+    if (!arr) return;
+    CFStringRef dom = CFSTR("com.apple.Accessibility");
+    CFStringRef user = CFSTR("mobile");
+    int asMobile = enterMobileUser();
+    const char *keys[] = { "AssistiveTouchTopLevelMenuItems", "AssistiveTouchMenuItems", NULL };
+    for (int i = 0; keys[i]; i++) {
+        CFStringRef k = CFStringCreateWithCString(NULL, keys[i], kCFStringEncodingUTF8);
+        if (!k) continue;
+        CFPreferencesSetValue(k, arr, dom, user, kCFPreferencesCurrentHost);
+        CFPreferencesSynchronize(dom, user, kCFPreferencesCurrentHost);
+        CFRelease(k);
+    }
+    leaveMobileUser(asMobile);
+    CFRelease(arr);
+}
+
+static void atDumpMenu(id s)
+{
+    if (!objResponds(s, "assistiveTouchMainScreenCustomization")) {
+        printf("at_menu=unavailable\n");
+        fflush(stdout);
+        return;
+    }
+    int asMobile = enterMobileUser();
+    id (*get0)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id cur = get0(s, sel_registerName("assistiveTouchMainScreenCustomization"));
+    const char *d = "nil";
+    if (cur) {
+        id (*desc)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id str = desc(cur, sel_registerName("description"));
+        if (str) {
+            const char *u = ((const char *(*)(id, SEL))objc_msgSend)(str, sel_registerName("UTF8String"));
+            if (u) d = u;
+        }
+    }
+    char buf[240];
+    snprintf(buf, sizeof(buf), "at_menu=%s", d);
+    for (char *p = buf; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+    if (strlen(buf) > 200) buf[200] = 0;
+    leaveMobileUser(asMobile);
+    printf("%s\n", buf);
+    fflush(stdout);
+}
+
+// 强制写一次目标状态；返回是否已达成
+static int atApply(int on)
+{
+    int viaAX = 0, menuOK = -1;
+    int asMobile = enterMobileUser();
+    id s = axSettingsInstance();
+    if (objResponds(s, "setAssistiveTouchEnabled:")) {
+        void (*setB)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))objc_msgSend;
+        setB(s, sel_registerName("setAssistiveTouchEnabled:"), on ? (BOOL)1 : (BOOL)0);
+        viaAX = 1;
+    }
+    if (on) menuOK = atMenuHomeOnly(s);
+    leaveMobileUser(asMobile);
+
+    writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", on ? 1 : 0);
+    writeMobileBoolAnyHost("com.apple.Accessibility", "AssistiveTouchEnabled", on);
+    if (on && menuOK != 1) atPlistMenuHomeOnly();
+    notifyAccessibility();
+    (void)viaAX;
+    return atEnabledNow() == on;
+}
+
+// ---- 强制保持：目标状态落盘 + 常驻守护 ----
+static int atForceTarget(void)
+{
+    FILE *f = fopen(AT_FORCE_FILE, "r");
+    if (!f) return -1;
+    int c = fgetc(f);
+    fclose(f);
+    if (c == '1') return 1;
+    if (c == '0') return 0;
+    return -1;
+}
+
+static void atForceSetTarget(int v)
+{
+    FILE *f = fopen(AT_FORCE_FILE, "w");
+    if (!f) return;
+    fputc(v ? '1' : '0', f);
+    fclose(f);
+    chown(AT_FORCE_FILE, 501, 501);
+    chmod(AT_FORCE_FILE, 0644);
+}
+
+static int atDaemonPid(void)
+{
+    FILE *f = fopen(AT_PID_FILE, "r");
+    if (!f) return 0;
+    long pid = -1;
+    if (fscanf(f, "%ld", &pid) != 1) pid = -1;
+    fclose(f);
+    if (pid <= 1) return 0;
+    if (kill((pid_t)pid, 0) == 0) return (int)pid;
+    return 0;
+}
+
+static void atWritePid(pid_t pid)
+{
+    FILE *f = fopen(AT_PID_FILE, "w");
+    if (!f) return;
+    fprintf(f, "%d", (int)pid);
+    fclose(f);
+    chown(AT_PID_FILE, 501, 501);
+    chmod(AT_PID_FILE, 0644);
+}
+
+// 守护主循环：目标变了就强制掰回去。开着时顺带守住「菜单只有主屏幕」。
+static int atDaemonRun(void)
+{
+    int want = atForceTarget();
+    if (want < 0) { printf("at daemon: no target\n"); fflush(stdout); return 2; }
+    atWritePid(getpid());
+    int fail = 0, tick = 0;
+    time_t lastKill = 0;
+    for (;;) {
+        int w = atForceTarget();
+        if (w < 0) break;                 // 目标被清掉（at stop）→ 守护退出
+        if (w != want) { want = w; fail = 0; }
+        if (atEnabledNow() != want) {
+            int ok = atApply(want);
+            if (!ok) {
+                fail++;
+                time_t now = time(NULL);
+                if (fail >= 3 && (now - lastKill) > 45) {
+                    killProcByName("assistivetouchd");
+                    lastKill = now;
+                    fail = 0;
+                }
+            } else {
+                fail = 0;
+            }
+        } else if (want == 1 && (tick % 20) == 0) {
+            // 菜单有可能被系统改回去，定期重新压成只有 Home
+            int asMobile = enterMobileUser();
+            id s = axSettingsInstance();
+            atMenuHomeOnly(s);
+            leaveMobileUser(asMobile);
+        }
+        tick++;
+        sleep(2);
+    }
+    unlink(AT_PID_FILE);
+    return 0;
+}
+
+static int atDaemonize(void)
+{
+    int running = atDaemonPid();
+    if (running > 0) { printf("at_daemon=already pid=%d\n", running); fflush(stdout); return 0; }
+    pid_t p = fork();
+    if (p < 0) return -1;
+    if (p > 0) { printf("at_daemon=forked pid=%d\n", (int)p); fflush(stdout); return 0; }
+    setsid();
+    int fd = open("/dev/null", O_RDWR);
+    if (fd >= 0) {
+        dup2(fd, STDIN_FILENO);
+        dup2(fd, STDOUT_FILENO);
+        dup2(fd, STDERR_FILENO);
+        if (fd > 2) close(fd);
+    }
+    int r = atDaemonRun();
+    _exit(r);
+}
+
+static void atLaunchctl(const char *a, const char *b, const char *c)
+{
+    pid_t p = fork();
+    if (p == 0) {
+        if (c) execl("/bin/launchctl", "launchctl", a, b, c, (char *)NULL);
+        else if (b) execl("/bin/launchctl", "launchctl", a, b, (char *)NULL);
+        else execl("/bin/launchctl", "launchctl", a, (char *)NULL);
+        _exit(127);
+    } else if (p > 0) {
+        int st = 0;
+        waitpid(p, &st, 0);
+    }
+}
+
+// 装 launchd 守护（重启手机也自动回来）；装不上就只靠 fork 的守护进程
+static int atInstallDaemon(void)
+{
+    char helper[1200];
+    snprintf(helper, sizeof(helper), "%s/TimeSyncHelper", g_selfdir);
+    if (access(helper, X_OK) != 0) {
+        snprintf(helper, sizeof(helper), "%s/tshelper", g_selfdir);
+        if (access(helper, X_OK) != 0) helper[0] = 0;
+    }
+    int launchdOK = 0;
+    if (helper[0]) {
+        char xml[2048];
+        snprintf(xml, sizeof(xml),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+            "<plist version=\"1.0\"><dict>"
+            "<key>Label</key><string>com.mhgold.timesync.atwatch</string>"
+            "<key>ProgramArguments</key><array><string>%s</string><string>at</string><string>daemon</string></array>"
+            "<key>RunAtLoad</key><true/>"
+            "<key>KeepAlive</key><true/>"
+            "<key>ThrottleInterval</key><integer>3</integer>"
+            "<key>ProcessType</key><string>Background</string>"
+            "</dict></plist>\n", helper);
+        FILE *f = fopen(AT_DAEMON_PLIST, "w");
+        if (f) {
+            fputs(xml, f);
+            fclose(f);
+            chmod(AT_DAEMON_PLIST, 0644);
+            chown(AT_DAEMON_PLIST, 0, 0);
+            launchdOK = 1;
+        }
+    }
+    if (launchdOK) {
+        atLaunchctl("bootstrap", "system", AT_DAEMON_PLIST);
+        atLaunchctl("enable", "system/com.mhgold.timesync.atwatch", NULL);
+        atLaunchctl("kickstart", "-k", "system/com.mhgold.timesync.atwatch");
+        atLaunchctl("load", "-w", AT_DAEMON_PLIST);   // 老系统兜底
+    }
+    // launchd 不一定成功，自己再 fork 一个（pid 文件保证只有一份）
+    if (atDaemonPid() == 0) atDaemonize();
+    printf("at_daemon launchd=%d pid=%d\n", launchdOK, atDaemonPid());
+    fflush(stdout);
+    return 0;
+}
+
+static int assistiveTouchCommand(const char *mode)
+{
+    if (!mode) mode = "status";
+    if (strcmp(mode, "daemon") == 0) {
+        atDaemonRun();
+        return 0;
+    }
+    if (strcmp(mode, "autostart") == 0) {
+        return atInstallDaemon();
+    }
+    if (strcmp(mode, "stop") == 0) {
+        unlink(AT_FORCE_FILE);
+        int pid = atDaemonPid();
+        if (pid > 0) { kill((pid_t)pid, SIGTERM); usleep(300000); }
+        atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
+        printf("at_watch=off pid_was=%d\n", pid);
+        fflush(stdout);
+        return 0;
+    }
+    if (strcmp(mode, "status") == 0) {
+        id s = axSettingsInstance();
+        printf("at=%d src=%s force=%d watch=%d\n", atEnabledNow(), s ? "axsettings" : "plist",
+               atForceTarget(), atDaemonPid());
+        if (s) atDumpMenu(s);
+        fflush(stdout);
+        return 0;
+    }
+
+    int on = (strcmp(mode, "on") == 0) ? 1 : 0;
+    atForceSetTarget(on);                 // 目标落盘：守护按这个状态死守
+    int ok = atApply(on);
+    if (!ok) {
+        int k = killProcByName("assistivetouchd");
+        if (k > 0) {
+            usleep(700000);
+            ok = atApply(on);
+        }
+    }
+    printf("at_req=%d verify=%d\n", on, atEnabledNow());
+    fflush(stdout);
+    if (axSettingsInstance()) atDumpMenu(axSettingsInstance());
+    atInstallDaemon();
+    return atEnabledNow() == on ? 0 : 1;
+}
+
 static int mobileLanguagesIsChinese(void)
 {
     CFStringRef d = CFSTR(".GlobalPreferences");
@@ -589,13 +958,15 @@ int main(int argc, char **argv)
         do_24h = 1;   // 只写设置、不动时间
     } else if (argc >= 2 && strcmp(argv[1], "autolock") == 0) {
         do_24h = 1;   // 只写设置（含自动锁屏永不）、不动时间
+    } else if (argc >= 2 && strcmp(argv[1], "at") == 0) {
+        return assistiveTouchCommand(argc >= 3 ? argv[2] : "status");
     } else if (argc >= 2 && strcmp(argv[1], "ui") == 0) {
         setAutoLockNever();
         setOrientationLockOn();
         setVolumeMinAndMute();
         return 0;
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper ui | tshelper respring | tshelper install <ipa_path>\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper ui | tshelper at on|off|status|stop | tshelper respring | tshelper install <ipa_path>\n");
         return 2;
     }
 
