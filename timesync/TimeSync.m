@@ -687,6 +687,8 @@ static void ts_start_http_server(void)
 @property (strong, nonatomic) UITextField *serverField;
 @property (strong, nonatomic) UIButton *syncButton;
 @property (strong, nonatomic) UIButton *respringButton;
+@property (strong, nonatomic) UIButton *atButton;
+@property (nonatomic) BOOL atBusy;
 @property (strong, nonatomic) NSTimer *timer;
 @property (strong, nonatomic) UILabel *apiLabel;
 @property (assign, nonatomic) UIBackgroundTaskIdentifier bgTask;
@@ -835,14 +837,14 @@ static void ts_start_http_server(void)
     [view addSubview:self.tzLabel];
     y += 60;
 
-    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 150)];
+    self.statusLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 132)];
     self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0];
     self.statusLabel.font = [UIFont systemFontOfSize:16];
     self.statusLabel.numberOfLines = 0;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.text = @"准备对时…";
     [view addSubview:self.statusLabel];
-    y += 170;
+    y += 150;
 
     self.serverField = [[UITextField alloc] initWithFrame:CGRectMake(20, y, w - 40, 44)];
     self.serverField.borderStyle = UITextBorderStyleRoundedRect;
@@ -881,10 +883,21 @@ static void ts_start_http_server(void)
     self.respringButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
     [self.respringButton addTarget:self action:@selector(respringNow:) forControlEvents:UIControlEventTouchUpInside];
     [view addSubview:self.respringButton];
-    y += 74;
+    y += 64;
+
+    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.atButton.frame = CGRectMake(20, y, rowW, 46);
+    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.atButton.layer.cornerRadius = 12;
+    [self.atButton setTitle:@"辅助触控：读取中…" forState:UIControlStateNormal];
+    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.atButton];
+    y += 58;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n竖排锁定开 · 音量最低并静音\n已开启后台刷新";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n竖排锁定开 · 音量最低并静音\n辅助触控一键开关 · 菜单只留主屏幕 · 强制保持";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -899,6 +912,8 @@ static void ts_start_http_server(void)
     self.apiLabel.textAlignment = NSTextAlignmentCenter;
     self.apiLabel.text = [self apiText];
     [view addSubview:self.apiLabel];
+
+    [self refreshATState];
 }
 
 - (NSString *)apiText
@@ -932,6 +947,61 @@ static void ts_start_http_server(void)
     dispatch_async(dispatch_get_main_queue(), ^{
         self.statusLabel.text = text;
         if (color) self.statusLabel.textColor = color;
+    });
+}
+
+// 辅助触控（小白点）：一键开 / 关；顶层菜单只有「主屏幕」；常驻守护强制保持，不让系统改回去
+- (void)updateATTitle:(BOOL)on
+{
+    self.atButton.backgroundColor = on ? [UIColor colorWithRed:0.20 green:0.55 blue:0.40 alpha:1.0]
+                                       : [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    [self.atButton setTitle:(on ? @"辅助触控：开 · 已强制保持（点一下关）"
+                               : @"辅助触控：关 · 已强制保持（点一下开）")
+                   forState:UIControlStateNormal];
+}
+
+- (void)refreshATState
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *warm = @"";
+        runRootHelper(helper, @[@"at", @"autostart"], &warm);   // 每次启动把守护重新拉起来（App 升级后路径会变）
+        NSString *out = @"";
+        runRootHelper(helper, @[@"at", @"status"], &out);
+        BOOL on = [out containsString:@"at=1"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateATTitle:on]; });
+    });
+}
+
+- (void)toggleAT:(id)sender
+{
+    if (self.atBusy) return;
+    self.atBusy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.atButton.enabled = NO;
+        [self.atButton setTitle:@"正在切换…" forState:UIControlStateNormal];
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *cur = @"", *res = @"", *chk = @"";
+        runRootHelper(helper, @[@"at", @"status"], &cur);
+        BOOL wasOn = [cur containsString:@"at=1"];
+        int rc = runRootHelper(helper, @[@"at", wasOn ? @"off" : @"on"], &res);
+        runRootHelper(helper, @[@"at", @"status"], &chk);
+        BOOL nowOn = [chk containsString:@"at=1"];
+        NSString *tail = [res stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (tail.length > 150) tail = [tail substringToIndex:150];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.atBusy = NO;
+            self.atButton.enabled = YES;
+            [self updateATTitle:nowOn];
+            BOOL ok = (nowOn != wasOn);
+            self.statusLabel.textColor = ok ? [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0]
+                                            : [UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0];
+            self.statusLabel.text = [NSString stringWithFormat:@"辅助触控：%@\n守护已启动，系统改不回去\n%@",
+                                     nowOn ? @"已开启 · 菜单只有「主屏幕」" : @"已关闭",
+                                     tail.length ? tail : (rc == 0 ? @"" : @"未生效")];
+        });
     });
 }
 
