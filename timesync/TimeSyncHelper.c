@@ -153,6 +153,26 @@ static int autoLockIsNever(void)
     return v == -1;
 }
 
+static int killProcByName(const char *name)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0) return 0;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(size);
+    if (!procs) return 0;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) != 0) { free(procs); return 0; }
+    int count = (int)(size / sizeof(struct kinfo_proc));
+    int killed = 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(procs[i].kp_proc.p_comm, name) == 0) {
+            pid_t pid = procs[i].kp_proc.p_pid;
+            if (pid > 1 && kill(pid, SIGKILL) == 0) killed++;
+        }
+    }
+    free(procs);
+    return killed;
+}
+
 // 通知 SpringBoard 某个偏好键变了（不注销、不 respring）
 static void notifySpringBoardKey(const char *key)
 {
@@ -281,7 +301,7 @@ static void setAutoLockNever(void)
     notifySpringBoardKey("SBAutoLockTime");
     notifySpringBoardKey("SBLockScreenAutoLockTime");
     // 让读取这个 plist 的 profiled 重新加载（纯用户态，不注销）
-    system("killall -9 profiled >/dev/null 2>&1");
+    killProcByName("profiled");
     printf("autolock=never plist_write=%d verify=%d sb_was=%d\n", real, autoLockNeverReal(), sbWas);
     fflush(stdout);
 }
