@@ -5230,6 +5230,25 @@ except Exception as _e_pl:
 # 程序是昨晚启动的，那时 %APPDATA%\梦幻投屏\wxrt 还没建，gold_panel 的 WXSNIFF 被锁死在
 # C:\wxsniff 那份旧副本（只有 20 来人、时间停在 09:30 之前）。真正在主跑的监听写的是
 # %APPDATA%\梦幻投屏\wxrt，人更多、时间是最新的。这里把模块里的路径改过去，并立刻重拉一次。
+def _mh_merged_raw_apply(_gp):
+    """把面板的 RAW_PATH 指到主监听+备用监听合并后的全量文件（merge_raw.py 每 6 秒产出）。"""
+    import os as _o3
+    try:
+        import time as _tmg
+        import json as _jm
+        _mg = r"C:\wxsniff\merged_raw.json"
+        if not _o3.path.exists(_mg):
+            return
+        if _tmg.time() - _o3.path.getmtime(_mg) > 1800:
+            return
+        with open(_mg, encoding="utf-8") as _fm:
+            _n = len((_jm.load(_fm).get("items") or []))
+        if _n > 0:
+            _gp.RAW_PATH = _mg
+    except Exception:
+        pass
+
+
 def _mh_rawdir_install():
     import sys as _s3
     import os as _o3
@@ -5244,28 +5263,12 @@ def _mh_rawdir_install():
     _old = getattr(_gp, "WXSNIFF", "")
     if _old and _o3.path.normcase(_old) == _o3.path.normcase(_p):
         if getattr(_gp, "_mh_rawdir_done", False):
+            _mh_merged_raw_apply(_gp)
             return
     _gp.WXSNIFF = _p
     _gp.RAW_PATH = _o3.path.join(_p, "rcv_raw.json")
-    # 主监听(C:\wxsniff) 与 备用监听(wxrt) 各收一部分群，合并后才是全量；
-    # merge_raw.py 每 6 秒产出 merged_raw.json，有新鲜的就用它，避免面板只吃到一半数据。
-    try:
-        import time as _tmg
-        _mg = r"C:\wxsniff\merged_raw.json"
-        if _o3.path.exists(_mg):
-            _age = _tmg.time() - _o3.path.getmtime(_mg)
-            _mj = None
-            try:
-                import json as _jm
-                with open(_mg, encoding="utf-8") as _fm:
-                    _mj = _jm.load(_fm)
-                _n = len(_mj.get("items") or [])
-            except Exception:
-                _n = 0
-            if _n > 0 and _age < 1800:
-                _gp.RAW_PATH = _mg
-    except Exception:
-        pass
+    # 主监听(C:\wxsniff) 与 备用监听(wxrt) 各收一部分群，合并后才是全量
+    _mh_merged_raw_apply(_gp)
     _gp._mh_rawdir_done = True
     _log("raw dir -> %s (was %s)" % (_p, _old))
     try:
