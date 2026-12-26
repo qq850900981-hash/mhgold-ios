@@ -13,6 +13,20 @@
 #include <dlfcn.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+// 以 mobile(501) 身份写偏好：系统设置 App 就是 mobile 身份写的，
+// 这样 cfprefsd 才会把改动实时推给正在运行的 SpringBoard 等进程（尽量不注销也立刻生效）。
+// 返回 1 表示已切换，用完要调 leaveMobileUser() 切回 root。
+static int enterMobileUser(void)
+{
+    if (geteuid() == 0 && seteuid(501) == 0) return 1;
+    return 0;
+}
+
+static void leaveMobileUser(int asMobile)
+{
+    if (asMobile) seteuid(0);
+}
+
 // 读取 mobile 用户的布尔偏好
 static int readMobileBool(const char *domain, const char *key)
 {
@@ -35,8 +49,10 @@ static void writeMobileBool(const char *domain, const char *key, int value)
 {
     CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
     CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    int asMobile = enterMobileUser();
     CFPreferencesSetValue(k, value ? kCFBooleanTrue : kCFBooleanFalse, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    leaveMobileUser(asMobile);
     CFRelease(d);
     CFRelease(k);
 }
@@ -45,8 +61,10 @@ static void writeMobileBoolAnyHost(const char *domain, const char *key, int valu
 {
     CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
     CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    int asMobile = enterMobileUser();
     CFPreferencesSetValue(k, value ? kCFBooleanTrue : kCFBooleanFalse, d, CFSTR("mobile"), kCFPreferencesAnyHost);
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesAnyHost);
+    leaveMobileUser(asMobile);
     CFRelease(d);
     CFRelease(k);
 }
@@ -77,8 +95,10 @@ static void writeMobileString(const char *domain, const char *key, const char *v
     CFStringRef v = CFStringCreateWithCString(NULL, value, kCFStringEncodingUTF8);
     CFStringRef user = CFSTR("mobile");
     CFStringRef host = anyHost ? kCFPreferencesAnyHost : kCFPreferencesCurrentHost;
+    int asMobile = enterMobileUser();
     CFPreferencesSetValue(k, v, d, user, host);
     CFPreferencesSynchronize(d, user, host);
+    leaveMobileUser(asMobile);
     CFRelease(v);
     CFRelease(d);
     CFRelease(k);
@@ -111,13 +131,10 @@ static void writeMobileInt(const char *domain, const char *key, int value)
     CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
     CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
     CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
-    // 尽量切成 mobile(501) 身份写：系统设置 App 也是以 mobile 身份写偏好，
-    // 这样 cfprefsd 才会把变更实时推送给 SpringBoard 等正在运行的进程（不注销也立刻生效）。
-    int asMobile = 0;
-    if (geteuid() == 0 && seteuid(501) == 0) asMobile = 1;
+    int asMobile = enterMobileUser();
     CFPreferencesSetValue(k, n, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
     CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesCurrentHost);
-    if (asMobile) seteuid(0);
+    leaveMobileUser(asMobile);
     CFRelease(n);
     CFRelease(d);
     CFRelease(k);
@@ -183,16 +200,17 @@ static void writeMobileLanguagesChinese(void)
     langs[1] = CFSTR("zh-Hans");
     CFArrayRef arr = CFArrayCreate(NULL, (const void **)langs, 2, &kCFTypeArrayCallBacks);
     CFStringRef user = CFSTR("mobile");
+    int asMobile = enterMobileUser();
     CFPreferencesSetValue(k, arr, d, user, kCFPreferencesCurrentHost);
     CFPreferencesSynchronize(d, user, kCFPreferencesCurrentHost);
     CFPreferencesSetValue(k, arr, d, user, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(d, user, kCFPreferencesAnyHost);
+    leaveMobileUser(asMobile);
     CFRelease(arr);
 }
 
-// 旧实现：找到 SpringBoard 进程并结束，触发重新加载。
-// 现在不再调用（用户明确要求不许重启），保留代码仅作参考。
-__attribute__((unused))
+// 注销（respring）：结束 SpringBoard 进程，launchd 会立刻拉起一个新的 SpringBoard。
+// 现在只有 App 里手动点「注销」按钮才会走到这里（对时流程不会自动调）。
 static int respring(void)
 {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
@@ -376,6 +394,12 @@ int main(int argc, char **argv)
     if (argc >= 2 && strcmp(argv[1], "install") == 0 && argc >= 3) {
         return install_ipa_silent(argv[2]);
     }
+    if (argc >= 2 && strcmp(argv[1], "respring") == 0) {
+        int n = respring();
+        printf("respring killed=%d\n", n);
+        fflush(stdout);
+        return n > 0 ? 0 : 1;
+    }
     if (argc >= 2 && strcmp(argv[1], "set") == 0 && argc >= 3) {
         do_set = 1;
         target = atoll(argv[2]);
@@ -390,7 +414,7 @@ int main(int argc, char **argv)
     } else if (argc >= 2 && strcmp(argv[1], "autolock") == 0) {
         do_24h = 1;   // 只写设置（含自动锁屏永不）、不动时间
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper install <ipa_path>\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper respring | tshelper install <ipa_path>\n");
         return 2;
     }
 
