@@ -21,6 +21,10 @@
 // 以 mobile(501) 身份写偏好：系统设置 App 就是 mobile 身份写的，
 // 这样 cfprefsd 才会把改动实时推给正在运行的 SpringBoard 等进程（尽量不注销也立刻生效）。
 // 返回 1 表示已切换，用完要调 leaveMobileUser() 切回 root。
+static int plistFileGetInt(const char *path, const char *key, int *out);
+static int plistFileSetInt(const char *path, const char *key, int v);
+static int plistFileSetBool(const char *path, const char *key, int v);
+
 static int enterMobileUser(void)
 {
     if (geteuid() == 0 && seteuid(501) == 0) return 1;
@@ -150,8 +154,9 @@ static void writeMobileInt(const char *domain, const char *key, int value)
 static int autoLockIsNever(void)
 {
     int v = 0;
+    if (plistFileGetInt(SB_PLIST_PATH, "SBAutoLockTime", &v)) return (v == -1 || v == 0 || v == INT_MAX);
     if (!readMobileInt("com.apple.springboard", "SBAutoLockTime", &v)) return 0;
-    return v == -1;
+    return (v == -1 || v == 0 || v == INT_MAX);
 }
 
 static int killProcByName(const char *name)
@@ -194,6 +199,109 @@ static void notifySpringBoardKey(const char *key)
 // ---- 自动锁定「永不」的真路径 ----
 // iOS 实际从 UserConfigurationProfiles 的 maxInactivity 读自动锁定秒数：
 // 30/60/120/180 是秒，2147483647 表示「永不」。只写 springboard 的 SBAutoLockTime 不生效。
+
+static int plistFileGetInt(const char *path, const char *key, int *out);
+static int plistFileSetInt(const char *path, const char *key, int v);
+static int plistFileSetBool(const char *path, const char *key, int v);
+
+// ---- 直接读写偏好文件：CFPreferences 会被 cfprefsd 内存缓存挡住，必须走文件层 ----
+static int plistFileGetInt(const char *path, const char *key, int *out);
+static int plistFileSetInt(const char *path, const char *key, int v);
+static int plistFileSetBool(const char *path, const char *key, int v);
+#define SB_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.springboard.plist"
+#define AX_PLIST_PATH "/var/mobile/Library/Preferences/com.apple.Accessibility.plist"
+
+static CFMutableDictionaryRef plistLoadMutable(const char *path, int createIfMissing)
+{
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, strlen(path), false);
+    CFMutableDictionaryRef out = NULL;
+    if (url) {
+        CFReadStreamRef rs = CFReadStreamCreateWithFile(NULL, url);
+        CFRelease(url);
+        if (rs) {
+            if (CFReadStreamOpen(rs)) {
+                CFPropertyListRef pl = CFPropertyListCreateWithStream(NULL, rs, 0, kCFPropertyListMutableContainers, NULL, NULL);
+                if (pl) {
+                    if (CFGetTypeID(pl) == CFDictionaryGetTypeID()) out = (CFMutableDictionaryRef)pl;
+                    else CFRelease(pl);
+                }
+                CFReadStreamClose(rs);
+            }
+            CFRelease(rs);
+        }
+    }
+    if (!out && createIfMissing)
+        out = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return out;
+}
+
+static int plistSaveFile(CFPropertyListRef pl, const char *path)
+{
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s.tsnew", path);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)tmp, strlen(tmp), false);
+    if (!url) return 0;
+    CFWriteStreamRef ws = CFWriteStreamCreateWithFile(NULL, url);
+    CFRelease(url);
+    if (!ws) return 0;
+    int ok = 0;
+    if (CFWriteStreamOpen(ws)) {
+        CFIndex wrote = CFPropertyListWrite(pl, ws, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+        CFWriteStreamClose(ws);
+        if (wrote > 0) {
+            chown(tmp, 501, 501);
+            chmod(tmp, 0644);
+            if (rename(tmp, path) == 0) ok = 1;
+            else unlink(tmp);
+        }
+    }
+    CFRelease(ws);
+    return ok;
+}
+
+static int plistFileSetInt(const char *path, const char *key, int v)
+{
+    CFMutableDictionaryRef d = plistLoadMutable(path, 1);
+    if (!d) return 0;
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &v);
+    CFDictionarySetValue(d, k, n);
+    int ok = plistSaveFile(d, path);
+    CFRelease(n);
+    CFRelease(k);
+    CFRelease(d);
+    return ok;
+}
+
+static int plistFileSetBool(const char *path, const char *key, int v)
+{
+    CFMutableDictionaryRef d = plistLoadMutable(path, 1);
+    if (!d) return 0;
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFDictionarySetValue(d, k, v ? kCFBooleanTrue : kCFBooleanFalse);
+    int ok = plistSaveFile(d, path);
+    CFRelease(k);
+    CFRelease(d);
+    return ok;
+}
+
+static int plistFileGetInt(const char *path, const char *key, int *out)
+{
+    CFMutableDictionaryRef d = plistLoadMutable(path, 0);
+    if (!d) return 0;
+    int ok = 0;
+    CFTypeRef v = CFDictionaryGetValue(d, CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8));
+    if (v) {
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int iv = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &iv)) { *out = iv; ok = 1; }
+        } else if (v == kCFBooleanTrue) { *out = 1; ok = 1; }
+        else if (v == kCFBooleanFalse) { *out = 0; ok = 1; }
+    }
+    CFRelease(d);
+    return ok;
+}
+
 #define PUEU_PLIST "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist"
 
 static CFMutableDictionaryRef pueu_load(void)
@@ -294,24 +402,27 @@ static int setAutoLockNeverReal(void)
 
 static void setAutoLockNever(void)
 {
-    int real = setAutoLockNeverReal();          // 真路径：maxInactivity = 2147483647
-    int sbWas = autoLockIsNever();
-    // 兼容旧路径，一并写上（无害）
-    writeMobileInt("com.apple.springboard", "SBAutoLockTime", -1);
-    writeMobileInt("com.apple.springboard", "SBLockScreenAutoLockTime", INT_MAX);
+    int real = setAutoLockNeverReal();          // PUEU：maxInactivity = 2147483647
+    // 显示与亮度里「自动锁定」拨到「永不」= SBAutoLockTime(-1)。
+    // 走文件层写，CFPreferences 会被 cfprefsd 的缓存吃掉。
+    plistFileSetInt(SB_PLIST_PATH, "SBAutoLockTime", -1);
+    plistFileSetInt(SB_PLIST_PATH, "SBLockScreenAutoLockTime", INT_MAX);
+    writeMobileInt("com.apple.springboard", "SBAutoLockTime", -1);   // 兼容（cfprefsd 在的时候）
     notifySpringBoardKey("SBAutoLockTime");
-    notifySpringBoardKey("SBLockScreenAutoLockTime");
-    // 让读取这个 plist 的 profiled 重新加载（纯用户态，不注销）
     killProcByName("profiled");
-    printf("autolock=never plist_write=%d verify=%d sb_was=%d\n", real, autoLockNeverReal(), sbWas);
+    int sbVal = 0;
+    plistFileGetInt(SB_PLIST_PATH, "SBAutoLockTime", &sbVal);
+    printf("autolock=never pueu=%d sbfile=%d verify=%d\n", real, sbVal, autoLockNeverReal());
     fflush(stdout);
 }
 
 // ---- 竖排方向锁定：打开 ----
 static int orientationLockOnNow(void)
 {
+    int v = 0;
+    if (plistFileGetInt(SB_PLIST_PATH, "SBOrientationLock", &v) && v) return 1;
+    if (plistFileGetInt(SB_PLIST_PATH, "SBDeviceOrientationLock", &v) && v) return 1;
     if (readMobileBool("com.apple.springboard", "SBOrientationLock")) return 1;
-    if (readMobileBool("com.apple.springboard", "SBDeviceOrientationLock")) return 1;
     return 0;
 }
 
@@ -321,9 +432,8 @@ static void setOrientationLockOn(void)
 {
     const char *keys[] = { "SBOrientationLock", "SBDeviceOrientationLock", "SBOrientationLockEnabled", NULL };
     for (int i = 0; keys[i]; i++) {
-        writeMobileBool("com.apple.springboard", keys[i], 1);
-        writeMobileBoolAnyHost("com.apple.springboard", keys[i], 1);
-        writeMobileBool("com.apple.UIKit", keys[i], 1);
+        plistFileSetBool(SB_PLIST_PATH, keys[i], 1);          // 文件层（真正落盘）
+        writeMobileBool("com.apple.springboard", keys[i], 1);  // 兼容
         notifySpringBoardKey(keys[i]);
     }
     printf("orientlock=1\n");
@@ -391,6 +501,7 @@ static int objResponds(id o, const char *selName)
 static int atPlistEnabled(void)
 {
     int v = 0;
+    if (plistFileGetInt(AX_PLIST_PATH, "AssistiveTouchEnabled", &v)) return v != 0 ? 1 : 0;
     if (readMobileInt("com.apple.Accessibility", "AssistiveTouchEnabled", &v)) return v != 0 ? 1 : 0;
     return 0;
 }
@@ -513,10 +624,11 @@ static int atApply(int on)
     if (on) menuOK = atMenuHomeOnly(s);
     leaveMobileUser(asMobile);
 
+    plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", on ? 1 : 0);
     writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", on ? 1 : 0);
-    writeMobileBoolAnyHost("com.apple.Accessibility", "AssistiveTouchEnabled", on);
     if (on && menuOK != 1) atPlistMenuHomeOnly();
     notifyAccessibility();
+    killProcByName("cfprefsd");
     (void)viaAX;
     return atEnabledNow() == on;
 }
@@ -802,7 +914,7 @@ static int respring(void)
     return killed;
 }
 
-#define UI_APPLIED_FILE "/var/mobile/Library/Preferences/com.mhgold.ui.applied.v3"
+#define UI_APPLIED_FILE "/var/mobile/Library/Preferences/com.mhgold.ui.applied.v4"
 
 // 把「自动锁定永不 / 竖屏锁定开 / 音量最低静音」一次应用到位。
 // 这三项只写进偏好文件，SpringBoard 内存里的旧值不会变（这就是之前"显示已设置、系统没变"的原因），
@@ -810,12 +922,20 @@ static int respring(void)
 static void applyUiForced(int alwaysRespring)
 {
     int hadFile = (access(UI_APPLIED_FILE, F_OK) == 0);
+    // cfprefsd 手里有内存缓存，会在我们写文件之后把它写回旧值；先干掉它再写。
+    killProcByName("cfprefsd");
+    usleep(400000);
     setAutoLockNever();
     setOrientationLockOn();
     setVolumeMinAndMute();
+    usleep(200000);
+    killProcByName("cfprefsd");
+    usleep(400000);
     int lockOK = autoLockNeverReal() || autoLockIsNever();
     int oriOK = orientationLockOnNow();
-    printf("ui lock=%d orient=%d first=%d\n", lockOK, oriOK, hadFile ? 0 : 1);
+    int sbVal = -999;
+    plistFileGetInt(SB_PLIST_PATH, "SBAutoLockTime", &sbVal);
+    printf("ui lock=%d orient=%d sb_autolock=%d first=%d\n", lockOK, oriOK, sbVal, hadFile ? 0 : 1);
     fflush(stdout);
     if (alwaysRespring || !hadFile) {
         FILE *f = fopen(UI_APPLIED_FILE, "w");
