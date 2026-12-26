@@ -660,6 +660,7 @@ static void ts_start_http_server(void)
 @property (strong, nonatomic) UILabel *statusLabel;
 @property (strong, nonatomic) UITextField *serverField;
 @property (strong, nonatomic) UIButton *syncButton;
+@property (strong, nonatomic) UIButton *respringButton;
 @property (strong, nonatomic) NSTimer *timer;
 @property (strong, nonatomic) UILabel *apiLabel;
 @property (assign, nonatomic) UIBackgroundTaskIdentifier bgTask;
@@ -832,8 +833,10 @@ static void ts_start_http_server(void)
     [view addSubview:self.serverField];
     y += 60;
 
+    CGFloat rowW = w - 40;
+    CGFloat syncW = rowW * 0.62;
     self.syncButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.syncButton.frame = CGRectMake(20, y, w - 40, 52);
+    self.syncButton.frame = CGRectMake(20, y, syncW, 52);
     self.syncButton.backgroundColor = [UIColor colorWithRed:1.0 green:0.78 blue:0.25 alpha:1.0];
     self.syncButton.layer.cornerRadius = 12;
     [self.syncButton setTitle:@"立即对时" forState:UIControlStateNormal];
@@ -841,6 +844,17 @@ static void ts_start_http_server(void)
     self.syncButton.titleLabel.font = [UIFont boldSystemFontOfSize:19];
     [self.syncButton addTarget:self action:@selector(syncNow:) forControlEvents:UIControlEventTouchUpInside];
     [view addSubview:self.syncButton];
+
+    // 手动注销（重启 SpringBoard）：让刚写入的时区/24 小时制/自动锁屏立刻按新值走
+    self.respringButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.respringButton.frame = CGRectMake(20 + syncW + 10, y, rowW - syncW - 10, 52);
+    self.respringButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.respringButton.layer.cornerRadius = 12;
+    [self.respringButton setTitle:@"注销" forState:UIControlStateNormal];
+    [self.respringButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.respringButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
+    [self.respringButton addTarget:self action:@selector(respringNow:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.respringButton];
     y += 74;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
@@ -892,6 +906,34 @@ static void ts_start_http_server(void)
     dispatch_async(dispatch_get_main_queue(), ^{
         self.statusLabel.text = text;
         if (color) self.statusLabel.textColor = color;
+    });
+}
+
+// 手动注销（重启 SpringBoard）：让刚写入的时区 / 24 小时制 / 自动锁屏立刻按新值走
+- (void)respringNow:(id)sender
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.respringButton.enabled = NO;
+        self.syncButton.enabled = NO;
+        self.statusLabel.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+        self.statusLabel.text = @"正在注销（重启桌面）…";
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *out = @"";
+        int rc = runRootHelper(helper, @[@"respring"], &out);
+        NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.respringButton.enabled = YES;
+            self.syncButton.enabled = YES;
+            if (rc == 0) {
+                self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0];
+                self.statusLabel.text = @"已注销，桌面马上重载 ✓";
+            } else {
+                self.statusLabel.textColor = [UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0];
+                self.statusLabel.text = [NSString stringWithFormat:@"注销失败 rc=%d\n%@", rc, clean.length ? clean : @""];
+            }
+        });
     });
 }
 
