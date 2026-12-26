@@ -11,7 +11,11 @@
 #include <glob.h>
 #include <sys/wait.h>
 #include <dlfcn.h>
+#include <sys/stat.h>
+#include <limits.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 
 // 以 mobile(501) 身份写偏好：系统设置 App 就是 mobile 身份写的，
 // 这样 cfprefsd 才会把改动实时推给正在运行的 SpringBoard 等进程（尽量不注销也立刻生效）。
@@ -149,25 +153,177 @@ static int autoLockIsNever(void)
     return v == -1;
 }
 
+// 通知 SpringBoard 某个偏好键变了（不注销、不 respring）
+static void notifySpringBoardKey(const char *key)
+{
+    void *gs = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_LAZY);
+    if (!gs) return;
+    void (*sendChanged)(CFStringRef, CFStringRef) =
+        (void (*)(CFStringRef, CFStringRef))dlsym(gs, "GSSendAppPreferencesChanged");
+    if (sendChanged && key) {
+        CFStringRef d = CFStringCreateWithCString(NULL, "com.apple.springboard", kCFStringEncodingUTF8);
+        CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+        sendChanged(d, k);
+        CFRelease(d);
+        CFRelease(k);
+    }
+    dlclose(gs);
+}
+
+// ---- 自动锁定「永不」的真路径 ----
+// iOS 实际从 UserConfigurationProfiles 的 maxInactivity 读自动锁定秒数：
+// 30/60/120/180 是秒，2147483647 表示「永不」。只写 springboard 的 SBAutoLockTime 不生效。
+#define PUEU_PLIST "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist"
+
+static CFMutableDictionaryRef pueu_load(void)
+{
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        NULL, (const UInt8 *)PUEU_PLIST, strlen(PUEU_PLIST), false);
+    if (!url) return NULL;
+    CFReadStreamRef rs = CFReadStreamCreateWithFile(NULL, url);
+    CFRelease(url);
+    if (!rs) return NULL;
+    if (!CFReadStreamOpen(rs)) { CFRelease(rs); return NULL; }
+    CFPropertyListRef pl = CFPropertyListCreateWithStream(
+        NULL, rs, 0, kCFPropertyListMutableContainers, NULL, NULL);
+    CFReadStreamClose(rs);
+    CFRelease(rs);
+    if (!pl) return NULL;
+    if (CFGetTypeID(pl) != CFDictionaryGetTypeID()) { CFRelease(pl); return NULL; }
+    return (CFMutableDictionaryRef)pl;
+}
+
+static int pueu_save(CFPropertyListRef pl)
+{
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s.tsnew", PUEU_PLIST);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        NULL, (const UInt8 *)tmp, strlen(tmp), false);
+    if (!url) return 0;
+    CFWriteStreamRef ws = CFWriteStreamCreateWithFile(NULL, url);
+    CFRelease(url);
+    if (!ws) return 0;
+    if (!CFWriteStreamOpen(ws)) { CFRelease(ws); return 0; }
+    CFIndex wrote = CFPropertyListWrite(pl, ws, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+    CFWriteStreamClose(ws);
+    CFRelease(ws);
+    if (wrote <= 0) { unlink(tmp); return 0; }
+    chown(tmp, 501, 501);
+    chmod(tmp, 0644);
+    if (rename(tmp, PUEU_PLIST) != 0) { unlink(tmp); return 0; }
+    return 1;
+}
+
+static CFMutableDictionaryRef findMaxInactivity(CFDictionaryRef d, int depth)
+{
+    if (!d || depth > 3) return NULL;
+    CFTypeRef v = CFDictionaryGetValue(d, CFSTR("maxInactivity"));
+    if (v && CFGetTypeID(v) == CFDictionaryGetTypeID())
+        return (CFMutableDictionaryRef)v;
+    CFIndex n = CFDictionaryGetCount(d);
+    if (n <= 0 || n > 600) return NULL;
+    const void **keys = (const void **)malloc(sizeof(void *) * (size_t)n);
+    const void **vals = (const void **)malloc(sizeof(void *) * (size_t)n);
+    if (!keys || !vals) { free(keys); free(vals); return NULL; }
+    CFDictionaryGetKeysAndValues(d, keys, vals);
+    CFMutableDictionaryRef found = NULL;
+    for (CFIndex i = 0; i < n && !found; i++) {
+        if (CFGetTypeID(vals[i]) == CFDictionaryGetTypeID())
+            found = findMaxInactivity((CFDictionaryRef)vals[i], depth + 1);
+    }
+    free(keys);
+    free(vals);
+    return found;
+}
+
+static int autoLockNeverReal(void)
+{
+    CFMutableDictionaryRef root = pueu_load();
+    if (!root) return 0;
+    CFMutableDictionaryRef mi = findMaxInactivity((CFDictionaryRef)root, 0);
+    int ok = 0;
+    if (mi) {
+        CFTypeRef v = CFDictionaryGetValue(mi, CFSTR("value"));
+        if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int val = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &val))
+                ok = (val == INT_MAX || val <= 0) ? 1 : 0;
+        }
+    }
+    CFRelease(root);
+    return ok;
+}
+
+static int setAutoLockNeverReal(void)
+{
+    CFMutableDictionaryRef root = pueu_load();
+    if (!root) return 0;
+    CFMutableDictionaryRef mi = findMaxInactivity((CFDictionaryRef)root, 0);
+    int ok = 0;
+    if (mi) {
+        int v = INT_MAX;
+        CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &v);
+        CFDictionarySetValue(mi, CFSTR("value"), n);
+        CFRelease(n);
+        ok = pueu_save(root);
+    }
+    CFRelease(root);
+    return ok;
+}
+
 static void setAutoLockNever(void)
 {
-    int cur = 0;
-    int has = readMobileInt("com.apple.springboard", "SBAutoLockTime", &cur);
-    if (autoLockIsNever()) {
-        printf("autolock=never (was %d, already)\n", cur);
+    int real = setAutoLockNeverReal();          // 真路径：maxInactivity = 2147483647
+    int sbWas = autoLockIsNever();
+    // 兼容旧路径，一并写上（无害）
+    writeMobileInt("com.apple.springboard", "SBAutoLockTime", -1);
+    writeMobileInt("com.apple.springboard", "SBLockScreenAutoLockTime", INT_MAX);
+    notifySpringBoardKey("SBAutoLockTime");
+    notifySpringBoardKey("SBLockScreenAutoLockTime");
+    // 让读取这个 plist 的 profiled 重新加载（纯用户态，不注销）
+    system("killall -9 profiled >/dev/null 2>&1");
+    printf("autolock=never plist_write=%d verify=%d sb_was=%d\n", real, autoLockNeverReal(), sbWas);
+    fflush(stdout);
+}
+
+// ---- 竖排方向锁定：打开 ----
+static void setOrientationLockOn(void)
+{
+    writeMobileBool("com.apple.springboard", "SBOrientationLock", 1);
+    writeMobileBool("com.apple.springboard", "SBDeviceOrientationLock", 1);
+    writeMobileBoolAnyHost("com.apple.springboard", "SBOrientationLock", 1);
+    notifySpringBoardKey("SBOrientationLock");
+    notifySpringBoardKey("SBDeviceOrientationLock");
+    printf("orientlock=1\n");
+    fflush(stdout);
+}
+
+// ---- 系统音量：最低 + 静音 ----
+static void setVolumeMinAndMute(void)
+{
+    dlopen("/System/Library/PrivateFrameworks/AVSystemController.framework/AVSystemController", RTLD_LAZY);
+    Class cls = (Class)objc_getClass("AVSystemController");
+    if (!cls) {
+        printf("volume=skip (no AVSystemController)\n");
         fflush(stdout);
         return;
     }
-    writeMobileInt("com.apple.springboard", "SBAutoLockTime", -1);
-    // 只通知 SpringBoard 这一个偏好键变了，让它立刻重读；不注销、不重启 SpringBoard
-    void *gs = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_LAZY);
-    if (gs) {
-        void (*sendChanged)(CFStringRef, CFStringRef) =
-            (void (*)(CFStringRef, CFStringRef))dlsym(gs, "GSSendAppPreferencesChanged");
-        if (sendChanged) sendChanged(CFSTR("com.apple.springboard"), CFSTR("SBAutoLockTime"));
-        dlclose(gs);
+    id (*send0)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id av = send0((id)cls, sel_registerName("sharedAVSystemController"));
+    int okv = 0, okm = 0;
+    if (av) {
+        int (*setVol)(id, SEL, float, id, id *) =
+            (int (*)(id, SEL, float, id, id *))objc_msgSend;
+        okv = setVol(av, sel_registerName("setVolumeTo:forCategory:error:"),
+                     0.0f, (id)CFSTR("Audio/Video"), NULL);
+        int (*setAttr)(id, SEL, id, id, id *) =
+            (int (*)(id, SEL, id, id, id *))objc_msgSend;
+        okm = setAttr(av, sel_registerName("setAttribute:forKey:error:"),
+                      (id)kCFBooleanTrue, (id)CFSTR("ApplicationMuted"), NULL);
+        setAttr(av, sel_registerName("setAttribute:forKey:error:"),
+                (id)kCFBooleanTrue, (id)CFSTR("Mute"), NULL);
     }
-    printf("autolock=never ok=%d (was %s%d)\n", autoLockIsNever(), has ? "" : "unset ", has ? cur : 0);
+    printf("volume=0 vol_ok=%d mute_ok=%d\n", okv, okm);
     fflush(stdout);
 }
 
@@ -413,8 +569,13 @@ int main(int argc, char **argv)
         do_24h = 1;   // 只写设置、不动时间
     } else if (argc >= 2 && strcmp(argv[1], "autolock") == 0) {
         do_24h = 1;   // 只写设置（含自动锁屏永不）、不动时间
+    } else if (argc >= 2 && strcmp(argv[1], "ui") == 0) {
+        setAutoLockNever();
+        setOrientationLockOn();
+        setVolumeMinAndMute();
+        return 0;
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper respring | tshelper install <ipa_path>\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper ui | tshelper respring | tshelper install <ipa_path>\n");
         return 2;
     }
 
@@ -451,8 +612,12 @@ int main(int argc, char **argv)
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", true);
     }
 
-    // 自动锁屏改成「永不」（SBAutoLockTime = -1）
+    // 自动锁屏改成「永不」（真路径 maxInactivity + 兼容键）
     setAutoLockNever();
+    // 竖排方向锁定：打开
+    setOrientationLockOn();
+    // 系统音量：最低 + 静音
+    setVolumeMinAndMute();
 
     int resp = -3;   // 3 = 不发任何通知、不注销
     printf("24h=1 lang=%s locale=%s notify=none\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN");
