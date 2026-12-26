@@ -308,13 +308,24 @@ static void setAutoLockNever(void)
 }
 
 // ---- 竖排方向锁定：打开 ----
+static int orientationLockOnNow(void)
+{
+    if (readMobileBool("com.apple.springboard", "SBOrientationLock")) return 1;
+    if (readMobileBool("com.apple.springboard", "SBDeviceOrientationLock")) return 1;
+    return 0;
+}
+
+// 竖屏/旋转锁定（控制中心那个锁）：状态在 SpringBoard。
+// 不同系统版本键名不完全一致，几个候选一起写，写完由 applyUiForced 让 SpringBoard 重读。
 static void setOrientationLockOn(void)
 {
-    writeMobileBool("com.apple.springboard", "SBOrientationLock", 1);
-    writeMobileBool("com.apple.springboard", "SBDeviceOrientationLock", 1);
-    writeMobileBoolAnyHost("com.apple.springboard", "SBOrientationLock", 1);
-    notifySpringBoardKey("SBOrientationLock");
-    notifySpringBoardKey("SBDeviceOrientationLock");
+    const char *keys[] = { "SBOrientationLock", "SBDeviceOrientationLock", "SBOrientationLockEnabled", NULL };
+    for (int i = 0; keys[i]; i++) {
+        writeMobileBool("com.apple.springboard", keys[i], 1);
+        writeMobileBoolAnyHost("com.apple.springboard", keys[i], 1);
+        writeMobileBool("com.apple.UIKit", keys[i], 1);
+        notifySpringBoardKey(keys[i]);
+    }
     printf("orientlock=1\n");
     fflush(stdout);
 }
@@ -355,7 +366,6 @@ static void setVolumeMinAndMute(void)
 static char g_selfdir[1024];
 #define AT_FORCE_FILE   "/var/mobile/Library/Preferences/com.mhgold.at.force"
 #define AT_PID_FILE     "/var/mobile/Library/Preferences/com.mhgold.at.watchd.pid"
-#define AT_DAEMON_PLIST "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist"
 
 static id axSettingsInstance(void)
 {
@@ -637,7 +647,13 @@ static int atInstallDaemon(void)
         if (access(helper, X_OK) != 0) helper[0] = 0;
     }
     int launchdOK = 0;
+    const char *plistPath = NULL;
     if (helper[0]) {
+        static const char *cands[] = {
+            "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist",
+            "/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist",
+            NULL
+        };
         char xml[2048];
         snprintf(xml, sizeof(xml),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
@@ -650,20 +666,22 @@ static int atInstallDaemon(void)
             "<key>ThrottleInterval</key><integer>3</integer>"
             "<key>ProcessType</key><string>Background</string>"
             "</dict></plist>\n", helper);
-        FILE *f = fopen(AT_DAEMON_PLIST, "w");
-        if (f) {
+        for (int i = 0; cands[i] && !launchdOK; i++) {
+            FILE *f = fopen(cands[i], "w");
+            if (!f) continue;
             fputs(xml, f);
             fclose(f);
-            chmod(AT_DAEMON_PLIST, 0644);
-            chown(AT_DAEMON_PLIST, 0, 0);
+            chmod(cands[i], 0644);
+            chown(cands[i], 0, 0);
+            plistPath = cands[i];
             launchdOK = 1;
         }
     }
-    if (launchdOK) {
-        atLaunchctl("bootstrap", "system", AT_DAEMON_PLIST);
+    if (launchdOK && plistPath) {
+        atLaunchctl("bootstrap", "system", plistPath);
         atLaunchctl("enable", "system/com.mhgold.timesync.atwatch", NULL);
         atLaunchctl("kickstart", "-k", "system/com.mhgold.timesync.atwatch");
-        atLaunchctl("load", "-w", AT_DAEMON_PLIST);   // 老系统兜底
+        atLaunchctl("load", "-w", plistPath);   // 老系统兜底
     }
     // launchd 不一定成功，自己再 fork 一个（pid 文件保证只有一份）
     if (atDaemonPid() == 0) atDaemonize();
@@ -782,6 +800,36 @@ static int respring(void)
     }
     free(procs);
     return killed;
+}
+
+#define UI_APPLIED_FILE "/var/mobile/Library/Preferences/com.mhgold.ui.applied.v3"
+
+// 把「自动锁定永不 / 竖屏锁定开 / 音量最低静音」一次应用到位。
+// 这三项只写进偏好文件，SpringBoard 内存里的旧值不会变（这就是之前"显示已设置、系统没变"的原因），
+// 必须让 SpringBoard 重新读一次；所以第一次应用时重启一次桌面，之后不再重启。
+static void applyUiForced(int alwaysRespring)
+{
+    int hadFile = (access(UI_APPLIED_FILE, F_OK) == 0);
+    setAutoLockNever();
+    setOrientationLockOn();
+    setVolumeMinAndMute();
+    int lockOK = autoLockNeverReal() || autoLockIsNever();
+    int oriOK = orientationLockOnNow();
+    printf("ui lock=%d orient=%d first=%d\n", lockOK, oriOK, hadFile ? 0 : 1);
+    fflush(stdout);
+    if (alwaysRespring || !hadFile) {
+        FILE *f = fopen(UI_APPLIED_FILE, "w");
+        if (f) {
+            fputs("1", f);
+            fclose(f);
+            chown(UI_APPLIED_FILE, 501, 501);
+            chmod(UI_APPLIED_FILE, 0644);
+        }
+        usleep(500000);
+        int n = respring();
+        printf("ui respring killed=%d\n", n);
+        fflush(stdout);
+    }
 }
 
 // ---- 时区：写成中国（UTC+8） ----
@@ -962,9 +1010,7 @@ int main(int argc, char **argv)
     } else if (argc >= 2 && strcmp(argv[1], "at") == 0) {
         return assistiveTouchCommand(argc >= 3 ? argv[2] : "status");
     } else if (argc >= 2 && strcmp(argv[1], "ui") == 0) {
-        setAutoLockNever();
-        setOrientationLockOn();
-        setVolumeMinAndMute();
+        applyUiForced(1);
         return 0;
     } else {
         printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper ui | tshelper at on|off|status|stop | tshelper respring | tshelper install <ipa_path>\n");
@@ -1004,15 +1050,13 @@ int main(int argc, char **argv)
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", true);
     }
 
-    // 自动锁屏改成「永不」（真路径 maxInactivity + 兼容键）
-    setAutoLockNever();
-    // 竖排方向锁定：打开
-    setOrientationLockOn();
-    // 系统音量：最低 + 静音
-    setVolumeMinAndMute();
+    // 自动锁屏永不过期 / 竖屏强制锁定 / 音量最低并静音（首次会重启一次桌面让系统真正读到）
+    int uiFirst = (access(UI_APPLIED_FILE, F_OK) != 0);
 
     int resp = -3;   // 3 = 不发任何通知、不注销
     printf("24h=1 lang=%s locale=%s notify=none\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN");
     fflush(stdout);
+    applyUiForced(0);
+    (void)uiFirst;
     return time_ok ? 0 : 1;
 }
