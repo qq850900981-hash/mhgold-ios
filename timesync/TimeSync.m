@@ -15,6 +15,7 @@
 #import <spawn.h>
 #import <errno.h>
 #import <string.h>
+#include <limits.h>
 
 #define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
 extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t * __restrict, uid_t, uint32_t);
@@ -45,9 +46,22 @@ static BOOL tzIsChina(void)
     return [[NSTimeZone localTimeZone].name isEqualToString:@"Asia/Shanghai"];
 }
 
-// 自动锁屏是否已设为「永不」：com.apple.springboard 的 SBAutoLockTime == -1
+// 自动锁屏是否已设为「永不」：以 UserConfigurationProfiles 的 maxInactivity 为准（2147483647 = 永不）
 static BOOL autoLockIsNever(void)
 {
+    NSString *p = @"/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist";
+    NSDictionary *root = [NSDictionary dictionaryWithContentsOfFile:p];
+    if (root) {
+        NSDictionary *mi = root[@"maxInactivity"];
+        if ([mi isKindOfClass:[NSDictionary class]]) {
+            id v = mi[@"value"];
+            if ([v respondsToSelector:@selector(intValue)]) {
+                int val = [v intValue];
+                if (val == INT_MAX || val <= 0) return YES;
+            }
+        }
+    }
+    // 兼容旧路径
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("SBAutoLockTime"), CFSTR("com.apple.springboard"), CFSTR("mobile"), kCFPreferencesCurrentHost);
     BOOL never = NO;
     if (v) {
@@ -58,6 +72,18 @@ static BOOL autoLockIsNever(void)
         CFRelease(v);
     }
     return never;
+}
+
+// 竖排方向锁定是否已打开
+static BOOL orientationLockOn(void)
+{
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("SBOrientationLock"), CFSTR("com.apple.springboard"), CFSTR("mobile"), kCFPreferencesCurrentHost);
+    BOOL on = NO;
+    if (v) {
+        if (CFGetTypeID(v) == CFBooleanGetTypeID()) on = CFBooleanGetValue((CFBooleanRef)v) ? YES : NO;
+        CFRelease(v);
+    }
+    return on;
 }
 
 // ---- SNTP (UDP 123) ----
@@ -858,7 +884,7 @@ static void ts_start_http_server(void)
     y += 74;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n已开启后台刷新";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n竖排锁定开 · 音量最低并静音\n已开启后台刷新";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -990,8 +1016,8 @@ static void ts_start_http_server(void)
                                      : (tzNow ? @"时区：已改为中国 ✓"
                                               : @"时区：写入失败（仍是外区时区）");
             NSMutableString *failMsg = [NSMutableString stringWithFormat:
-                @"对时失败：没取到网络时间\n%@\n自动锁屏：%@\n可在下方填写投屏电脑授时地址后重试",
-                tzLine, lockNow ? @"永不 ✓" : @"写入失败"];
+                @"对时失败：没取到网络时间\n%@\n自动锁屏：%@\n竖排锁定：%@\n音量：最低 + 静音\n可在下方填写投屏电脑授时地址后重试",
+                tzLine, lockNow ? @"永不 ✓" : @"写入失败", orientationLockOn() ? @"开 ✓" : @"未打开"];
             if (!tzNow) {
                 NSString *clean0 = [tzOut stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 if (clean0.length > 0) [failMsg appendFormat:@"\n%@", clean0];
@@ -1023,11 +1049,13 @@ static void ts_start_http_server(void)
         }
         BOOL tzOK = tzIsChina();
         BOOL lockOK = autoLockIsNever();
-        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n时区：%@ %@\n24 小时制 · 简体中文 · 中国地区\n自动锁屏：%@",
+        BOOL oriOK = orientationLockOn();
+        NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n来源：%@\n目标：%@\n手机：%@\n时区：%@ %@\n24 小时制 · 简体中文 · 中国地区\n自动锁屏：%@\n竖排锁定：%@\n音量：最低 + 静音",
                                 ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
                                 formatTime((time_t)epoch), formatTime(after),
                                 tzDesc(), tzOK ? @"" : @"（写入失败，仍是外区时区）",
-                                lockOK ? @"永不 ✓" : @"写入失败（仍会自动锁屏）"];
+                                lockOK ? @"永不 ✓" : @"写入失败（仍会自动锁屏）",
+                                oriOK ? @"开 ✓" : @"未打开"];
         if (!ok) {
             NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (clean.length > 0) [msg appendFormat:@"\n%@", clean];
