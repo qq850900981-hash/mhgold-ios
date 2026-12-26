@@ -10,6 +10,7 @@
 #include <time.h>
 #include <glob.h>
 #include <sys/wait.h>
+#include <dlfcn.h>
 #include <CoreFoundation/CoreFoundation.h>
 
 // 读取 mobile 用户的布尔偏好
@@ -81,6 +82,71 @@ static void writeMobileString(const char *domain, const char *key, const char *v
     CFRelease(v);
     CFRelease(d);
     CFRelease(k);
+}
+
+// 读取 mobile 用户的整数偏好（返回 1 表示读到值）
+static int readMobileInt(const char *domain, const char *key, int *out)
+{
+    CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFPropertyListRef v = CFPreferencesCopyValue(k, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    int ok = 0;
+    if (v) {
+        if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            int val = 0;
+            if (CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &val)) {
+                if (out) *out = val;
+                ok = 1;
+            }
+        }
+        CFRelease(v);
+    }
+    CFRelease(d);
+    CFRelease(k);
+    return ok;
+}
+
+static void writeMobileInt(const char *domain, const char *key, int value)
+{
+    CFStringRef d = CFStringCreateWithCString(NULL, domain, kCFStringEncodingUTF8);
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    CFPreferencesSetValue(k, n, d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesCurrentHost);
+    CFRelease(n);
+    CFRelease(d);
+    CFRelease(k);
+}
+
+// ---- 自动锁屏：改成「永不」 ----
+// 系统把自动锁屏时间存在 mobile 的 com.apple.springboard 偏好里，键 SBAutoLockTime（单位秒），-1 就是「永不」
+static int autoLockIsNever(void)
+{
+    int v = 0;
+    if (!readMobileInt("com.apple.springboard", "SBAutoLockTime", &v)) return 0;
+    return v == -1;
+}
+
+static void setAutoLockNever(void)
+{
+    int cur = 0;
+    int has = readMobileInt("com.apple.springboard", "SBAutoLockTime", &cur);
+    if (autoLockIsNever()) {
+        printf("autolock=never (was %d, already)\n", cur);
+        fflush(stdout);
+        return;
+    }
+    writeMobileInt("com.apple.springboard", "SBAutoLockTime", -1);
+    // 只通知 SpringBoard 这一个偏好键变了，让它立刻重读；不注销、不重启 SpringBoard
+    void *gs = dlopen("/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", RTLD_LAZY);
+    if (gs) {
+        void (*sendChanged)(CFStringRef, CFStringRef) =
+            (void (*)(CFStringRef, CFStringRef))dlsym(gs, "GSSendAppPreferencesChanged");
+        if (sendChanged) sendChanged(CFSTR("com.apple.springboard"), CFSTR("SBAutoLockTime"));
+        dlclose(gs);
+    }
+    printf("autolock=never ok=%d (was %s%d)\n", autoLockIsNever(), has ? "" : "unset ", has ? cur : 0);
+    fflush(stdout);
 }
 
 static int mobileLanguagesIsChinese(void)
@@ -316,8 +382,10 @@ int main(int argc, char **argv)
         do_24h = 1;
     } else if (argc >= 2 && strcmp(argv[1], "tz") == 0) {
         do_24h = 1;   // 只写设置、不动时间
+    } else if (argc >= 2 && strcmp(argv[1], "autolock") == 0) {
+        do_24h = 1;   // 只写设置（含自动锁屏永不）、不动时间
     } else {
-        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper install <ipa_path>\n");
+        printf("usage: tshelper set <unix_epoch> | tshelper 24h | tshelper tz | tshelper autolock | tshelper install <ipa_path>\n");
         return 2;
     }
 
@@ -353,6 +421,9 @@ int main(int argc, char **argv)
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", false);
         writeMobileString(".GlobalPreferences", "AppleLocale", "zh_CN", true);
     }
+
+    // 自动锁屏改成「永不」（SBAutoLockTime = -1）
+    setAutoLockNever();
 
     int resp = -3;   // 3 = 不发任何通知、不注销
     printf("24h=1 lang=%s locale=%s notify=none\n", langOK ? "zh-Hans-CN" : "set-zh-Hans-CN", localeOK ? "zh_CN" : "set-zh_CN");
