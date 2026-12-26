@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui25"
+FLOW_VER = "2026-12-26ui26"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5231,20 +5231,18 @@ except Exception as _e_pl:
 # C:\wxsniff 那份旧副本（只有 20 来人、时间停在 09:30 之前）。真正在主跑的监听写的是
 # %APPDATA%\梦幻投屏\wxrt，人更多、时间是最新的。这里把模块里的路径改过去，并立刻重拉一次。
 def _mh_merged_raw_apply(_gp):
-    """把面板的 RAW_PATH 指到主监听+备用监听合并后的全量文件（merge_raw.py 每 6 秒产出）。"""
+    """面板数据源：只用主监听那一份 C:\wxsniff\rcv_raw.json（最全、更新最勤）。
+    只有主监听超过 10 分钟没更新（挂掉/读旧副本）时，才回退备用 wxrt 那份。"""
     import os as _o3
     try:
         import time as _tmg
-        import json as _jm
-        _mg = r"C:\wxsniff\merged_raw.json"
-        if not _o3.path.exists(_mg):
+        _main = r"C:\wxsniff\rcv_raw.json"
+        _bak = _o3.path.join(_o3.environ.get("APPDATA", ""), "梦幻投屏", "wxrt", "rcv_raw.json")
+        if _o3.path.exists(_main) and (_tmg.time() - _o3.path.getmtime(_main) < 600):
+            _gp.RAW_PATH = _main
             return
-        if _tmg.time() - _o3.path.getmtime(_mg) > 43200:
-            return
-        with open(_mg, encoding="utf-8") as _fm:
-            _n = len((_jm.load(_fm).get("items") or []))
-        if _n > 0:
-            _gp.RAW_PATH = _mg
+        if _o3.path.exists(_bak):
+            _gp.RAW_PATH = _bak
     except Exception:
         pass
 
