@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui24"
+FLOW_VER = "2026-12-26ui25"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6253,8 +6253,15 @@ def _mh_tail_age(_gp):
         _ts9 = 0.0
         try:
             _its9 = (_j9.load(open(_p9, encoding="utf-8")).get("items") or [])
-            if _its9:
-                _ts9 = float(_its9[0].get("ts") or 0)
+            # 不能假设 items[0] 是最新：合并文件是升序排列的，原始文件顺序也不保证。
+            # 取最大 ts 才是真正的「群里最新一条」。
+            for _it9 in _its9:
+                try:
+                    _v9 = float(_it9.get("ts") or 0)
+                except Exception:
+                    continue
+                if _v9 > _ts9:
+                    _ts9 = _v9
         except Exception:
             _ts9 = 0.0
         _gp._mh_tail_cache = (_mt9, _ts9)
