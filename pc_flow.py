@@ -6238,7 +6238,11 @@ def _mh_tail_age(_gp):
         import os as _o9
         import json as _j9
         import time as _t9
-        _p9 = getattr(_gp, "RAW_PATH", "")
+        _p9 = getattr(_gp, "RAW_PATH", "") or ""
+        if not _p9 or not _o9.path.exists(_p9):
+            # GoldPanel 上没有 RAW_PATH（面板实际读合并文件），
+            # 以前这里直接返回 -1，导致灯只能吃到陈旧缓存、误报「落X分 / 数据源停」。
+            _p9 = r"C:\wxsniff\merged_raw.json"
         if not _p9 or not _o9.path.exists(_p9):
             return -1.0
         _now9 = _t9.time()
