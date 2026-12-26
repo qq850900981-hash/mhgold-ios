@@ -897,7 +897,7 @@ static void ts_start_http_server(void)
     y += 58;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不\n竖排锁定开 · 音量最低并静音\n辅助触控一键开关 · 菜单只留主屏幕 · 强制保持";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音\n辅助触控一键开关 · 菜单只留主屏幕";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -1087,7 +1087,7 @@ static void ts_start_http_server(void)
                                               : @"时区：写入失败（仍是外区时区）");
             NSMutableString *failMsg = [NSMutableString stringWithFormat:
                 @"对时失败：没取到网络时间\n%@\n自动锁屏：%@\n竖排锁定：%@\n音量：最低 + 静音\n可在下方填写投屏电脑授时地址后重试",
-                tzLine, lockNow ? @"永不 ✓" : @"写入失败", orientationLockOn() ? @"开 ✓" : @"未打开"];
+                tzLine, lockNow ? @"永不（已启用）" : @"写入失败", orientationLockOn() ? @"开（已锁定）" : @"未打开"];
             if (!tzNow) {
                 NSString *clean0 = [tzOut stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
                 if (clean0.length > 0) [failMsg appendFormat:@"\n%@", clean0];
@@ -1124,8 +1124,8 @@ static void ts_start_http_server(void)
                                 ok ? (alreadyAccurate ? @"时间已准确 ✓" : @"对时成功 ✓") : @"对时未生效 ✗", source,
                                 formatTime((time_t)epoch), formatTime(after),
                                 tzDesc(), tzOK ? @"" : @"（写入失败，仍是外区时区）",
-                                lockOK ? @"永不 ✓" : @"写入失败（仍会自动锁屏）",
-                                oriOK ? @"开 ✓" : @"未打开"];
+                                lockOK ? @"永不（已启用）" : @"写入失败",
+                                oriOK ? @"开（已锁定）" : @"未打开"];
         if (!ok) {
             NSString *clean = [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (clean.length > 0) [msg appendFormat:@"\n%@", clean];
