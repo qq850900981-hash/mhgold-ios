@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui22"
+FLOW_VER = "2026-12-26ui23"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5247,6 +5247,25 @@ def _mh_rawdir_install():
             return
     _gp.WXSNIFF = _p
     _gp.RAW_PATH = _o3.path.join(_p, "rcv_raw.json")
+    # 主监听(C:\wxsniff) 与 备用监听(wxrt) 各收一部分群，合并后才是全量；
+    # merge_raw.py 每 6 秒产出 merged_raw.json，有新鲜的就用它，避免面板只吃到一半数据。
+    try:
+        import time as _tmg
+        _mg = r"C:\wxsniff\merged_raw.json"
+        if _o3.path.exists(_mg):
+            _age = _tmg.time() - _o3.path.getmtime(_mg)
+            _mj = None
+            try:
+                import json as _jm
+                with open(_mg, encoding="utf-8") as _fm:
+                    _mj = _jm.load(_fm)
+                _n = len(_mj.get("items") or [])
+            except Exception:
+                _n = 0
+            if _n > 0 and _age < 1800:
+                _gp.RAW_PATH = _mg
+    except Exception:
+        pass
     _gp._mh_rawdir_done = True
     _log("raw dir -> %s (was %s)" % (_p, _old))
     try:
