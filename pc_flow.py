@@ -3824,8 +3824,8 @@ def _wps_purge_blank(cdp, sheet_prefix):
     只删「最后一个数据行之前」的空行，表尾大片空白不动。返回删除行数。"""
     try:
         import json as _json
-        if "无效" in str(sheet_prefix):
-            return "skip invalid"
+        # 2026-12-27：「盒子无效」以前被 skip，导致表内越攒越多的隔行空行；现在一并清理，阈值放宽
+        _lim = 60 if "无效" in str(sheet_prefix) else 8
         js = ("(async()=>{try{const wb=await WPSOpenApi.Application.ActiveWorkbook;"
               "const sh=await wb.Worksheets;const cnt=await sh.Count;let s=null;"
               "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const np=await it.Name;const nm=String(np);"
@@ -3836,7 +3836,7 @@ def _wps_purge_blank(cdp, sheet_prefix):
               "for(let c=0;c<12;c++){const t=row[c];if(String(t==null?'':t).trim()!==''){any=true;break}}"
               "if(any)last=r+1;else blank.push(r+1);}"
               "const inB=blank.filter(function(r){return r<last});"
-              "if(inB.length>8)return 'tooMany '+inB.length;"
+              "if(inB.length>" + str(_lim) + ")return 'tooMany '+inB.length;"
               "let del=0;"
               "for(let k=inB.length-1;k>=0;k--){const r=inB[k];"
               "try{const rg=await s.Range('A'+r+':L'+r);await rg.Delete(-4162);del++;}catch(e){}}"
@@ -3930,21 +3930,9 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
                 seen.add(nx.lower())
                 dest_rows.append(nx)
         next_row = _last_nz + 1
-        _wps_escape_copy(cdp)
-        _saved_clip = _win_clip_get()
-        try:
-            _win_clip_set(target)
-            if next_row <= 1:
-                _wps_click_blank(cdp)
-                _time.sleep(0.12)
-                cdp.key("Home", "Home", 36, 2)
-                _time.sleep(0.08)
-            else:
-                _wps_select_range(cdp, "A%d" % next_row)
-            cdp.key("v", "KeyV", 86, 2)
-            _time.sleep(0.90)
-        finally:
-            _win_clip_set(_saved_clip)
+        _nr_js = _wps_append_row_js(cdp, target, dest_prefix)
+        if _nr_js > 0:
+            next_row = _nr_js
         # 只回读刚粘贴的那一小段（前后各留一行）；WPS 大表粘贴偶尔要 1~3 秒才落地，多次轮询避免误判失败
         after_rows = []
         ok_dest = False
@@ -5544,35 +5532,59 @@ def _mh_db_find_doubao():
 
 def _mh_db_foreground(u, h):
     import time as _t
-    try:
+
+    def _try():
+        # Windows 前台锁定：先点一下 ALT 释放，再 SetForegroundWindow；
+        # 还不行就用 SwitchToThisWindow（对后台进程更宽松）
         try:
-            if u.IsIconic(h):
-                u.ShowWindow(h, 9)
+            u.keybd_event(0x12, 0, 0, 0)
+            u.keybd_event(0x12, 0, 2, 0)
         except Exception:
             pass
-        u.ShowWindow(h, 9)
-        u.SetForegroundWindow(h)
+        try:
+            u.SetForegroundWindow(h)
+        except Exception:
+            pass
+        _t.sleep(0.18)
+        try:
+            if u.GetForegroundWindow() == h:
+                return True
+        except Exception:
+            pass
+        try:
+            u.SwitchToThisWindow(h, True)
+        except Exception:
+            pass
+        _t.sleep(0.20)
+        try:
+            return u.GetForegroundWindow() == h
+        except Exception:
+            return False
+
+    try:
+        if u.IsIconic(h):
+            u.ShowWindow(h, 9)
     except Exception:
         pass
-    _t.sleep(0.35)
     try:
-        if u.GetForegroundWindow() == h:
-            return True
+        u.ShowWindow(h, 9)
     except Exception:
-        return False
+        pass
+    if _try():
+        return True
     try:
         u.ShowWindow(h, 6)
-        _t.sleep(0.20)
+        _t.sleep(0.15)
         u.ShowWindow(h, 9)
-        u.SetForegroundWindow(h)
-        _t.sleep(0.35)
-        return u.GetForegroundWindow() == h
     except Exception:
-        return False
+        pass
+    return _try()
 
 
 def _mh_db_push_to_doubao():
-    """拉起豆包 -> 确认前台确实是豆包 -> 自动 Ctrl+V + 回车，把体检报告直接发出去"""
+    """拉豆包到前台 → 自动 Ctrl+V 粘体检报告 → 自动回车发送。
+    返回 True 表示报告已经发进豆包对话里。
+    失败（找不到窗口/抢不到前台/粘贴后前台断了）返回 False，此时报告仍在剪贴板里可以手动粘。"""
     import os as _o
     import time as _t
     try:
@@ -5596,26 +5608,49 @@ def _mh_db_push_to_doubao():
         return False
     if not _mh_db_foreground(u, h):
         return False
-    _t.sleep(0.30)
+    _t.sleep(0.18)
     try:
         if u.GetForegroundWindow() != h:
             return False
     except Exception:
         return False
-    _VK_CTRL, _VK_V, _VK_RET, _UP = 0x11, 0x56, 0x0D, 0x0002
+
+    def _vk(_code, _up=False):
+        try:
+            u.keybd_event(_code, 0, 2 if _up else 0, 0)
+        except Exception:
+            pass
+
+    # 先松掉可能卡住的修饰键，免得变成 Ctrl+Shift+V 之类
+    for _k in (0x10, 0x11, 0x12):
+        _vk(_k, True)
+    _t.sleep(0.06)
+    # 焦点归位输入框：点一下窗口底部输入区（豆包输入框在底部中央）
     try:
-        u.keybd_event(_VK_CTRL, 0, 0, 0)
-        u.keybd_event(_VK_V, 0, 0, 0)
-        _t.sleep(0.04)
-        u.keybd_event(_VK_V, 0, _UP, 0)
-        u.keybd_event(_VK_CTRL, 0, _UP, 0)
-        _t.sleep(0.30)
-        u.keybd_event(_VK_RET, 0, 0, 0)
-        _t.sleep(0.04)
-        u.keybd_event(_VK_RET, 0, _UP, 0)
-        return True
+        _rc = _c.wintypes.RECT()
+        if u.GetWindowRect(h, _c.byref(_rc)):
+            _wx = (_rc.left + _rc.right) // 2
+            _wy = _rc.bottom - 95
+            u.SetCursorPos(_wx, _wy)
+            _t.sleep(0.08)
+            u.mouse_event(0x0002, 0, 0, 0, 0)
+            _t.sleep(0.05)
+            u.mouse_event(0x0004, 0, 0, 0, 0)
+            _t.sleep(0.18)
     except Exception:
-        return False
+        pass
+    _vk(0x11)
+    _vk(0x56)
+    _vk(0x56, True)
+    _vk(0x11, True)
+    _t.sleep(0.55)
+    _vk(0x0D)
+    _vk(0x0D, True)
+    _t.sleep(0.15)
+    try:
+        return u.GetForegroundWindow() == h
+    except Exception:
+        return True
 
 
 def _mh_db_auto_path():
@@ -5784,7 +5819,7 @@ def _mh_db_run(panel=None, tag=""):
             _f8.write(_msg)
     except Exception:
         pass
-    _payload = "帮我检测一次：\n" + _msg
+    _payload = ("帮我检测一次：\n" + _msg).rstrip()
     try:
         if _QA8 is not None:
             _QA8.clipboard().setText(_payload)
@@ -5802,9 +5837,16 @@ def _mh_db_run(panel=None, tag=""):
                 _f8b.write(_payload)
         except Exception:
             pass
+        try:
+            import sys as _s8a
+            _ut8a = _s8a.modules.get("ui_tweak")
+            if _ut8a is not None and hasattr(_ut8a, "_w_toast") and panel is not None:
+                _ut8a._w_toast(panel, "体检报告已自动发到豆包", "ok")
+        except Exception:
+            pass
         if _b is not None:
             try:
-                _b.setText("  已发给豆包 ✓")
+                _b.setText("  已发送 · 豆包")
             except Exception:
                 pass
             try:
@@ -5828,21 +5870,42 @@ def _mh_db_run(panel=None, tag=""):
             except Exception:
                 pass
         return
-    if _QMB8 is not None:
-        try:
-            _mb = _QMB8(panel)
-            _mb.setWindowTitle("豆包体检")
-            _mb.setText(_msg)
-            _mb.setIcon(_QMB8.Information)
-            _mb.exec()
-        except Exception:
-            pass
+    # 没能把豆包拉到前台：不弹模态框（弹在后面看着像卡死），只在大屏底部弹胶囊 + 改按钮字
+    try:
+        import sys as _s8
+        _ut8 = _s8.modules.get("ui_tweak")
+        if _ut8 is not None and hasattr(_ut8, "_w_toast") and panel is not None:
+            _ut8._w_toast(panel, "体检报告已复制，去豆包 Ctrl+V 发送", "ok")
+    except Exception:
+        pass
     if _b is not None:
         try:
-            _b.setText("  豆包监测在线")
+            _b.setText("  体检已复制 · 去豆包粘贴")
+        except Exception:
+            pass
+        try:
             _b.setEnabled(True)
         except Exception:
             pass
+        try:
+            from PySide6.QtCore import QTimer as _QT9
+
+            def _rst9():
+                try:
+                    _b.setText("  豆包监测在线")
+                except Exception:
+                    pass
+                try:
+                    _b.setEnabled(True)
+                except Exception:
+                    pass
+
+            _QT9.singleShot(6000, _rst9)
+        except Exception:
+            try:
+                _b.setEnabled(True)
+            except Exception:
+                pass
 
 
 def _mh_doubao_btn_install():
@@ -6165,11 +6228,23 @@ def _mh_pull_lamp_install():
             try:
                 _tv = float(_g5.get("ts") or 0)
             except Exception:
-                continue
+                _tv = 0.0
+            if not _tv:
+                # gl 里没有 ts 时用 at 文本兜底，别让灯误报「未拉取」
+                try:
+                    _ats = str(_g5.get("at") or "").strip()
+                    if len(_ats) >= 11:
+                        _tv = _t5.mktime(_t5.strptime(
+                            "%d-%s" % (_t5.localtime().tm_year, _ats[:11]), "%Y-%m-%d %H:%M"))
+                except Exception:
+                    _tv = 0.0
             if _tv > _gt:
                 _gt = _tv
         _tts = _mh_tail_ts(_gp)
-        _lag5 = (_tts - _gt) if (_tts > 0 and _gt > 0) else -1.0
+        _meas5 = (_tts > 0 and _gt > 0)
+        # 面板读的是 rcv_raw（更实时），合并文件可能落后几十秒，
+        # 于是 _tts-_gt 经常是负数——负数说明面板比源头还新，是「齐」，不是「未拉取」
+        _lag5 = (_tts - _gt) if _meas5 else -1.0
         # 夜里群安静，阈值放宽到 1 小时；白天仍是 20/45 分钟
         _gh5 = _t5.localtime().tm_hour
         if 1 <= _gh5 < 6:
@@ -6185,7 +6260,7 @@ def _mh_pull_lamp_install():
             _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "dead", "收货数据源停了"
         elif _taila > _lim_soft5:
             _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "slow", "收货数据源停了"
-        elif _lag5 < 0:
+        elif not _meas5:
             _txt5, _st5, _kind = "面板 %d条 · 未拉取" % _ncnt, "wait", ""
         elif _lag5 > 600:
             _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "dead", "面板比对彻底停了"
@@ -6267,6 +6342,10 @@ def _mh_tail_age(_gp):
                     _ts9 = _v9
         except Exception:
             _ts9 = 0.0
+        if not _ts9 and _c9 and _c9[1]:
+            # 撞上写入中途解析失败时，沿用上次有效值，避免灯跳到「未拉取」
+            _gp._mh_tail_cache = (_c9[0], _c9[1])
+            return _now9 - float(_c9[1])
         _gp._mh_tail_cache = (_mt9, _ts9)
         return (_now9 - _ts9) if _ts9 else -1.0
     except Exception:
@@ -15507,6 +15586,8 @@ _MH_HOT_STATE = {}
 
 
 def _mh_hot_exec_watch():
+    # 2026-12-26 23:0x 停用：补丁已内置源码 builtin_patches，热 exec 会在主线程跑整条 bind 链并 sleep，直接卡死窗口
+    return
     try:
         import os as _osH
         _hp = r"C:\wxsniff\hot_exec.py"
@@ -15530,9 +15611,42 @@ try:
     from PySide6.QtCore import QTimer as _MHT3
     _MH_HOT_TIMER = _MHT3()
     _MH_HOT_TIMER.setInterval(3000)
-    _MH_HOT_TIMER.timeout.connect(_mh_hot_exec_watch)
-    _MH_HOT_TIMER.start()
-    _log("hot exec watcher armed")
+    _log("hot exec watcher disabled (builtin patches in source)")
+    # 线程版兜底轮询：QTimer 无 parent 会被回收，导致热入口失效，这里用 daemon 线程保证热载一定能执行
+    try:
+        import threading as _thH
+        import time as _tH
+        import os as _osH3
+
+        def _mh_hot_thread_loop():
+            return
+            _hp3 = r"C:\wxsniff\hot_exec.py"
+            _last = None
+            while True:
+                try:
+                    if _osH3.path.exists(_hp3):
+                        _mt3 = _osH3.path.getmtime(_hp3)
+                        if _last is None:
+                            _last = _mt3
+                        elif _mt3 != _last:
+                            _last = _mt3
+                            _src3 = open(_hp3, encoding="utf-8").read()
+                            try:
+                                exec(compile(_src3, _hp3, "exec"), globals())
+                                _log("hot exec applied (thread)")
+                            except Exception as _e3:
+                                _log("hot exec err %r" % (_e3,))
+                except Exception:
+                    pass
+                _tH.sleep(2.0)
+
+        _mh_hot_thread = None
+        _log("hot watcher thread disabled (builtin patches in source)")
+    except Exception as _eTh:
+        try:
+            _log("hot watcher thread err %r" % (_eTh,))
+        except Exception:
+            pass
     try:
         import os as _osH2
         _hp2 = r"C:\wxsniff\hot_exec.py"
@@ -15742,52 +15856,22 @@ def _mh_stop_css():
 
 
 def _mh_stop_toast(w, text):
-    """停止的结果提示：竖排挂在窗口左侧，6 秒自己消失。"""
+    """停止的结果提示：统一走大屏底部胶囊，侧栏不再挂竖排字。"""
     try:
-        from PySide6.QtWidgets import QLabel
-        from PySide6.QtCore import Qt, QTimer
-        _srs = globals().get("_side_result_set")
-        if callable(_srs):
-            try:
-                _srs(w, str(text) != "未在登录", text)
-                return
-            except Exception:
-                pass
+        import sys as _ps
+        s = str(text or "").strip()
+        if not s:
+            return
+        U = _ps.modules.get("ui_tweak")
+        fn = getattr(U, "_w_toast", None) if U is not None else None
+        if not callable(fn):
+            fn = globals().get("_w_toast")
+        if callable(fn):
+            fn(w, s)
         lb = getattr(w, "_mh_stop_lb", None)
-        if lb is None or not isinstance(lb, QLabel):
-            lb = QLabel(w)
-            lb.setObjectName("mh_stop_lb")
-            lb.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            w._mh_stop_lb = lb
-        msg = "\n".join(list(str(text)))
-        lb.setText(msg)
-        lb.setAlignment(Qt.AlignCenter)
-        lb.setStyleSheet("QLabel#mh_stop_lb{color:#ef4444;font-size:13px;font-weight:800;"
-                         "background:transparent;border:none;padding:0;}")
-        lb.setFixedSize(max(20, lb.fontMetrics().horizontalAdvance("停") + 6),
-                        max(16, 17 * len(msg.split("\n"))))
-        stp = getattr(w, "b_stop", None)
-        try:
-            if stp is not None:
-                p = stp.mapTo(w, stp.rect().topLeft())
-                lb.move(max(2, p.x() - lb.width() - 2), p.y())
-            else:
-                lb.move(46, 120)
-        except Exception:
-            lb.move(46, 120)
-        lb.show()
-        lb.raise_()
-        tm = getattr(w, "_mh_stop_tm", None)
-        if tm is None:
-            tm = QTimer(w)
-            tm.setSingleShot(True)
-            w._mh_stop_tm = tm
-        try:
-            tm.timeout.disconnect()
-        except Exception:
-            pass
-        tm.timeout.connect(lambda ww=w: getattr(ww, "_mh_stop_lb", None) and ww._mh_stop_lb.hide())
-        tm.start(6000)
+        if lb is not None:
+            lb.setText("")
+            lb.hide()
     except Exception as e:
         _log("stop toast err %r" % (e,))
 
@@ -17488,13 +17572,23 @@ def _mh_side_invalid_click(w, btn):
     def _tip(s):
         try:
             if ut is not None:
-                ut._show_btn_tip(btn, s)
+                ut._show_btn_tip(btn, s, 6000)
         except Exception:
             pass
 
     if getattr(w, "_mh_wps_moving", False):
-        _tip("正在处理…")
-        return
+        import time as _tt_
+        _st = float(getattr(w, "_mh_wps_moving_t", 0.0) or 0.0)
+        if _st and (_tt_.monotonic() - _st) > 40.0:
+            # 上一次超过 40 秒没回来＝卡死，复位后继续，别一直卡在「正在处理」
+            try:
+                w._mh_wps_moving = False
+                w._mh_wps_move_result = None
+            except Exception:
+                pass
+        else:
+            _tip("正在处理，请稍等…")
+            return
     acct = ""
     try:
         acct = str(_ocr_login_box_email(w) or "").strip().lower()
@@ -17516,8 +17610,10 @@ def _mh_side_invalid_click(w, btn):
         _nb.add(acct)
     except Exception:
         pass
+    import time as _tt2
     try:
         w._mh_wps_moving = True
+        w._mh_wps_moving_t = _tt2.monotonic()
         w._mh_wps_move_result = None
     except Exception:
         pass
@@ -17572,3 +17668,68 @@ try:
     _mh_inv_install()
 except Exception as _e_iv:
     _mh_inv_log("invalid install err %r" % (_e_iv,))
+
+
+# ==================== 源码内置补丁（主线程触发，不依赖 wxsniff 热载）====================
+def _mh_builtin_patches_boot():
+    try:
+        import sys as _s
+        _ut = None
+        for _m in list(_s.modules.values()):
+            if getattr(_m, "__name__", "") == "ui_tweak" and hasattr(_m, "_mh_apply_builtin_patches"):
+                _ut = _m
+                break
+        if _ut is None:
+            _log("builtin patches boot: ui_tweak hook missing")
+            return
+        _ut._mh_apply_builtin_patches()
+    except Exception as _e:
+        try:
+            _log("builtin patches boot err %r" % (_e,))
+        except Exception:
+            pass
+
+try:
+    from PySide6.QtCore import QTimer as _QTLBP
+    _QTLBP.singleShot(9000, _mh_builtin_patches_boot)
+except Exception:
+    pass
+
+
+def _wps_append_row_js(cdp, target, sheet_prefix="", sheet_name=""):
+    """直接 JS 追加：按表名定位（不依赖 ActiveSheet），在 A:I 最后一个非空行后写值并回读。"""
+    import json as _json
+    try:
+        cells = [c for c in str(target).split("\t")]
+        while len(cells) < 9:
+            cells.append("")
+        cells = cells[:9]
+        pref = str(sheet_prefix or sheet_name or "")
+        js = ("(async()=>{try{const app=WPSOpenApi.Application;"
+              "const n=await app.Sheets.Count;let t=null,tname='';"
+              "for(let i=1;i<=n;i++){const sh=await app.Sheets.Item(i);const nm=String(await sh.Name);"
+              "if(nm.indexOf(" + _json.dumps(pref) + ")>=0){t=sh;tname=nm;break}}"
+              "if(!t)return 'err nosheet';"
+              "const v=await (await t.Range('A1:I600')).Value;let last=0;"
+              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
+              "for(let c=0;c<9;c++){const x=String(row[c]==null?'':row[c]).trim();if(x!==''){any=true;break}}"
+              "if(any)last=r+1;}"
+              "const nr=last+1;const cells=" + _json.dumps(cells) + ";"
+              "await (t.Range('A'+nr+':I'+nr).Value=[cells]);"
+              "const v2=await (await t.Range('A'+nr+':I'+nr)).Value;"
+              "const got=String((v2&&v2[0]&&v2[0][0])||'');"
+              "return 'ok '+nr+' '+tname+' '+got;"
+              "}catch(e){return 'err '+String(e&&e.message||e)}})()")
+        r = str(cdp.ev(js) or "")
+        _log("wps append js ret=%s" % (r[:70],))
+        if r.startswith("ok"):
+            try:
+                return int(r.split()[1])
+            except Exception:
+                return 0
+        return 0
+    except Exception as _e:
+        _log("wps append js err %r" % (_e,))
+        return 0
+
+
