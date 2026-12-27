@@ -692,22 +692,28 @@ static void atSoftOff(void)
     notifyAccessibility();
 }
 
+static void atLaunchctl(const char *a, const char *b, const char *c);
+static int procExists(const char *name);
+
 // 尝试关一次：AXSettings 关 + 通知，然后重启 assistivetouchd 让它按新配置跑（只杀这一个进程，绝不碰 cfprefsd）
 static int atTryOff(void)
 {
+    /* 1) 把开关写成关 */
     atSoftOff();
-    usleep(400000);
-    if (atEnabledNow() != 0) {
-        plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
-        writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
-        notifyAccessibility();
-    }
-    killProcByName("assistivetouchd");   /* 让它重读配置，小白点才会真的消失 */
+    plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
+    writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
+    notifyAccessibility();
+    /* 2) 用代码硬禁：把 assistivetouchd 这个系统服务 disable 掉，再杀掉当前进程，小白点就起不来 */
+    atLaunchctl("disable", "system/com.apple.assistivetouchd", NULL);
+    killProcByName("assistivetouchd");
     usleep(1500000);
-    if (atEnabledNow() == 0) return 1;
+    int dot = procExists("assistivetouchd");
+    if (!dot && atEnabledNow() == 0) return 1;
+    /* 3) 还没关掉：再压一次开关 + 再杀一次（不碰 cfprefsd，不会拖卡系统） */
     atSoftOff();
-    usleep(600000);
-    return atEnabledNow() == 0;
+    killProcByName("assistivetouchd");
+    usleep(1200000);
+    return procExists("assistivetouchd") ? 0 : 1;
 }
 
 static int atDaemonRun(void)
@@ -913,14 +919,15 @@ static int assistiveTouchCommand(const char *mode)
     if (strcmp(mode, "stop") == 0) {
         int pid = atDaemonPid();
         atStopWatch();
+        atLaunchctl("enable", "system/com.apple.assistivetouchd", NULL);   /* 解除保持：还回去，可在系统设置里手动开关 */
         printf("at_hold=none pid_was=%d\n", pid);
         fflush(stdout);
         return 0;
     }
     if (strcmp(mode, "status") == 0) {
         id s = axSettingsInstance();
-        printf("at=%d src=%s force=%d watch=%d\n", atEnabledNow(), s ? "axsettings" : "plist",
-               atForceTarget(), atDaemonPid());
+        printf("at=%d src=%s force=%d watch=%d dot=%d\n", atEnabledNow(), s ? "axsettings" : "plist",
+               atForceTarget(), atDaemonPid(), procExists("assistivetouchd"));
         if (s) atDumpMenu(s);
         fflush(stdout);
         return 0;
