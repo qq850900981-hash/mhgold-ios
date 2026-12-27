@@ -694,26 +694,28 @@ static void atSoftOff(void)
 
 static void atLaunchctl(const char *a, const char *b, const char *c);
 static int procExists(const char *name);
+static int atLaunchctlRC(const char *a, const char *b, const char *c);
 
 // 尝试关一次：AXSettings 关 + 通知，然后重启 assistivetouchd 让它按新配置跑（只杀这一个进程，绝不碰 cfprefsd）
+static int g_at_lcrc = -9, g_at_kill = -9, g_at_p1 = -9, g_at_p2 = -9, g_at_w1 = -9, g_at_w2 = -9;
+
 static int atTryOff(void)
 {
-    /* 1) 把开关写成关 */
-    atSoftOff();
-    plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
+    g_at_p1 = plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
     writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
-    notifyAccessibility();
-    /* 2) 用代码硬禁：把 assistivetouchd 这个系统服务 disable 掉，再杀掉当前进程，小白点就起不来 */
-    atLaunchctl("disable", "system/com.apple.assistivetouchd", NULL);
-    killProcByName("assistivetouchd");
-    usleep(1500000);
-    int dot = procExists("assistivetouchd");
-    if (!dot && atEnabledNow() == 0) return 1;
-    /* 3) 还没关掉：再压一次开关 + 再杀一次（不碰 cfprefsd，不会拖卡系统） */
     atSoftOff();
-    killProcByName("assistivetouchd");
+    g_at_lcrc = atLaunchctlRC("disable", "system/com.apple.assistivetouchd", NULL);
+    g_at_kill = killProcByName("assistivetouchd");
+    usleep(1500000);
+    g_at_w1 = atEnabledNow();
+    int dot = procExists("assistivetouchd");
+    if (!dot && g_at_w1 == 0) return 1;
+    atSoftOff();
+    g_at_kill += killProcByName("assistivetouchd");
     usleep(1200000);
-    return procExists("assistivetouchd") ? 0 : 1;
+    g_at_w2 = atEnabledNow();
+    dot = procExists("assistivetouchd");
+    return (!dot && g_at_w2 == 0) ? 1 : 0;
 }
 
 static int atDaemonRun(void)
@@ -795,6 +797,30 @@ static void atLaunchctl(const char *a, const char *b, const char *c)
         int st = 0;
         waitpid(p, &st, 0);
     }
+}
+
+static int atLaunchctlRC(const char *a, const char *b, const char *c)
+{
+    pid_t p = fork();
+    if (p == 0) {
+        int nfd = open("/dev/null", O_RDWR);
+        if (nfd >= 0) { dup2(nfd, STDIN_FILENO); dup2(nfd, STDOUT_FILENO); dup2(nfd, STDERR_FILENO); if (nfd > 2) close(nfd); }
+        if (c) execl("/bin/launchctl", "launchctl", a, b, c, (char *)NULL);
+        else if (b) execl("/bin/launchctl", "launchctl", a, b, (char *)NULL);
+        else execl("/bin/launchctl", "launchctl", a, (char *)NULL);
+        _exit(127);
+    } else if (p > 0) {
+        int st = 0; waitpid(p, &st, 0);
+        return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    }
+    return -2;
+}
+
+static int atServiceDisabledRead(void)
+{
+    int v = -1;
+    if (plistFileGetInt("/var/db/com.apple.xpc.launchd/disabled.plist", "com.apple.assistivetouchd", &v)) return v;
+    return -1;
 }
 
 // 装 launchd 守护（重启手机也自动回来）；装不上就只靠 fork 的守护进程
@@ -910,9 +936,11 @@ static int assistiveTouchCommand(const char *mode)
     if (strcmp(mode, "autostart") == 0 || strcmp(mode, "holdoff") == 0) {
         /* 保持关闭：软关闭一次 + fork 一个节流守护（12 秒看一次，不 kill cfprefsd，不装 launchd） */
         atForceSetTarget(0);
-        atTryOff();
+        int okk = atTryOff();
         atDaemonize();
-        printf("at_hold=off verify=%d watch=%d\n", atEnabledNow(), atDaemonPid());
+        printf("hold=%d at=%d dot=%d uid=%d dis=%d lc=%d kill=%d p1=%d w1=%d w2=%d\n",
+               okk, atEnabledNow(), procExists("assistivetouchd"), (int)geteuid(),
+               atServiceDisabledRead(), g_at_lcrc, g_at_kill, g_at_p1, g_at_w1, g_at_w2);
         fflush(stdout);
         return 0;
     }
@@ -926,8 +954,9 @@ static int assistiveTouchCommand(const char *mode)
     }
     if (strcmp(mode, "status") == 0) {
         id s = axSettingsInstance();
-        printf("at=%d src=%s force=%d watch=%d dot=%d\n", atEnabledNow(), s ? "axsettings" : "plist",
-               atForceTarget(), atDaemonPid(), procExists("assistivetouchd"));
+        printf("at=%d force=%d watch=%d dot=%d uid=%d dis=%d lc=%d kill=%d p1=%d w=%d\n",
+               atEnabledNow(), atForceTarget(), atDaemonPid(), procExists("assistivetouchd"),
+               (int)geteuid(), atServiceDisabledRead(), g_at_lcrc, g_at_kill, g_at_p1, g_at_w1);
         if (s) atDumpMenu(s);
         fflush(stdout);
         return 0;
