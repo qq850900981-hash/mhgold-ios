@@ -725,6 +725,7 @@ static int atDaemonize(void)
     if (p < 0) return -1;
     if (p > 0) { printf("at_daemon=forked pid=%d\n", (int)p); fflush(stdout); return 0; }
     setsid();
+    alarm(0);                             /* 守护进程不能被父进程的 alarm 杀掉 */
     int fd = open("/dev/null", O_RDWR);
     if (fd >= 0) {
         dup2(fd, STDIN_FILENO);
@@ -824,6 +825,7 @@ static int procExists(const char *name)
 static int assistiveTouchCommand(const char *mode)
 {
     if (!mode) mode = "status";
+    if (strcmp(mode, "daemon") != 0) alarm(8);   /* 兜底：launchctl 等卡住时 8 秒自动退出，界面不会一直「正在切换」 */
     if (strcmp(mode, "daemon") == 0) {
         atDaemonRun();
         return 0;
