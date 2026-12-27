@@ -989,18 +989,18 @@ static void ts_start_http_server(void)
         int rc = runRootHelper(helper, @[@"at", wasOn ? @"off" : @"on"], &res);
         runRootHelper(helper, @[@"at", @"status"], &chk);
         BOOL nowOn = [chk containsString:@"at=1"];
-        NSString *tail = [res stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (tail.length > 150) tail = [tail substringToIndex:150];
+        BOOL dotUp = [res containsString:@"dot_running=1"];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.atBusy = NO;
             self.atButton.enabled = YES;
             [self updateATTitle:nowOn];
-            BOOL ok = (nowOn != wasOn);
+            BOOL ok = (nowOn != wasOn) && (rc == 0);
             self.statusLabel.textColor = ok ? [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0]
                                             : [UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0];
-            self.statusLabel.text = [NSString stringWithFormat:@"辅助触控：%@\n守护已启动，系统改不回去\n%@",
-                                     nowOn ? @"已开启 · 菜单只有「主屏幕」" : @"已关闭",
-                                     tail.length ? tail : (rc == 0 ? @"" : @"未生效")];
+            NSString *line1 = nowOn ? (dotUp ? @"辅助触控：已开启" : @"辅助触控：已开启（小白点正在加载）")
+                                    : @"辅助触控：已关闭";
+            NSString *line2 = ok ? @"守护运行中，系统改不回去" : @"没生效，再点一次";
+            self.statusLabel.text = [NSString stringWithFormat:@"%@\n%@", line1, line2];
         });
     });
 }
