@@ -685,23 +685,29 @@ static int atDaemonRun(void)
     if (want < 0) { printf("at daemon: no target\n"); fflush(stdout); return 2; }
     atWritePid(getpid());
     int fail = 0, tick = 0;
-    time_t lastKill = 0;
+    time_t lastKill = 0, nextTry = 0;
     for (;;) {
         int w = atForceTarget();
         if (w < 0) break;                 // 目标被清掉（at stop）→ 守护退出
-        if (w != want) { want = w; fail = 0; }
+        if (w != want) { want = w; fail = 0; nextTry = 0; }
+        time_t now = time(NULL);
         if (atEnabledNow() != want) {
-            int ok = atApply(want);
-            if (!ok) {
-                fail++;
-                time_t now = time(NULL);
-                if (fail >= 3 && (now - lastKill) > 45) {
-                    killProcByName("assistivetouchd");
-                    lastKill = now;
+            /* 节流：最多 15 秒处理一次；连续 3 次压不住就歇 60 秒，避免频繁 kill cfprefsd 把整机拖卡 */
+            if (now >= nextTry) {
+                int ok = atApply(want);
+                if (ok) {
                     fail = 0;
+                    nextTry = now + 15;
+                } else {
+                    fail++;
+                    if (fail >= 3) {
+                        if ((now - lastKill) > 60) { killProcByName("assistivetouchd"); lastKill = now; }
+                        nextTry = now + 60;
+                        fail = 0;
+                    } else {
+                        nextTry = now + 15;
+                    }
                 }
-            } else {
-                fail = 0;
             }
         } else if (want == 1 && (tick % 20) == 0) {
             // 菜单有可能被系统改回去，定期重新压成只有 Home
