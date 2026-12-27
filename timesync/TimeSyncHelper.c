@@ -828,16 +828,15 @@ static int assistiveTouchCommand(const char *mode)
         atDaemonRun();
         return 0;
     }
-    if (strcmp(mode, "autostart") == 0) {
-        /* 辅助触控交给系统设置手动管：清掉强制保持的目标、守护和 launchd 项 */
-        unlink(AT_FORCE_FILE);
-        int pid = atDaemonPid();
-        if (pid > 0) { kill((pid_t)pid, SIGTERM); usleep(300000); }
-        atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
-        atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        printf("at_watch=off pid_was=%d\n", pid);
+    if (strcmp(mode, "autostart") == 0 || strcmp(mode, "holdoff") == 0) {
+        /* 保持关闭：目标写 0 并装常驻守护，手机自己把小白点打开也会被立刻压回关 */
+        atForceSetTarget(0);
+        atApply(0);
+        killProcByName("assistivetouchd");
+        usleep(1200000);
+        atApply(0);
+        atInstallDaemon();
+        printf("at_hold=off verify=%d watch=%d\n", atEnabledNow(), atDaemonPid());
         fflush(stdout);
         return 0;
     }
@@ -849,7 +848,7 @@ static int assistiveTouchCommand(const char *mode)
         atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
         unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
         unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        printf("at_watch=off pid_was=%d\n", pid);
+        printf("at_hold=none pid_was=%d\n", pid);
         fflush(stdout);
         return 0;
     }
