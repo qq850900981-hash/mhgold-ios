@@ -885,19 +885,9 @@ static void ts_start_http_server(void)
     [view addSubview:self.respringButton];
     y += 64;
 
-    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.atButton.frame = CGRectMake(20, y, rowW, 46);
-    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
-    self.atButton.layer.cornerRadius = 12;
-    [self.atButton setTitle:@"辅助触控：读取中…" forState:UIControlStateNormal];
-    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
-    [view addSubview:self.atButton];
-    y += 58;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音\n辅助触控一键开关 · 菜单只留主屏幕";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -913,7 +903,12 @@ static void ts_start_http_server(void)
     self.apiLabel.text = [self apiText];
     [view addSubview:self.apiLabel];
 
-    [self refreshATState];
+    // 辅助触控不再接管：启动时把之前的强制保持守护/launchd 项彻底停掉，之后由系统「设置 → 辅助功能」手动开关
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *out = @"";
+        runRootHelper(helper, @[@"at", @"stop"], &out);
+    });
 }
 
 - (NSString *)apiText
