@@ -692,18 +692,22 @@ static void atSoftOff(void)
     notifyAccessibility();
 }
 
-// 尝试关一次：先软关闭；没生效再直接写偏好文件（同样不 kill cfprefsd）
+// 尝试关一次：AXSettings 关 + 通知，然后重启 assistivetouchd 让它按新配置跑（只杀这一个进程，绝不碰 cfprefsd）
 static int atTryOff(void)
 {
     atSoftOff();
-    usleep(700000);
+    usleep(400000);
+    if (atEnabledNow() != 0) {
+        plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
+        writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
+        notifyAccessibility();
+    }
+    killProcByName("assistivetouchd");   /* 让它重读配置，小白点才会真的消失 */
+    usleep(1500000);
     if (atEnabledNow() == 0) return 1;
-    plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
-    writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
-    notifyAccessibility();
-    usleep(700000);
-    if (atEnabledNow() == 0) return 1;
-    return 0;
+    atSoftOff();
+    usleep(600000);
+    return atEnabledNow() == 0;
 }
 
 static int atDaemonRun(void)
