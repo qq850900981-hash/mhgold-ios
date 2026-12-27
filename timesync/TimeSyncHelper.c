@@ -803,6 +803,24 @@ static int atInstallDaemon(void)
     return 0;
 }
 
+
+static int procExists(const char *name)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0) return 0;
+    struct kinfo_proc *procs = (struct kinfo_proc *)malloc(size);
+    if (!procs) return 0;
+    if (sysctl(mib, 4, procs, &size, NULL, 0) != 0) { free(procs); return 0; }
+    int count = (int)(size / sizeof(struct kinfo_proc));
+    int found = 0;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(procs[i].kp_proc.p_comm, name) == 0) { found = 1; break; }
+    }
+    free(procs);
+    return found;
+}
+
 static int assistiveTouchCommand(const char *mode)
 {
     if (!mode) mode = "status";
@@ -833,17 +851,15 @@ static int assistiveTouchCommand(const char *mode)
 
     int on = (strcmp(mode, "on") == 0) ? 1 : 0;
     atForceSetTarget(on);                 // 目标落盘：守护按这个状态死守
-    int ok = atApply(on);
-    if (!ok) {
-        int k = killProcByName("assistivetouchd");
-        if (k > 0) {
-            usleep(700000);
-            ok = atApply(on);
-        }
-    }
-    printf("at_req=%d verify=%d\n", on, atEnabledNow());
+    atApply(on);
+    // assistivetouchd 不会自己重读刚写的配置，必须让它重启一次，小白点才会真的出现/消失
+    int k = killProcByName("assistivetouchd");
+    usleep(1500000);
+    atApply(on);
+    usleep(800000);
+    int dot = procExists("assistivetouchd");
+    printf("at_req=%d verify=%d dot_running=%d restarted=%d\n", on, atEnabledNow(), dot, k);
     fflush(stdout);
-    if (axSettingsInstance()) atDumpMenu(axSettingsInstance());
     atInstallDaemon();
     return atEnabledNow() == on ? 0 : 1;
 }
