@@ -728,32 +728,30 @@ static int atDaemonRun(void)
     if (want < 0) { printf("at daemon: no target\n"); fflush(stdout); return 2; }
     atWritePid(getpid());
     int fail = 0, tick = 0;
-    time_t lastKill = 0, nextTry = 0;
+    time_t nextTry = 0;
     for (;;) {
         int w = atForceTarget();
         if (w < 0) break;                 // 目标被清掉（at stop）→ 守护退出
         if (w != want) { want = w; fail = 0; nextTry = 0; }
         time_t now = time(NULL);
-        if (atEnabledNow() != want) {
-            /* 节流：最多 12 秒试一次；连续 3 次压不住歇 120 秒。全程不 kill cfprefsd */
-            if (now >= nextTry) {
-                int ok = (want == 0) ? atTryOff() : atApply(1);
-                if (ok) {
-                    fail = 0;
-                    nextTry = now + 12;
-                } else {
-                    fail++;
-                    if (fail >= 3) {
-                        if ((now - lastKill) > 120) { killProcByName("assistivetouchd"); lastKill = now; }
-                        nextTry = now + 120;
-                        fail = 0;
-                    } else {
-                        nextTry = now + 12;
-                    }
-                }
+        /* 只看状态：没被系统重新打开就什么都不做（不碰 cfprefsd、不杀进程） */
+        int need;
+        if (want == 0) {
+            need = (atPlistEnabled() != 0) || (atEnabledNow() != 0) || procExists("assistivetouchd");
+        } else {
+            need = (atPlistEnabled() == 0) || (atEnabledNow() == 0);
+        }
+        if (need && now >= nextTry) {
+            int ok = (want == 0) ? atTryOff() : atApply(1);
+            if (ok) {
+                fail = 0;
+                nextTry = now + 8;               /* 压住后至少 8 秒内不再动手 */
+            } else {
+                fail++;
+                if (fail >= 3) { nextTry = now + 60; fail = 0; }   /* 连续压不住歇 60 秒，防拖卡 */
+                else nextTry = now + 8;
             }
         } else if (want == 1 && (tick % 20) == 0) {
-            // 菜单有可能被系统改回去，定期重新压成只有 Home
             int asMobile = enterMobileUser();
             id s = axSettingsInstance();
             atMenuHomeOnly(s);
