@@ -841,14 +841,22 @@ static int atServiceDisabledRead(void)
 #define AT_SERVICE_LABEL "com.apple.assistivetouchd"
 
 // 直接改 launchd 的禁用数据库（launchctl 不在时用这条）：launchd 开机时读它，被禁的服务永远起不来
+static int g_blk_dir = -1, g_blk_err = 0;
+
 static int atBlockService(int block)
 {
+    mkdir("/var/db/com.apple.xpc.launchd", 0755);          /* 目录不存在就建（含 /var/db 存在前提） */
+    mkdir("/var/db", 0755);
+    struct stat stt;
+    g_blk_dir = (stat("/var/db/com.apple.xpc.launchd", &stt) == 0) ? 1 : 0;
     CFMutableDictionaryRef d = plistLoadMutable(LAUNCHD_DISABLED_PLIST, 1);
-    if (!d) return 0;
+    if (!d) { g_blk_err = errno; return 0; }
     CFStringRef k = CFStringCreateWithCString(NULL, AT_SERVICE_LABEL, kCFStringEncodingUTF8);
     if (block) CFDictionarySetValue(d, k, kCFBooleanTrue);
     else CFDictionaryRemoveValue(d, k);
+    errno = 0;
     int ok = plistSaveFile(d, LAUNCHD_DISABLED_PLIST);
+    g_blk_err = ok ? 0 : errno;
     if (ok) { chown(LAUNCHD_DISABLED_PLIST, 0, 0); chmod(LAUNCHD_DISABLED_PLIST, 0644); }
     CFRelease(k);
     CFRelease(d);
@@ -981,9 +989,9 @@ static int assistiveTouchCommand(const char *mode)
         int okk = atTryOff();
         int blk = atBlockService(1);         /* 写 launchd 禁用数据库：重启后也起不来 */
         atInstallDaemon();                   /* 有 launchctl 就再装 LaunchDaemon + fork 兜底 */
-        printf("hold=%d at=%d pf=%d dot=%d cf=%d blk=%d/%d blkrd=%d\n",
+        printf("hold=%d at=%d pf=%d dot=%d cf=%d blk=%d rd=%d dir=%d err=%d\n",
                okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"),
-               g_at_lcrc, blk, atBlockedNow(), atBlockedNow());
+               g_at_lcrc, blk, atBlockedNow(), g_blk_dir, g_blk_err);
         fflush(stdout);
         return 0;
     }
