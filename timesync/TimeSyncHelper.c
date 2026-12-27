@@ -747,6 +747,9 @@ static void atLaunchctl(const char *a, const char *b, const char *c)
 {
     pid_t p = fork();
     if (p == 0) {
+        /* 别让 launchctl 继承 App 的输出管道，否则它卡住时 App 会一直等管道关闭，界面永远「正在切换」 */
+        int nfd = open("/dev/null", O_RDWR);
+        if (nfd >= 0) { dup2(nfd, STDOUT_FILENO); dup2(nfd, STDERR_FILENO); if (nfd > 2) close(nfd); }
         if (c) execl("/bin/launchctl", "launchctl", a, b, c, (char *)NULL);
         else if (b) execl("/bin/launchctl", "launchctl", a, b, (char *)NULL);
         else execl("/bin/launchctl", "launchctl", a, (char *)NULL);
