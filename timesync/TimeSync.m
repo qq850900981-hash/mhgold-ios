@@ -965,7 +965,7 @@ static void ts_start_http_server(void)
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
         NSString *warm = @"";
-        runRootHelper(helper, @[@"at", @"autostart"], &warm);   // 每次启动默认开启保持关闭（App 升级后路径会变）
+        runRootHelper(helper, @[@"at", @"autostart"], &warm);
         NSString *out = @"";
         runRootHelper(helper, @[@"at", @"status"], &out);
         BOOL holdOff = [out containsString:@"force=0"];
@@ -998,138 +998,6 @@ static void ts_start_http_server(void)
             } else {
                 self.statusLabel.text = @"保持关闭已开启\n小白点被打开也会立刻关回去";
             }
-        });
-    });
-}
-
-// 手动注销（重启 SpringBoard）：让刚写入的时区/24 小时制/自动锁屏立刻按新值走
-    self.respringButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.respringButton.frame = CGRectMake(20 + syncW + 10, y, rowW - syncW - 10, 52);
-    self.respringButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
-    self.respringButton.layer.cornerRadius = 12;
-    [self.respringButton setTitle:@"注销" forState:UIControlStateNormal];
-    [self.respringButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.respringButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
-    [self.respringButton addTarget:self action:@selector(respringNow:) forControlEvents:UIControlEventTouchUpInside];
-    [view addSubview:self.respringButton];
-    y += 64;
-
-    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.atButton.frame = CGRectMake(20, y, rowW, 46);
-    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
-    self.atButton.layer.cornerRadius = 12;
-    [self.atButton setTitle:@"保持关闭：读取中…" forState:UIControlStateNormal];
-    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
-    [view addSubview:self.atButton];
-    y += 58;
-
-    UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音";
-    foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
-    foot.font = [UIFont systemFontOfSize:12];
-    foot.numberOfLines = 0;
-    foot.textAlignment = NSTextAlignmentCenter;
-    [view addSubview:foot];
-    y += 84;
-
-    self.apiLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 76)];
-    self.apiLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
-    self.apiLabel.font = [UIFont systemFontOfSize:12];
-    self.apiLabel.numberOfLines = 0;
-    self.apiLabel.textAlignment = NSTextAlignmentCenter;
-    self.apiLabel.text = [self apiText];
-    [view addSubview:self.apiLabel];
-
-    [self refreshATState];
-}
-
-- (NSString *)apiText
-{
-    NSString *ip = ts_wifi_ip();
-    NSString *addr = [NSString stringWithFormat:@"http://%@:%d", ip.length ? ip : @"本机IP", TS_HTTP_PORT];
-    NSString *last = ts_last_install ? [NSString stringWithFormat:@"\n上次安装：%@", ts_last_install] : @"";
-    return [NSString stringWithFormat:
-            @"静默安装接口 " TS_API_VER @"  %@\nPOST %@/install 传 ipa；GET %@/install?name=文件名%@",
-            addr, addr, addr, last];
-}
-
-- (void)refreshApiLabel
-{
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.apiLabel) self.apiLabel.text = [self apiText];
-    });
-}
-
-- (void)refreshNow
-{
-    self.nowLabel.text = [@"手机时间  " stringByAppendingString:formatTime(time(NULL))];
-    BOOL cn = tzIsChina();
-    self.tzLabel.text = [NSString stringWithFormat:@"时区  %@", tzDesc()];
-    self.tzLabel.textColor = cn ? [UIColor colorWithWhite:0.65 alpha:1.0]
-                               : [UIColor colorWithRed:1.0 green:0.6 blue:0.35 alpha:1.0];
-}
-
-- (void)setStatus:(NSString *)text color:(UIColor *)color
-{
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self.statusLabel.text = text;
-        if (color) self.statusLabel.textColor = color;
-    });
-}
-
-// 辅助触控（小白点）：一键开 / 关；顶层菜单只有「主屏幕」；常驻守护强制保持，不让系统改回去
-- (void)updateATTitle:(BOOL)on
-{
-    self.atButton.backgroundColor = on ? [UIColor colorWithRed:0.20 green:0.55 blue:0.40 alpha:1.0]
-                                       : [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
-    [self.atButton setTitle:(on ? @"辅助触控：开 · 已强制保持（点一下关）"
-                               : @"辅助触控：关 · 已强制保持（点一下开）")
-                   forState:UIControlStateNormal];
-}
-
-- (void)refreshATState
-{
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
-        NSString *warm = @"";
-        runRootHelper(helper, @[@"at", @"autostart"], &warm);   // 每次启动把守护重新拉起来（App 升级后路径会变）
-        NSString *out = @"";
-        runRootHelper(helper, @[@"at", @"status"], &out);
-        BOOL on = [out containsString:@"at=1"];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self updateATTitle:on]; });
-    });
-}
-
-- (void)toggleAT:(id)sender
-{
-    if (self.atBusy) return;
-    self.atBusy = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self.atButton.enabled = NO;
-        [self.atButton setTitle:@"正在切换…" forState:UIControlStateNormal];
-    });
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
-        NSString *cur = @"", *res = @"", *chk = @"";
-        runRootHelper(helper, @[@"at", @"status"], &cur);
-        BOOL wasOn = [cur containsString:@"at=1"];
-        int rc = runRootHelper(helper, @[@"at", wasOn ? @"off" : @"on"], &res);
-        runRootHelper(helper, @[@"at", @"status"], &chk);
-        BOOL nowOn = [chk containsString:@"at=1"];
-        BOOL dotUp = [res containsString:@"dot_running=1"];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.atBusy = NO;
-            self.atButton.enabled = YES;
-            [self updateATTitle:nowOn];
-            BOOL ok = (nowOn != wasOn) && (rc == 0);
-            self.statusLabel.textColor = ok ? [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0]
-                                            : [UIColor colorWithRed:1.0 green:0.45 blue:0.45 alpha:1.0];
-            NSString *line1 = nowOn ? (dotUp ? @"辅助触控：已开启" : @"辅助触控：已开启（小白点正在加载）")
-                                    : @"辅助触控：已关闭";
-            NSString *line2 = ok ? @"守护运行中，系统改不回去" : @"没生效，再点一次";
-            self.statusLabel.text = [NSString stringWithFormat:@"%@\n%@", line1, line2];
         });
     });
 }
