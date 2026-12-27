@@ -1,9 +1,10 @@
 // 投屏对时 - 独立 iOS 授时模块
 // 自动从 NTP / HTTP Date / 电脑投屏授时服务取时间，并通过 root helper 设置系统时间
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 
 #ifndef TS_BUILD_STAMP
-#define TS_BUILD_STAMP @"2026-12-27 18:18"
+#define TS_BUILD_STAMP @"2026-12-27 18:30"
 #endif
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
@@ -763,6 +764,28 @@ static void ts_start_http_server(void)
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
     BOOL fromLocation = (launchOptions[UIApplicationLaunchOptionsLocationKey] != nil);
+    /* 后台保活：循环播放无声，App 退后台也不会被挂起，守护进程才能一直压着小白点 */
+    {
+        AVAudioSession *s = [AVAudioSession sharedInstance];
+        [s setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [s setActive:YES error:nil];
+        NSMutableData *wav = [NSMutableData data];
+        unsigned char hdr[44] = {0x52,0x49,0x46,0x46,0,0,0,0,0x57,0x41,0x56,0x45,0x66,0x6d,0x74,0x20,
+            16,0,0,0, 1,0, 1,0, 0x40,0x1f,0,0, 0x40,0x1f,0,0, 1,0, 8,0, 0x64,0x61,0x74,0x61, 0,0,0,0};
+        int dataLen = 8000;
+        unsigned int riff = 36 + dataLen, dataSz = dataLen;
+        memcpy(hdr + 4, &riff, 4);
+        memcpy(hdr + 40, &dataSz, 4);
+        [wav appendBytes:hdr length:44];
+        unsigned char zero = 128;
+        for (int k = 0; k < dataLen; k++) [wav appendBytes:&zero length:1];
+        static AVAudioPlayer *silentPlayer = nil;
+        silentPlayer = [[AVAudioPlayer alloc] initWithData:wav error:nil];
+        silentPlayer.numberOfLoops = -1;
+        silentPlayer.volume = 0.0;
+        [silentPlayer prepareToPlay];
+        [silentPlayer play];
+    }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     UIViewController *vc = [UIViewController new];
     vc.view.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.11 alpha:1.0];
