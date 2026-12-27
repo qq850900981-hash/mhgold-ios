@@ -837,6 +837,34 @@ static int atServiceDisabledRead(void)
     return -1;
 }
 
+#define LAUNCHD_DISABLED_PLIST "/var/db/com.apple.xpc.launchd/disabled.plist"
+#define AT_SERVICE_LABEL "com.apple.assistivetouchd"
+
+// 直接改 launchd 的禁用数据库（launchctl 不在时用这条）：launchd 开机时读它，被禁的服务永远起不来
+static int atBlockService(int block)
+{
+    CFMutableDictionaryRef d = plistLoadMutable(LAUNCHD_DISABLED_PLIST, 1);
+    if (!d) return 0;
+    CFStringRef k = CFStringCreateWithCString(NULL, AT_SERVICE_LABEL, kCFStringEncodingUTF8);
+    if (block) CFDictionarySetValue(d, k, kCFBooleanTrue);
+    else CFDictionaryRemoveValue(d, k);
+    int ok = plistSaveFile(d, LAUNCHD_DISABLED_PLIST);
+    if (ok) { chown(LAUNCHD_DISABLED_PLIST, 0, 0); chmod(LAUNCHD_DISABLED_PLIST, 0644); }
+    CFRelease(k);
+    CFRelease(d);
+    return ok;
+}
+
+static int atBlockedNow(void)
+{
+    CFMutableDictionaryRef d = plistLoadMutable(LAUNCHD_DISABLED_PLIST, 0);
+    if (!d) return 0;
+    CFTypeRef v = CFDictionaryGetValue(d, CFSTR(AT_SERVICE_LABEL));
+    int on = (v == kCFBooleanTrue) ? 1 : 0;
+    CFRelease(d);
+    return on;
+}
+
 // 装 launchd 守护（重启手机也自动回来）；装不上就只靠 fork 的守护进程
 static int atInstallDaemon(void)
 {
@@ -951,26 +979,28 @@ static int assistiveTouchCommand(const char *mode)
         /* 保持关闭：软关闭一次 + fork 一个节流守护（12 秒看一次，不 kill cfprefsd，不装 launchd） */
         atForceSetTarget(0);
         int okk = atTryOff();
-        atInstallDaemon();                   /* 装 LaunchDaemon 常驻（开机自启、切后台不被挂起）+ fork 兜底 */
-        printf("hold=%d at=%d pf=%d dot=%d cf=%d kill=%d p1=%d lp=%s\n",
+        int blk = atBlockService(1);         /* 写 launchd 禁用数据库：重启后也起不来 */
+        atInstallDaemon();                   /* 有 launchctl 就再装 LaunchDaemon + fork 兜底 */
+        printf("hold=%d at=%d pf=%d dot=%d cf=%d blk=%d/%d blkrd=%d\n",
                okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"),
-               g_at_lcrc, g_at_kill, g_at_p1, launchctlPath() ? launchctlPath() : "none");
+               g_at_lcrc, blk, atBlockedNow(), atBlockedNow());
         fflush(stdout);
         return 0;
     }
     if (strcmp(mode, "stop") == 0) {
         int pid = atDaemonPid();
         atStopWatch();
-        atLaunchctl("enable", "system/com.apple.assistivetouchd", NULL);   /* 解除保持：还回去，可在系统设置里手动开关 */
+        atBlockService(0);                    /* 解除保持：删掉 launchd 禁用标记（重启后恢复可用） */
+        atLaunchctl("enable", "system/com.apple.assistivetouchd", NULL);
         printf("at_hold=none pid_was=%d\n", pid);
         fflush(stdout);
         return 0;
     }
     if (strcmp(mode, "status") == 0) {
         id s = axSettingsInstance();
-        printf("at=%d force=%d watch=%d dot=%d uid=%d pf=%d\n",
+        printf("at=%d force=%d watch=%d dot=%d pf=%d blk=%d\n",
                atEnabledNow(), atForceTarget(), atDaemonPid(), procExists("assistivetouchd"),
-               (int)geteuid(), atPlistEnabled());
+               atPlistEnabled(), atBlockedNow());
         if (s) atDumpMenu(s);
         fflush(stdout);
         return 0;
