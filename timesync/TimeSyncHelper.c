@@ -784,6 +784,14 @@ static int atDaemonize(void)
     _exit(r);
 }
 
+static const char *launchctlPath(void)
+{
+    static const char *c[] = { "/bin/launchctl", "/sbin/launchctl", "/usr/bin/launchctl", "/usr/sbin/launchctl",
+                               "/var/jb/usr/bin/launchctl", "/var/jb/bin/launchctl", "/var/jb/sbin/launchctl", NULL };
+    for (int i = 0; c[i]; i++) if (access(c[i], X_OK) == 0) return c[i];
+    return NULL;
+}
+
 static void atLaunchctl(const char *a, const char *b, const char *c)
 {
     pid_t p = fork();
@@ -791,9 +799,11 @@ static void atLaunchctl(const char *a, const char *b, const char *c)
         /* 别让 launchctl 继承 App 的输出管道，否则它卡住时 App 会一直等管道关闭，界面永远「正在切换」 */
         int nfd = open("/dev/null", O_RDWR);
         if (nfd >= 0) { dup2(nfd, STDOUT_FILENO); dup2(nfd, STDERR_FILENO); if (nfd > 2) close(nfd); }
-        if (c) execl("/bin/launchctl", "launchctl", a, b, c, (char *)NULL);
-        else if (b) execl("/bin/launchctl", "launchctl", a, b, (char *)NULL);
-        else execl("/bin/launchctl", "launchctl", a, (char *)NULL);
+        const char *lp = launchctlPath();
+        if (!lp) _exit(127);
+        if (c) execl(lp, "launchctl", a, b, c, (char *)NULL);
+        else if (b) execl(lp, "launchctl", a, b, (char *)NULL);
+        else execl(lp, "launchctl", a, (char *)NULL);
         _exit(127);
     } else if (p > 0) {
         int st = 0;
@@ -807,9 +817,11 @@ static int atLaunchctlRC(const char *a, const char *b, const char *c)
     if (p == 0) {
         int nfd = open("/dev/null", O_RDWR);
         if (nfd >= 0) { dup2(nfd, STDIN_FILENO); dup2(nfd, STDOUT_FILENO); dup2(nfd, STDERR_FILENO); if (nfd > 2) close(nfd); }
-        if (c) execl("/bin/launchctl", "launchctl", a, b, c, (char *)NULL);
-        else if (b) execl("/bin/launchctl", "launchctl", a, b, (char *)NULL);
-        else execl("/bin/launchctl", "launchctl", a, (char *)NULL);
+        const char *lp = launchctlPath();
+        if (!lp) _exit(127);
+        if (c) execl(lp, "launchctl", a, b, c, (char *)NULL);
+        else if (b) execl(lp, "launchctl", a, b, (char *)NULL);
+        else execl(lp, "launchctl", a, (char *)NULL);
         _exit(127);
     } else if (p > 0) {
         int st = 0; waitpid(p, &st, 0);
@@ -939,10 +951,10 @@ static int assistiveTouchCommand(const char *mode)
         /* 保持关闭：软关闭一次 + fork 一个节流守护（12 秒看一次，不 kill cfprefsd，不装 launchd） */
         atForceSetTarget(0);
         int okk = atTryOff();
-        atDaemonize();
-        printf("hold=%d at=%d pf=%d dot=%d cf=%d kill=%d p1=%d\n",
+        atInstallDaemon();                   /* 装 LaunchDaemon 常驻（开机自启、切后台不被挂起）+ fork 兜底 */
+        printf("hold=%d at=%d pf=%d dot=%d cf=%d kill=%d p1=%d lp=%s\n",
                okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"),
-               g_at_lcrc, g_at_kill, g_at_p1);
+               g_at_lcrc, g_at_kill, g_at_p1, launchctlPath() ? launchctlPath() : "none");
         fflush(stdout);
         return 0;
     }
