@@ -1,6 +1,10 @@
 // 投屏对时 - 独立 iOS 授时模块
 // 自动从 NTP / HTTP Date / 电脑投屏授时服务取时间，并通过 root helper 设置系统时间
 #import <UIKit/UIKit.h>
+
+#ifndef TS_BUILD_STAMP
+#define TS_BUILD_STAMP @"2026-12-27 16:55"
+#endif
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
 #import <sys/time.h>
@@ -818,6 +822,15 @@ static void ts_start_http_server(void)
     title.font = [UIFont boldSystemFontOfSize:32];
     title.textAlignment = NSTextAlignmentCenter;
     [view addSubview:title];
+
+    UILabel *verLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y - 20, w - 40, 18)];
+    verLabel.text = [NSString stringWithFormat:@"v%@ (%@) · 构建 %@",
+                     [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+                     [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleVersion"], TS_BUILD_STAMP];
+    verLabel.textColor = [UIColor colorWithWhite:0.5 alpha:1.0];
+    verLabel.font = [UIFont systemFontOfSize:12];
+    verLabel.textAlignment = NSTextAlignmentCenter;
+    [view addSubview:verLabel];
     y += 64;
 
     self.nowLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 36)];
