@@ -4,7 +4,7 @@
 #import <AVFoundation/AVFoundation.h>
 
 #ifndef TS_BUILD_STAMP
-#define TS_BUILD_STAMP @"2026-12-27 18:30"
+#define TS_BUILD_STAMP @"2026-12-27 18:58"
 #endif
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
@@ -767,7 +767,7 @@ static void ts_start_http_server(void)
     /* 后台保活：循环播放无声，App 退后台也不会被挂起，守护进程才能一直压着小白点 */
     {
         AVAudioSession *s = [AVAudioSession sharedInstance];
-        [s setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [s setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
         [s setActive:YES error:nil];
         NSMutableData *wav = [NSMutableData data];
         unsigned char hdr[44] = {0x52,0x49,0x46,0x46,0,0,0,0,0x57,0x41,0x56,0x45,0x66,0x6d,0x74,0x20,
@@ -785,6 +785,16 @@ static void ts_start_http_server(void)
         silentPlayer.volume = 0.0;
         [silentPlayer prepareToPlay];
         [silentPlayer play];
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
+            NSNumber *t = n.userInfo[AVAudioSessionInterruptionTypeKey];
+            if (t.integerValue == AVAudioSessionInterruptionTypeEnded) {
+                [[AVAudioSession sharedInstance] setActive:YES error:nil];
+                [silentPlayer play];
+            }
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){
+            if (!silentPlayer.playing) { [[AVAudioSession sharedInstance] setActive:YES error:nil]; [silentPlayer play]; }
+        }];
     }
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     UIViewController *vc = [UIViewController new];
