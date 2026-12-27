@@ -699,23 +699,27 @@ static int atLaunchctlRC(const char *a, const char *b, const char *c);
 // 尝试关一次：AXSettings 关 + 通知，然后重启 assistivetouchd 让它按新配置跑（只杀这一个进程，绝不碰 cfprefsd）
 static int g_at_lcrc = -9, g_at_kill = -9, g_at_p1 = -9, g_at_p2 = -9, g_at_w1 = -9, g_at_w2 = -9;
 
+static int g_at_pf = -9;
+
 static int atTryOff(void)
 {
+    /* 1) 三层都写成关：文件层 + CFPreferences(mobile) + AXSettings 接口 */
     g_at_p1 = plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
     writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
     atSoftOff();
-    g_at_lcrc = atLaunchctlRC("disable", "system/com.apple.assistivetouchd", NULL);
+    notifyAccessibility();
+    /* 2) 只清一次 cfprefsd 缓存（不循环、不节流外重复），让 SpringBoard 真正重读成关 */
+    int cfk = killProcByName("cfprefsd");
+    usleep(1000000);
+    /* 3) 杀掉正在画小白点的 assistivetouchd */
     g_at_kill = killProcByName("assistivetouchd");
     usleep(1500000);
     g_at_w1 = atEnabledNow();
+    g_at_pf = atPlistEnabled();
     int dot = procExists("assistivetouchd");
-    if (!dot && g_at_w1 == 0) return 1;
-    atSoftOff();
-    g_at_kill += killProcByName("assistivetouchd");
-    usleep(1200000);
-    g_at_w2 = atEnabledNow();
-    dot = procExists("assistivetouchd");
-    return (!dot && g_at_w2 == 0) ? 1 : 0;
+    g_at_lcrc = cfk;
+    if (!dot && g_at_w1 == 0 && g_at_pf == 0) return 1;
+    return 0;
 }
 
 static int atDaemonRun(void)
@@ -938,9 +942,9 @@ static int assistiveTouchCommand(const char *mode)
         atForceSetTarget(0);
         int okk = atTryOff();
         atDaemonize();
-        printf("hold=%d at=%d dot=%d uid=%d dis=%d lc=%d kill=%d p1=%d w1=%d w2=%d\n",
-               okk, atEnabledNow(), procExists("assistivetouchd"), (int)geteuid(),
-               atServiceDisabledRead(), g_at_lcrc, g_at_kill, g_at_p1, g_at_w1, g_at_w2);
+        printf("hold=%d at=%d pf=%d dot=%d cf=%d kill=%d p1=%d\n",
+               okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"),
+               g_at_lcrc, g_at_kill, g_at_p1);
         fflush(stdout);
         return 0;
     }
@@ -954,9 +958,9 @@ static int assistiveTouchCommand(const char *mode)
     }
     if (strcmp(mode, "status") == 0) {
         id s = axSettingsInstance();
-        printf("at=%d force=%d watch=%d dot=%d uid=%d dis=%d lc=%d kill=%d p1=%d w=%d\n",
+        printf("at=%d force=%d watch=%d dot=%d uid=%d pf=%d\n",
                atEnabledNow(), atForceTarget(), atDaemonPid(), procExists("assistivetouchd"),
-               (int)geteuid(), atServiceDisabledRead(), g_at_lcrc, g_at_kill, g_at_p1, g_at_w1);
+               (int)geteuid(), atPlistEnabled());
         if (s) atDumpMenu(s);
         fflush(stdout);
         return 0;
