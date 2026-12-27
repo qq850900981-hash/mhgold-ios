@@ -885,6 +885,145 @@ static void ts_start_http_server(void)
     [view addSubview:self.respringButton];
     y += 64;
 
+    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.atButton.frame = CGRectMake(20, y, rowW, 46);
+    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.atButton.layer.cornerRadius = 12;
+    [self.atButton setTitle:@"保持关闭：读取中…" forState:UIControlStateNormal];
+    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.atButton];
+    y += 58;
+
+    UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音\n保持关闭：小白点不会自己弹出来（可点一下解除）";
+    foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
+    foot.font = [UIFont systemFontOfSize:12];
+    foot.numberOfLines = 0;
+    foot.textAlignment = NSTextAlignmentCenter;
+    [view addSubview:foot];
+    y += 84;
+
+    self.apiLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 76)];
+    self.apiLabel.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    self.apiLabel.font = [UIFont systemFontOfSize:12];
+    self.apiLabel.numberOfLines = 0;
+    self.apiLabel.textAlignment = NSTextAlignmentCenter;
+    self.apiLabel.text = [self apiText];
+    [view addSubview:self.apiLabel];
+
+    [self refreshATState];
+}
+
+- (NSString *)apiText
+{
+    NSString *ip = ts_wifi_ip();
+    NSString *addr = [NSString stringWithFormat:@"http://%@:%d", ip.length ? ip : @"本机IP", TS_HTTP_PORT];
+    NSString *last = ts_last_install ? [NSString stringWithFormat:@"\n上次安装：%@", ts_last_install] : @"";
+    return [NSString stringWithFormat:
+            @"静默安装接口 " TS_API_VER @"  %@\nPOST %@/install 传 ipa；GET %@/install?name=文件名%@",
+            addr, addr, addr, last];
+}
+
+- (void)refreshApiLabel
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.apiLabel) self.apiLabel.text = [self apiText];
+    });
+}
+
+- (void)refreshNow
+{
+    self.nowLabel.text = [@"手机时间  " stringByAppendingString:formatTime(time(NULL))];
+    BOOL cn = tzIsChina();
+    self.tzLabel.text = [NSString stringWithFormat:@"时区  %@", tzDesc()];
+    self.tzLabel.textColor = cn ? [UIColor colorWithWhite:0.65 alpha:1.0]
+                               : [UIColor colorWithRed:1.0 green:0.6 blue:0.35 alpha:1.0];
+}
+
+- (void)setStatus:(NSString *)text color:(UIColor *)color
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.statusLabel.text = text;
+        if (color) self.statusLabel.textColor = color;
+    });
+}
+
+// 辅助触控：保持关闭（防止手机自己把小白点打开）；可随时解除，交回系统设置手动开关
+- (void)updateATTitle:(BOOL)holdOff
+{
+    self.atButton.backgroundColor = holdOff ? [UIColor colorWithRed:0.20 green:0.55 blue:0.40 alpha:1.0]
+                                            : [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    [self.atButton setTitle:(holdOff ? @"保持关闭：开（点一下解除）"
+                                     : @"保持关闭：关（点一下开启）")
+                   forState:UIControlStateNormal];
+}
+
+- (void)refreshATState
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *warm = @"";
+        runRootHelper(helper, @[@"at", @"autostart"], &warm);   // 每次启动默认开启保持关闭（App 升级后路径会变）
+        NSString *out = @"";
+        runRootHelper(helper, @[@"at", @"status"], &out);
+        BOOL holdOff = [out containsString:@"force=0"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateATTitle:holdOff]; });
+    });
+}
+
+- (void)toggleAT:(id)sender
+{
+    if (self.atBusy) return;
+    self.atBusy = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.atButton.enabled = NO;
+        [self.atButton setTitle:@"正在切换…" forState:UIControlStateNormal];
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
+        NSString *cur = @"", *res = @"";
+        runRootHelper(helper, @[@"at", @"status"], &cur);
+        BOOL wasHold = [cur containsString:@"force=0"];
+        if (wasHold) runRootHelper(helper, @[@"at", @"stop"], &res);
+        else runRootHelper(helper, @[@"at", @"holdoff"], &res);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.atBusy = NO;
+            self.atButton.enabled = YES;
+            [self updateATTitle:!wasHold];
+            self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0];
+            if (wasHold) {
+                self.statusLabel.text = @"已解除保持\n小白点现在由系统设置手动开关";
+            } else {
+                self.statusLabel.text = @"保持关闭已开启\n小白点被打开也会立刻关回去";
+            }
+        });
+    });
+}
+
+// 手动注销（重启 SpringBoard）：让刚写入的时区/24 小时制/自动锁屏立刻按新值走
+    self.respringButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.respringButton.frame = CGRectMake(20 + syncW + 10, y, rowW - syncW - 10, 52);
+    self.respringButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.respringButton.layer.cornerRadius = 12;
+    [self.respringButton setTitle:@"注销" forState:UIControlStateNormal];
+    [self.respringButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.respringButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
+    [self.respringButton addTarget:self action:@selector(respringNow:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.respringButton];
+    y += 64;
+
+    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.atButton.frame = CGRectMake(20, y, rowW, 46);
+    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.atButton.layer.cornerRadius = 12;
+    [self.atButton setTitle:@"保持关闭：读取中…" forState:UIControlStateNormal];
+    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.atButton];
+    y += 58;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
     foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音";
@@ -903,12 +1042,7 @@ static void ts_start_http_server(void)
     self.apiLabel.text = [self apiText];
     [view addSubview:self.apiLabel];
 
-    // 辅助触控不再接管：启动时把之前的强制保持守护/launchd 项彻底停掉，之后由系统「设置 → 辅助功能」手动开关
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
-        NSString *out = @"";
-        runRootHelper(helper, @[@"at", @"stop"], &out);
-    });
+    [self refreshATState];
 }
 
 - (NSString *)apiText
