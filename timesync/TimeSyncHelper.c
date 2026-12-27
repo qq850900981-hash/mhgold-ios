@@ -679,6 +679,33 @@ static void atWritePid(pid_t pid)
 }
 
 // 守护主循环：目标变了就强制掰回去。开着时顺带守住「菜单只有主屏幕」。
+// 软关闭小白点：走 AXSettings 正规接口 + 通知，不写 plist 缓存、不 kill cfprefsd（不会拖卡系统）
+static void atSoftOff(void)
+{
+    int asMobile = enterMobileUser();
+    id s = axSettingsInstance();
+    if (objResponds(s, "setAssistiveTouchEnabled:")) {
+        void (*setB)(id, SEL, BOOL) = (void (*)(id, SEL, BOOL))objc_msgSend;
+        setB(s, sel_registerName("setAssistiveTouchEnabled:"), (BOOL)0);
+    }
+    leaveMobileUser(asMobile);
+    notifyAccessibility();
+}
+
+// 尝试关一次：先软关闭；没生效再直接写偏好文件（同样不 kill cfprefsd）
+static int atTryOff(void)
+{
+    atSoftOff();
+    usleep(700000);
+    if (atEnabledNow() == 0) return 1;
+    plistFileSetBool(AX_PLIST_PATH, "AssistiveTouchEnabled", 0);
+    writeMobileBool("com.apple.Accessibility", "AssistiveTouchEnabled", 0);
+    notifyAccessibility();
+    usleep(700000);
+    if (atEnabledNow() == 0) return 1;
+    return 0;
+}
+
 static int atDaemonRun(void)
 {
     int want = atForceTarget();
@@ -692,20 +719,20 @@ static int atDaemonRun(void)
         if (w != want) { want = w; fail = 0; nextTry = 0; }
         time_t now = time(NULL);
         if (atEnabledNow() != want) {
-            /* 节流：最多 15 秒处理一次；连续 3 次压不住就歇 60 秒，避免频繁 kill cfprefsd 把整机拖卡 */
+            /* 节流：最多 12 秒试一次；连续 3 次压不住歇 120 秒。全程不 kill cfprefsd */
             if (now >= nextTry) {
-                int ok = atApply(want);
+                int ok = (want == 0) ? atTryOff() : atApply(1);
                 if (ok) {
                     fail = 0;
-                    nextTry = now + 15;
+                    nextTry = now + 12;
                 } else {
                     fail++;
                     if (fail >= 3) {
-                        if ((now - lastKill) > 60) { killProcByName("assistivetouchd"); lastKill = now; }
-                        nextTry = now + 60;
+                        if ((now - lastKill) > 120) { killProcByName("assistivetouchd"); lastKill = now; }
+                        nextTry = now + 120;
                         fail = 0;
                     } else {
-                        nextTry = now + 15;
+                        nextTry = now + 12;
                     }
                 }
             }
@@ -859,6 +886,7 @@ static void atStopWatch(void)
         }
         usleep(400000);
     }
+    unlink(AT_PID_FILE);
 }
 
 static int assistiveTouchCommand(const char *mode)
@@ -870,13 +898,10 @@ static int assistiveTouchCommand(const char *mode)
         return 0;
     }
     if (strcmp(mode, "autostart") == 0 || strcmp(mode, "holdoff") == 0) {
-        /* 保持关闭：目标写 0 并装常驻守护，手机自己把小白点打开也会被立刻压回关 */
+        /* 保持关闭：软关闭一次 + fork 一个节流守护（12 秒看一次，不 kill cfprefsd，不装 launchd） */
         atForceSetTarget(0);
-        atApply(0);
-        killProcByName("assistivetouchd");
-        usleep(1200000);
-        atApply(0);
-        atInstallDaemon();
+        atTryOff();
+        atDaemonize();
         printf("at_hold=off verify=%d watch=%d\n", atEnabledNow(), atDaemonPid());
         fflush(stdout);
         return 0;
