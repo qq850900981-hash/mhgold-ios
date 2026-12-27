@@ -695,6 +695,7 @@ static void atSoftOff(void)
 static void atLaunchctl(const char *a, const char *b, const char *c);
 static int procExists(const char *name);
 static int atLaunchctlRC(const char *a, const char *b, const char *c);
+static int respring(void);
 
 // 尝试关一次：AXSettings 关 + 通知，然后重启 assistivetouchd 让它按新配置跑（只杀这一个进程，绝不碰 cfprefsd）
 static int g_at_lcrc = -9, g_at_kill = -9, g_at_p1 = -9, g_at_p2 = -9, g_at_w1 = -9, g_at_w2 = -9;
@@ -728,7 +729,7 @@ static int atDaemonRun(void)
     if (want < 0) { printf("at daemon: no target\n"); fflush(stdout); return 2; }
     atWritePid(getpid());
     int fail = 0, tick = 0;
-    time_t nextTry = 0;
+    time_t nextTry = 0, lastForce = 0;
     for (;;) {
         int w = atForceTarget();
         if (w < 0) break;                 // 目标被清掉（at stop）→ 守护退出
@@ -736,12 +737,16 @@ static int atDaemonRun(void)
         time_t now = time(NULL);
         /* 只看状态：没被系统重新打开就什么都不做（不碰 cfprefsd、不杀进程） */
         int need;
+        int live = 0;
+        if (!readMobileInt("com.apple.Accessibility", "AssistiveTouchEnabled", &live)) live = 0;
         if (want == 0) {
-            need = (atPlistEnabled() != 0) || (atEnabledNow() != 0) || procExists("assistivetouchd");
+            need = (atPlistEnabled() != 0) || (atEnabledNow() != 0) || procExists("assistivetouchd") || live != 0;
+            if (now - lastForce >= 30) need = 1;      /* 兜底：30 秒无条件压一次，不管看不看得见 */
         } else {
-            need = (atPlistEnabled() == 0) || (atEnabledNow() == 0);
+            need = (atPlistEnabled() == 0) || (atEnabledNow() == 0) || live == 0;
         }
         if (need && now >= nextTry) {
+            lastForce = now;
             int ok = (want == 0) ? atTryOff() : atApply(1);
             if (ok) {
                 fail = 0;
@@ -987,11 +992,11 @@ static int assistiveTouchCommand(const char *mode)
         /* 保持关闭：软关闭一次 + fork 一个节流守护（12 秒看一次，不 kill cfprefsd，不装 launchd） */
         atForceSetTarget(0);
         int okk = atTryOff();
-        int blk = atBlockService(1);         /* 写 launchd 禁用数据库：重启后也起不来 */
-        atInstallDaemon();                   /* 有 launchctl 就再装 LaunchDaemon + fork 兜底 */
-        printf("hold=%d at=%d pf=%d dot=%d cf=%d blk=%d rd=%d dir=%d err=%d\n",
-               okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"),
-               g_at_lcrc, blk, atBlockedNow(), g_blk_dir, g_blk_err);
+        int rs = -9;
+        if (okk) rs = respring();            /* 关掉后立刻注销 SpringBoard（不等它起完）：清掉它内存里残留的“开”，从磁盘重读 */
+        atInstallDaemon();                   /* fork 兜底守护 */
+        printf("hold=%d at=%d pf=%d dot=%d rs=%d watch=%d\n",
+               okk, atEnabledNow(), atPlistEnabled(), procExists("assistivetouchd"), rs, atDaemonPid());
         fflush(stdout);
         return 0;
     }
