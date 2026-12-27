@@ -964,8 +964,8 @@ static void ts_start_http_server(void)
 {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
-        NSString *warm = @"";
-        runRootHelper(helper, @[@"at", @"autostart"], &warm);
+        NSString *stopOut = @"";
+        runRootHelper(helper, @[@"at", @"stop"], &stopOut);   // 启动先把之前的保持守护停掉，默认不保持
         NSString *out = @"";
         runRootHelper(helper, @[@"at", @"status"], &out);
         BOOL holdOff = [out containsString:@"force=0"];
