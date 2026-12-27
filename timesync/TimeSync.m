@@ -885,9 +885,19 @@ static void ts_start_http_server(void)
     [view addSubview:self.respringButton];
     y += 64;
 
+    self.atButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.atButton.frame = CGRectMake(20, y, rowW, 46);
+    self.atButton.backgroundColor = [UIColor colorWithRed:0.30 green:0.33 blue:0.40 alpha:1.0];
+    self.atButton.layer.cornerRadius = 12;
+    [self.atButton setTitle:@"保持关闭：读取中…" forState:UIControlStateNormal];
+    [self.atButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.atButton.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+    [self.atButton addTarget:self action:@selector(toggleAT:) forControlEvents:UIControlEventTouchUpInside];
+    [view addSubview:self.atButton];
+    y += 58;
 
     UILabel *foot = [[UILabel alloc] initWithFrame:CGRectMake(20, y, w - 40, 70)];
-    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音";
+    foot.text = @"优先 HTTP / NTP 授时，自动设置 24 小时制\n简体中文 / 中国地区 · 自动锁屏永不过期\n竖屏强制锁定 · 音量最低并静音\n保持关闭：小白点被打开会被关回去（点一下解除）";
     foot.textColor = [UIColor colorWithWhite:0.45 alpha:1.0];
     foot.font = [UIFont systemFontOfSize:12];
     foot.numberOfLines = 0;
@@ -952,11 +962,16 @@ static void ts_start_http_server(void)
 
 - (void)refreshATState
 {
-    // 启动只做一件事：彻底停掉旧版辅助触控守护（不写开关、不 kill cfprefsd、不加守护）
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
-        NSString *out = @"";
-        runRootHelper(helper, @[@"at", @"stop"], &out);
+        NSString *out = @"", *prev = @"", *st = @"";
+        runRootHelper(helper, @[@"at", @"status"], &prev);
+        BOOL wasHold = [prev containsString:@"force=0"];
+        runRootHelper(helper, @[@"at", @"stop"], &out);      // 先清掉旧版残留的守护/自启
+        if (wasHold) runRootHelper(helper, @[@"at", @"holdoff"], &out);   // 原本就在保持关闭 → 用新方案（不 kill cfprefsd）重新开
+        runRootHelper(helper, @[@"at", @"status"], &st);
+        BOOL holdOff = [st containsString:@"force=0"];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self updateATTitle:holdOff]; });
     });
 }
 
