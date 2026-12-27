@@ -3,7 +3,7 @@
 #import <UIKit/UIKit.h>
 
 #ifndef TS_BUILD_STAMP
-#define TS_BUILD_STAMP @"2026-12-27 16:55"
+#define TS_BUILD_STAMP @"2026-12-27 16:57"
 #endif
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
@@ -16,6 +16,8 @@
 #import <unistd.h>
 #include <stdlib.h>
 #include <sys/wait.h>
+#include <sys/select.h>
+#include <signal.h>
 #import <spawn.h>
 #import <errno.h>
 #import <string.h>
@@ -266,10 +268,26 @@ static int runRootHelper(NSString *helperPath, NSArray<NSString *> *argv, NSStri
     NSMutableData *outData = [NSMutableData data];
     char buf[512];
     ssize_t rd;
-    while ((rd = read(outPipe[0], buf, sizeof(buf))) > 0) {
-        [outData appendBytes:buf length:rd];
+    /* 最多等 9 秒：helper 或其子进程卡住时强杀，界面永远不会卡在「读取中/正在切换」 */
+    time_t deadline = time(NULL) + 9;
+    for (;;) {
+        time_t left = deadline - time(NULL);
+        if (left <= 0) break;
+        struct timeval tv;
+        tv.tv_sec = left > 1 ? 1 : left;
+        tv.tv_usec = 0;
+        fd_set fs;
+        FD_ZERO(&fs);
+        FD_SET(outPipe[0], &fs);
+        int sel = select(outPipe[0] + 1, &fs, NULL, NULL, &tv);
+        if (sel < 0) { if (errno == EINTR) continue; break; }
+        if (sel == 0) continue;
+        rd = read(outPipe[0], buf, sizeof(buf));
+        if (rd > 0) { [outData appendBytes:buf length:rd]; continue; }
+        break;
     }
     close(outPipe[0]);
+    kill(pid, SIGKILL);
 
     int status = -1;
     waitpid(pid, &status, 0);
