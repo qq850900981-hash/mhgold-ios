@@ -3,7 +3,7 @@
 #import <UIKit/UIKit.h>
 
 #ifndef TS_BUILD_STAMP
-#define TS_BUILD_STAMP @"2026-12-27 17:00"
+#define TS_BUILD_STAMP @"2026-12-27 17:06"
 #endif
 #import <Foundation/Foundation.h>
 #import <CoreLocation/CoreLocation.h>
@@ -996,13 +996,29 @@ static void ts_start_http_server(void)
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *helper = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"TimeSyncHelper"];
         NSString *out = @"", *prev = @"", *st = @"";
+        NSDate *t0 = [NSDate date];
         runRootHelper(helper, @[@"at", @"status"], &prev);
+        double d1 = -[t0 timeIntervalSinceNow];
         BOOL wasHold = [prev containsString:@"force=0"];
+        NSDate *t1 = [NSDate date];
         runRootHelper(helper, @[@"at", @"stop"], &out);      // 先清掉旧版残留的守护/自启
+        double d2 = -[t1 timeIntervalSinceNow];
         if (wasHold) runRootHelper(helper, @[@"at", @"holdoff"], &out);   // 原本就在保持关闭 → 用新方案（不 kill cfprefsd）重新开
+        NSDate *t2 = [NSDate date];
         runRootHelper(helper, @[@"at", @"status"], &st);
+        double d3 = -[t2 timeIntervalSinceNow];
         BOOL holdOff = [st containsString:@"force=0"];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self updateATTitle:holdOff]; });
+        NSString *diag = [NSString stringWithFormat:@"start\nstatus(%.1fs) %@\nstop(%.1fs) %@\nstatus(%.1fs) %@",
+                          d1, [prev stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]],
+                          d2, [out stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]],
+                          d3, [st stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+        if (diag.length > 300) diag = [diag substringToIndex:300];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self updateATTitle:holdOff];
+            self.statusLabel.textColor = [UIColor colorWithWhite:0.8 alpha:1.0];
+            self.statusLabel.font = [UIFont systemFontOfSize:12];
+            self.statusLabel.text = diag;
+        });
     });
 }
 
@@ -1026,11 +1042,10 @@ static void ts_start_http_server(void)
             self.atButton.enabled = YES;
             [self updateATTitle:!wasHold];
             self.statusLabel.textColor = [UIColor colorWithRed:0.55 green:0.95 blue:0.68 alpha:1.0];
-            if (wasHold) {
-                self.statusLabel.text = @"已解除保持\n小白点现在由系统设置手动开关";
-            } else {
-                self.statusLabel.text = @"保持关闭已开启\n小白点被打开也会立刻关回去";
-            }
+            self.statusLabel.font = [UIFont systemFontOfSize:12];
+            NSString *rt = [res stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (rt.length > 200) rt = [rt substringToIndex:200];
+            self.statusLabel.text = [NSString stringWithFormat:@"%@\nraw: %@", wasHold ? @"已解除保持" : @"保持关闭已开启", rt.length ? rt : @"(无输出)"];
         });
     });
 }
