@@ -828,6 +828,36 @@ static int procExists(const char *name)
     return found;
 }
 
+// 彻底停掉保持守护：删目标、bootout/remove launchd 任务、删 plist、并杀掉所有残留的 helper 守护进程（自己除外）
+static void atStopWatch(void)
+{
+    unlink(AT_FORCE_FILE);
+    atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
+    atLaunchctl("remove", "com.mhgold.timesync.atwatch", NULL);
+    atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+    unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+    unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+    for (int i = 0; i < 3; i++) {
+        int pid = atDaemonPid();
+        if (pid > 0) kill((pid_t)pid, SIGKILL);
+        int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+        size_t size = 0;
+        if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0) {
+            struct kinfo_proc *procs = (struct kinfo_proc *)malloc(size);
+            if (procs && sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
+                int count = (int)(size / sizeof(struct kinfo_proc));
+                pid_t me = getpid();
+                for (int j = 0; j < count; j++) {
+                    if (strcmp(procs[j].kp_proc.p_comm, "TimeSyncHelper") == 0 && procs[j].kp_proc.p_pid != me)
+                        kill(procs[j].kp_proc.p_pid, SIGKILL);
+                }
+            }
+            if (procs) free(procs);
+        }
+        usleep(400000);
+    }
+}
+
 static int assistiveTouchCommand(const char *mode)
 {
     if (!mode) mode = "status";
@@ -849,13 +879,8 @@ static int assistiveTouchCommand(const char *mode)
         return 0;
     }
     if (strcmp(mode, "stop") == 0) {
-        unlink(AT_FORCE_FILE);
         int pid = atDaemonPid();
-        if (pid > 0) { kill((pid_t)pid, SIGTERM); usleep(300000); }
-        atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
-        atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
-        unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        atStopWatch();
         printf("at_hold=none pid_was=%d\n", pid);
         fflush(stdout);
         return 0;
