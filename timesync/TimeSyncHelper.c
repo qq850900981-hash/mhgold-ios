@@ -829,13 +829,26 @@ static int assistiveTouchCommand(const char *mode)
         return 0;
     }
     if (strcmp(mode, "autostart") == 0) {
-        return atInstallDaemon();
+        /* 辅助触控交给系统设置手动管：清掉强制保持的目标、守护和 launchd 项 */
+        unlink(AT_FORCE_FILE);
+        int pid = atDaemonPid();
+        if (pid > 0) { kill((pid_t)pid, SIGTERM); usleep(300000); }
+        atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
+        atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        printf("at_watch=off pid_was=%d\n", pid);
+        fflush(stdout);
+        return 0;
     }
     if (strcmp(mode, "stop") == 0) {
         unlink(AT_FORCE_FILE);
         int pid = atDaemonPid();
         if (pid > 0) { kill((pid_t)pid, SIGTERM); usleep(300000); }
         atLaunchctl("bootout", "system/com.mhgold.timesync.atwatch", NULL);
+        atLaunchctl("unload", "-w", "/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        unlink("/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
+        unlink("/var/jb/Library/LaunchDaemons/com.mhgold.timesync.atwatch.plist");
         printf("at_watch=off pid_was=%d\n", pid);
         fflush(stdout);
         return 0;
@@ -850,7 +863,7 @@ static int assistiveTouchCommand(const char *mode)
     }
 
     int on = (strcmp(mode, "on") == 0) ? 1 : 0;
-    atForceSetTarget(on);                 // 目标落盘：守护按这个状态死守
+    unlink(AT_FORCE_FILE);                // 不再强制保持
     atApply(on);
     // assistivetouchd 不会自己重读刚写的配置，必须让它重启一次，小白点才会真的出现/消失
     int k = killProcByName("assistivetouchd");
@@ -860,7 +873,6 @@ static int assistiveTouchCommand(const char *mode)
     int dot = procExists("assistivetouchd");
     printf("at_req=%d verify=%d dot_running=%d restarted=%d\n", on, atEnabledNow(), dot, k);
     fflush(stdout);
-    atInstallDaemon();
     return atEnabledNow() == on ? 0 : 1;
 }
 
