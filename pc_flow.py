@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-28ui30"
+FLOW_VER = "2026-12-29ui31"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2312,7 +2312,34 @@ def _ocr_login_state_q(img):
 
 
 
-# ==================== 一键连：账号清理执行不了就跳过 ====================
+# ==================== 一键连：按侧栏盒子/起号取号、不清理账号列表 ====================
+def _wps_find_account_row(cdp, email, src_prefix="盒子（全新"):
+    """在当前选择的源表（盒子/起号 全新）里按账号精确找出刚用掉的那一行。"""
+    lk = _wps_lock()
+    if lk is not None:
+        lk.acquire()
+    try:
+        if not _wps_open_sheet(cdp, str(src_prefix or "盒子（全新")):
+            return None
+        rows = _wps_read_rows(cdp)
+        el = str(email or "").strip().lower()
+        if not el:
+            return None
+        for r in rows:
+            for c in str(r).split("\t"):
+                if c.strip().lower() == el:
+                    return r
+    except Exception as e:
+        _log("wps find acct row err %r" % (e,))
+    finally:
+        try:
+            if lk is not None:
+                lk.release()
+        except Exception:
+            pass
+    return None
+
+
 def _lian_worker(w, btn, count):
     try:
         if getattr(w, "_mh_worker_on", False):
@@ -2348,6 +2375,12 @@ def _lian_worker(w, btn, count):
             pass
         return False
 
+    def _cur_src():
+        """按侧边栏「盒子/起号」当前切换状态返回数据源：切哪个就取哪个。"""
+        if str(getattr(w, "_mh_login_mode", "box") or "box") == "start":
+            return "起号（全新", "起号（全新）"
+        return "盒子（全新", "盒子（全新）"
+
     original_clip = _win_clip_get()
     cdp = None
     ok_count = 0
@@ -2374,8 +2407,9 @@ def _lian_worker(w, btn, count):
             _st0_name = {"face": "人脸识别", "tips": "温馨提示", "safe_verify": "安全验证"}.get(_st0, _st0)
             set_status("当前停在%s界面，先按异常账号处理…" % _st0_name)
             _acct0, _line0 = "", ""
+            _src0, _lab0 = _cur_src()
             try:
-                _wps_open_sheet(cdp, "盒子（全新")
+                _wps_open_sheet(cdp, _src0)
                 _rows0 = _wps_read_rows(cdp)
                 if _rows0:
                     _line0 = _rows0[0]
@@ -2400,7 +2434,7 @@ def _lian_worker(w, btn, count):
                     if _take_uc_moved(_acct0):
                         set_status("当前异常账号 %s 已在用户中心识别并移入「盒子无效」，跳过重复移动，继续后面流程…" % _acct0)
                     else:
-                        _mv0, _mm0 = _wps_move_sync(_acct0, _line0, "invalid", reason=_st0_name)
+                        _mv0, _mm0 = _wps_move_sync(_acct0, _line0, "invalid", reason=_st0_name, src_prefix=_src0)
                         if _mv0:
                             set_status("当前异常账号 %s 已处理并移入「盒子无效」，继续后面流程…" % _acct0)
                         else:
@@ -2409,19 +2443,8 @@ def _lian_worker(w, btn, count):
                     set_status("当前异常账号已切号（未读到对应账号行，未移动 WPS）")
             else:
                 set_status("当前%s界面处理失败，按原流程继续…" % _st0_name)
-        if not _lian_stopped(w):
-            # 当前停在哪就从哪继续：停在登录流程中间的界面（邮箱账号密码页/其他账号登录页/手机号登录页）
-            # 就直接从该界面往下登录，不回退去跑前面的「清理账号列表」流程
-            set_status("一键连前清理账号列表（后台换号数据）…")
-            _clean_ok = _clean_account_list(w, stop_fn=lambda: _lian_stopped(w), status_fn=set_status)
-            if _lian_stopped(w):
-                set_status("已停止")
-                return
-            if not _clean_ok:
-                set_status("账号清理执行不了，跳过清理，继续登录流程")
-                _log("lian clean skip dev=%s" % _live_dev_no(w))
-            set_status("账号清理完成，继续登录流程…")
-        _cur_ref = {"acct": "", "pwd": "", "line": "", "slot": 0}
+        # 一键连登录前不再做账号列表清理，直接从当前界面往下取号登录。
+        _cur_ref = {"acct": "", "pwd": "", "line": "", "slot": 0, "src": ""}
         attempt = 0
         while ok_count < count:
             if _lian_stopped(w):
@@ -2432,12 +2455,15 @@ def _lian_worker(w, btn, count):
                 set_status("尝试次数过多，已停止")
                 break
             step = min(count, ok_count + 1)
+            _src_prefix, _src_label = _cur_src()
             _reuse_row = bool(_cur_ref["acct"]) and _cur_ref["slot"] == step and not _lian_stopped(w)
             if _reuse_row:
                 row_line, acct, pwd = _cur_ref["line"], _cur_ref["acct"], _cur_ref["pwd"]
+                _src_prefix = _cur_ref.get("src") or _src_prefix
+                _src_label = "起号（全新）" if "起号" in _src_prefix else "盒子（全新）"
                 set_status("第%d/%d号：继续本号 %s（不重新取号，一个界面只归本号）…" % (step, count, acct))
             else:
-                set_status("第%d/%d号：读取「盒子（全新）」…" % (step, count))
+                set_status("第%d/%d号：读取「%s」…" % (step, count, _src_label))
                 _wlk = _wps_lock()
                 _wgot = False
                 _wtout = False
@@ -2495,7 +2521,7 @@ def _lian_worker(w, btn, count):
                 except Exception:
                     pass
                 try:
-                    _wps_ok = bool(_wps_open_sheet(cdp, "盒子（全新"))
+                    _wps_ok = bool(_wps_open_sheet(cdp, _src_prefix))
                     rows = _wps_read_rows(cdp) if _wps_ok else []
                 finally:
                     try:
@@ -2504,18 +2530,21 @@ def _lian_worker(w, btn, count):
                     except Exception:
                         pass
                 if not _wps_ok:
-                    set_status("WPS 未找到「盒子（全新）」")
+                    set_status("WPS 未找到「%s」" % _src_label)
                     break
-                _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows))
+                if "起号" in _src_prefix:
+                    _fama_apply_acc_counts(unused_start=_wps_count_unused_rows(rows))
+                else:
+                    _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows))
                 if not rows:
-                    set_status("「盒子（全新）」没有数据")
+                    set_status("「%s」没有数据" % _src_label)
                     break
-                row_line, _pick_err = _lian_pick_row(w, rows)
+                row_line, _pick_err = _lian_pick_row(w, rows, label=_src_label)
                 if not row_line:
-                    set_status(_pick_err or "「盒子（全新）」没有数据")
+                    set_status(_pick_err or "「%s」没有数据" % _src_label)
                     break
                 acct, pwd = _wps_parse_login_row(row_line)
-                _cur_ref.update({"acct": acct, "pwd": pwd, "line": row_line, "slot": step})
+                _cur_ref.update({"acct": acct, "pwd": pwd, "line": row_line, "slot": step, "src": _src_prefix})
                 _cur_acct, _cur_pwd, _cur_line, _cur_slot = acct, pwd, row_line, step
                 if not acct or not pwd:
                     set_status("数据无法解析：%s" % str(row_line)[:24])
@@ -2585,24 +2614,27 @@ def _lian_worker(w, btn, count):
                     if _mv_acct and _mv_acct != acct:
                         set_status("第%d/%d号：图上邮箱 %s 与当前账号 %s 不一致，不动 WPS，跳过本号（防串号）" % (step, count, _mv_acct, acct))
                         _log("lian acct mismatch no-move dev=%s img=%s cur=%s" % (_live_dev_no(w), _mv_acct, acct))
-                        _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
+                        _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0, "src": ""})
                         invalid_count += 1
                         return True
                     _raw_use = row_line
                     set_status("第%d/%d号：异常账号，识别图中邮箱 %s，直接移入「盒子无效」…" % (step, count, _mv_acct))
                     moved, mmsg = _wps_move_sync(_mv_acct, _raw_use, "invalid",
-                                                 reason=(_tag or _flow_inv_reason_get() or "异常账号"))
+                                                 reason=(_tag or _flow_inv_reason_get() or "异常账号"),
+                                                 src_prefix=_src_prefix)
                 else:
                     if _lian_stopped(w):
                         set_status("已停止")
                         return False
                     set_status("第%d/%d号：记入 WPS「盒子无效」…" % (step, count))
-                    moved, mmsg = _wps_move_sync(acct, row_line, "invalid", reason=(_tag or _flow_inv_reason_get() or "异常账号"))
+                    moved, mmsg = _wps_move_sync(acct, row_line, "invalid",
+                                                 reason=(_tag or _flow_inv_reason_get() or "异常账号"),
+                                                 src_prefix=_src_prefix)
                 if not moved:
                     set_status("WPS 写入「盒子无效」失败：%s" % mmsg)
                     return False
                 invalid_count += 1
-                _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
+                _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0, "src": ""})
                 if not _is_face_now and not _uc_face_moved:
                     set_status("第%d/%d号为异常账号（非人脸）：已识别邮箱并记入「盒子无效」，准备下一号" % (step, count))
                 elif _tag:
@@ -2694,11 +2726,11 @@ def _lian_worker(w, btn, count):
                 _role_box_set_sync(w, _role_str)
             else:
                 set_status("第%d/%d号：未识别到55级及以上角色（或未进入角色页），角色框保持默认不变" % (step, count))
-            matched_line = _wps_find_account_row(cdp, acct) or row_line
+            matched_line = _wps_find_account_row(cdp, acct, src_prefix=_src_prefix) or row_line
             if not matched_line:
                 if _role_str:
                     _role_box_reset_default(w)
-                set_status("WPS「盒子（全新）」未找到刚登录账号 %s，已停止" % acct)
+                set_status("WPS「%s」未找到刚登录账号 %s，已停止" % (_src_label, acct))
                 break
             set_status("第%d/%d号：把刚登录账号 %s 填入绑定数据换号数据…" % (step, count, acct))
             line = _clean_clip_raw(matched_line)
@@ -2730,7 +2762,7 @@ def _lian_worker(w, btn, count):
                 set_status("后台账号与当前账号 %s 不匹配，已停止" % acct)
                 break
             set_status("第%d/%d号：后台账号与当前账号 %s 匹配，账号数据移入「盒子库存（已用）」…" % (step, count, acct))
-            moved, mmsg = _wps_move_sync(acct, matched_line, "used")
+            moved, mmsg = _wps_move_sync(acct, matched_line, "used", src_prefix=_src_prefix)
             if not moved:
                 set_status("WPS 移动失败：%s" % mmsg)
                 break
@@ -2742,7 +2774,7 @@ def _lian_worker(w, btn, count):
             except Exception:
                 pass
             ok_count += 1
-            _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0})
+            _cur_ref.update({"acct": "", "pwd": "", "line": "", "slot": 0, "src": ""})
             set_status("第%d/%d号完成：登录成功→绑定填入换号数据→移入「盒子库存（已用）」" % (step, count))
         else:
             if invalid_count:
