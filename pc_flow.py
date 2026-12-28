@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-26ui27"
+FLOW_VER = "2026-12-28ui28"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6966,7 +6966,7 @@ except Exception as _eg:
 
 
 # ==================== e61：登录后等「标题页」再操作 ====================
-def _flow_is_connecting_page(img):
+def _flow_is_connecting_page(img, check_text=True):
     """「正在连接……」转圈弹框：中央深色半透明框 + 橙黄色转圈 + 白字。
     先做像素快判（纯 Python，几毫秒），像了再 OCR 文字确认。"""
     try:
@@ -6993,8 +6993,11 @@ def _flow_is_connecting_page(img):
             return False
     except Exception:
         return False
+    if not check_text:
+        # 同一段「正在连接」连续等待时不再每秒全屏 OCR，像素命中就直接算连接中
+        return True
     try:
-        txt = _flow_ocr_text(img, True)
+        txt = _flow_ocr_text(img, False)
     except Exception:
         txt = ""
     if not txt:
@@ -14093,15 +14096,19 @@ def _ocr_login_state_q(img):
     except Exception:
         pass
     # 选服/角色页（正式服列表 + 已有角色 + 隐藏部分角色）优先识别，否则会被误判成系统设置页
+    # 先用已缓存的 clean OCR 文本筛一下，只有出现相关字样才做全屏 OCR，避免每轮白跑最贵的全图 OCR
     try:
-        _t0 = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(img, 0.0, 0.0, 1.0, 1.0) or []))
-        _t0 = _t0.replace(" ", "").replace("\u3000", "")
-        if ("隐藏部分角色" in _t0) or (("已有角色" in _t0) and (("正式服" in _t0) or ("新服推荐" in _t0))):
-            return "role_list"
-        if ("安全验证" in _t0) and (("账号存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0)):
-            return "safe_verify"
-        if ("存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0) or ("经检测您的账号" in _t0):
-            return "safe_verify"
+        _tc = "".join(str(_x.get("text") or "") for _x in (_clean_ocr_q(img) or []))
+        _tc = _tc.replace(" ", "").replace("\u3000", "")
+        if any(k in _tc for k in ("隐藏部分角色", "已有角色", "安全验证", "被盗", "修改密码", "短信验证")):
+            _t0 = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(img, 0.0, 0.0, 1.0, 1.0) or []))
+            _t0 = _t0.replace(" ", "").replace("\u3000", "")
+            if ("隐藏部分角色" in _t0) or (("已有角色" in _t0) and (("正式服" in _t0) or ("新服推荐" in _t0))):
+                return "role_list"
+            if ("安全验证" in _t0) and (("账号存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0)):
+                return "safe_verify"
+            if ("存在被盗风险" in _t0) or ("通过修改密码" in _t0) or ("通过短信验证" in _t0) or ("经检测您的账号" in _t0):
+                return "safe_verify"
     except Exception:
         pass
     return _ocr_login_state_q_base1224e(img)
@@ -14557,7 +14564,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
         except Exception:
             pass
 
-        # 0) ★ 遇到哪个界面就先认哪个界面：人脸识别验证弹窗 → 立刻转异常处理（绝不傻等超时）
+        # 0) 纯像素快判：绿色人脸按钮 / 正在连接转圈（这两步不跑 OCR，避免等待时每秒全屏识别把 CPU 打满）
         try:
             if _ocr_find_green_btn_rgb(q) is not None:
                 _log("lian enter: 人脸识别验证弹窗 -> 转异常处理")
@@ -14565,7 +14572,21 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
                 return False
         except Exception as _c0:
             _log("lian enter face check err %r" % (_c0,))
-        if polls % 2 == 0:
+        # 1) 正在连接转圈：等，并顺延（像素命中后只在第 1 次/每 5 次做文字确认，其余直接算连接中）
+        try:
+            if _flow_is_connecting_page(q, (conn == 0 or conn % 5 == 0)):
+                conn += 1
+                if conn in (1, 3) or conn % 30 == 0:
+                    _log("lian enter: 正在连接…第%d次，继续等" % conn)
+                    _st("游戏正在连接…继续等")
+                deadline = max(deadline, _time.monotonic() + 120.0)
+                _time.sleep(1.2)
+                continue
+        except Exception as _c1:
+            _log("lian enter conn check err %r" % (_c1,))
+
+        # 1.5) 人脸识别弹窗文字兜底：降低频率，不再每 2 轮整屏 OCR
+        if polls % 4 == 0:
             try:
                 _ft = _flow_ocr_text(q, False)
                 if ("人脸识别" in _ft) or ("人脸验证" in _ft) or ("开始进行人脸" in _ft):
@@ -14575,19 +14596,6 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
             except Exception:
                 pass
 
-        # 1) 正在连接转圈：等，并顺延
-        try:
-            if _flow_is_connecting_page(q):
-                conn += 1
-                if conn in (1, 3) or conn % 30 == 0:
-                    _log("lian enter: 正在连接…第%d次，继续等" % conn)
-                    _st("游戏正在连接…继续等")
-                deadline = max(deadline, _time.monotonic() + 120.0)
-                _time.sleep(1.0)
-                continue
-        except Exception as _c1:
-            _log("lian enter conn check err %r" % (_c1,))
-
         # 2) 标题页：出现「登录游戏」按钮（其上方即区服名）就算进入
         _btn_hit = False
         try:
@@ -14596,7 +14604,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
         except Exception as _c2:
             _log("lian enter title check err %r" % (_c2,))
         # 2.1) 区服条显示具体区服名 ＝ 登录成功；「未选择服务器」不算
-        if not _btn_hit and polls % 2 == 0:
+        if not _btn_hit and polls % 4 == 0:
             try:
                 _sn_txt = ""
                 for _it in (_ocr_region_q(q, 0.26, 0.47, 0.62, 0.63) or []):
@@ -14615,7 +14623,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
             except Exception as _c22:
                 _log("lian enter server name err %r" % (_c22,))
         # 2.2) RGB 没命中时，每 3 轮 OCR 兜底：读到「登录游戏」四字＝标题页已就绪
-        if not _btn_hit and polls % 3 == 0:
+        if not _btn_hit and polls % 4 == 0:
             try:
                 _otxt = "".join(str(_oi.get("text") or "") for _oi in (_clean_ocr_q(q) or []))
                 _otxt = _otxt.replace(" ", "").replace("\u3000", "")
@@ -14631,7 +14639,7 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
             return True
 
         # 2.5) 已经直接进游戏（跳过标题页，停在角色场景/主界面）：同样算进入
-        if polls % 3 == 0:
+        if polls % 6 == 0:
             try:
                 _stq = _ocr_login_state_q(q)
                 if _stq in ("in_game", "menu"):
@@ -14648,10 +14656,13 @@ def _wait_entered_game(w, stop_fn, timeout=200.0, status_fn=None):
             st = _dev_shot_stats(w)
         except Exception:
             st = None
-        if st is not None and st.get("center_white", 0.0) >= 0.35 and st.get("luma", 0.0) >= 45.0:
+        if (polls % 3 == 0 and st is not None
+                and st.get("center_white", 0.0) >= 0.35 and st.get("luma", 0.0) >= 45.0):
             info = None
             try:
-                info = _ocr_verify_screen(w)
+                # 白底标题页也满足 center_white 阈值；先确认确实是验证码页，避免每轮多跑 2~5 次 OCR
+                if _mh_is_verify_code_page_1224f(q):
+                    info = _ocr_verify_screen(w)
             except Exception:
                 info = None
             if info and info.get("code"):
