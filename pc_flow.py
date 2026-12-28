@@ -7368,6 +7368,13 @@ def _ao_send(host, cmd, bundle):
         if st == "error":
             return False, rp[:110] or "服务端报错"
         if rp.startswith("failed"):
+            low = rp.strip().lower()
+            if low in ("failed", "failed."):
+                if cmd == "stopapp":
+                    return False, "failed（手机端该应用没在运行，或停不掉）"
+                if cmd == "runapp":
+                    return False, "failed（手机端没能启动，可能未安装）"
+                return False, "failed（手机端执行失败）"
             return False, rp[:110]
         return True, rp[:110] or "success"
     except Exception:
