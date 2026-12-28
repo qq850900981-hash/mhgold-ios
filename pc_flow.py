@@ -11650,6 +11650,128 @@ except Exception:
     pass
 
 
+# ============ 批量重启确认/结果弹窗（无边框圆角卡片，跟随明/暗主题） ============
+def _mh_batch_reboot_popup(parent, title, body, ok_text="确定", cancel_text=None):
+    """返回 True = 点了确定；取消/关窗返回 False。"""
+    try:
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame
+        from PySide6.QtCore import Qt, QObject, QEvent
+        theme = "light"
+        try:
+            theme = str((getattr(parent, "cfg", None) or {}).get("theme") or "light").lower()
+        except Exception:
+            theme = "light"
+        dark = (theme == "dark")
+        dlg = QDialog(parent)
+        dlg.setWindowTitle(title)
+        dlg.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        try:
+            dlg.setAttribute(Qt.WA_TranslucentBackground, True)
+        except Exception:
+            pass
+        outer = QVBoxLayout(dlg)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame(dlg)
+        card.setObjectName("rbcard")
+        try:
+            card.setAttribute(Qt.WA_StyledBackground, True)
+        except Exception:
+            pass
+        outer.addWidget(card)
+        v = QVBoxLayout(card)
+        v.setContentsMargins(22, 18, 22, 18)
+        v.setSpacing(12)
+        lb_t = QLabel(title)
+        lb_t.setObjectName("rbtitle")
+        lb_b = QLabel(body)
+        lb_b.setObjectName("rbbody")
+        lb_b.setWordWrap(True)
+        v.addWidget(lb_t)
+        v.addWidget(lb_b)
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        h.addStretch(1)
+        if cancel_text:
+            bc = QPushButton(cancel_text)
+            bc.setObjectName("rbcancel")
+            bc.setCursor(Qt.PointingHandCursor)
+            bc.setFixedHeight(34)
+            bc.setMinimumWidth(84)
+            bc.clicked.connect(dlg.reject)
+            h.addWidget(bc)
+        bo = QPushButton(ok_text)
+        bo.setObjectName("rbok")
+        bo.setCursor(Qt.PointingHandCursor)
+        bo.setFixedHeight(34)
+        bo.setMinimumWidth(96)
+        bo.setDefault(True)
+        bo.clicked.connect(dlg.accept)
+        h.addWidget(bo)
+        v.addLayout(h)
+        if dark:
+            qss = """
+            QFrame#rbcard{background:#171a20;border:1px solid #2f353d;border-radius:14px;}
+            QLabel#rbtitle{color:#f2f6fb;font-size:14.5px;font-weight:800;background:transparent;}
+            QLabel#rbbody{color:#c9d1d9;font-size:12.5px;background:transparent;}
+            QPushButton#rbok{background:#1a73e8;color:#fff;border:0;border-radius:8px;font-size:12.5px;font-weight:700;padding:0 16px;}
+            QPushButton#rbok:hover{background:#2f86f6;}
+            QPushButton#rbcancel{background:#232831;color:#c9d1d9;border:1px solid #343b44;border-radius:8px;font-size:12.5px;padding:0 14px;}
+            QPushButton#rbcancel:hover{background:#2c333d;}
+            """
+        else:
+            qss = """
+            QFrame#rbcard{background:#ffffff;border:1px solid #e3e7ee;border-radius:14px;}
+            QLabel#rbtitle{color:#16181d;font-size:14.5px;font-weight:800;background:transparent;}
+            QLabel#rbbody{color:#4b5563;font-size:12.5px;background:transparent;}
+            QPushButton#rbok{background:#0a7cff;color:#fff;border:0;border-radius:8px;font-size:12.5px;font-weight:700;padding:0 16px;}
+            QPushButton#rbok:hover{background:#2b8dff;}
+            QPushButton#rbcancel{background:#f3f5f8;color:#374151;border:1px solid #dfe3ea;border-radius:8px;font-size:12.5px;padding:0 14px;}
+            QPushButton#rbcancel:hover{background:#e9edf3;}
+            """
+        card.setStyleSheet(qss)
+        dlg.setFixedWidth(400)
+        dlg.adjustSize()
+        # 卡片空白处/标题/正文都可以拖动
+        st = {"press": None}
+
+        class _Drag(QObject):
+            def eventFilter(self, obj, ev):
+                try:
+                    t = ev.type()
+                    if t == QEvent.MouseButtonPress and ev.button() == Qt.LeftButton:
+                        st["press"] = ev.globalPosition().toPoint() - dlg.frameGeometry().topLeft()
+                    elif t == QEvent.MouseMove and st["press"] is not None and (ev.buttons() & Qt.LeftButton):
+                        dlg.move(ev.globalPosition().toPoint() - st["press"])
+                    elif t == QEvent.MouseButtonRelease:
+                        st["press"] = None
+                except Exception:
+                    pass
+                return False
+
+        _dr = _Drag(dlg)
+        for _w in (card, lb_t, lb_b):
+            try:
+                _w.installEventFilter(_dr)
+            except Exception:
+                pass
+        dlg._mh_drag = _dr
+        try:
+            if parent is not None and parent.isVisible():
+                g = parent.frameGeometry()
+                dlg.move(g.center().x() - dlg.width() // 2, g.center().y() - dlg.height() // 2)
+        except Exception:
+            pass
+        dlg.raise_()
+        dlg.activateWindow()
+        return dlg.exec() == QDialog.Accepted
+    except Exception as _e:
+        try:
+            _log("batch reboot popup err %r" % (_e,))
+        except Exception:
+            pass
+        return True
+
+
 # ============ 修复读取已勾选窗口：selected 是集合不是方法 ============
 def _mh_batch_reboot_fix_sel():
     try:
@@ -11657,9 +11779,6 @@ def _mh_batch_reboot_fix_sel():
         from PySide6.QtCore import QObject as _QOg, Slot as _SLg, Qt as _Qtg, QMetaObject as _QMg, Signal as _Sigg
         from PySide6.QtWidgets import QApplication as _QAg, QPushButton as _QPg
         app = _QAg.instance()
-        _u = _sg.modules.get("ui_tweak")
-        if app is None or _u is None:
-            return
 
         class _BG(_QOg):
             @_SLg()
@@ -11702,17 +11821,31 @@ def _mh_batch_reboot_fix_sel():
                         _u._log("batch reboot sel err %r" % (_e,))
                         devs = []
                     if not devs:
-                        try:
-                            mw.notify("批量重启", "先勾选要重启的窗口。")
-                        except Exception:
-                            pass
+                        _mh_batch_reboot_popup(mw, "批量重启", "还没有勾选窗口。\n先在主界面勾选要重启的窗口，再点「批量重启」。",
+                                               ok_text="知道了")
+                        return
+                    _names = [str(d.get("name") or d.get("host") or "?") for d in devs]
+                    _preview = "、".join(_names[:8]) + (" 等" if len(_names) > 8 else "")
+                    if not _mh_batch_reboot_popup(mw, "批量重启",
+                                                  "将重启已勾选的 %d 个窗口：\n%s\n\n重启指令发出后，这些窗口会断开并自动重新连接。"
+                                                  % (len(devs), _preview),
+                                                  ok_text="确定重启", cancel_text="取消"):
                         return
                     try:
                         mw.notify("批量重启", "正在发送重启指令… %d 台" % len(devs))
                     except Exception:
                         pass
                     sb = _SigBox()
-                    sb.sig.connect(lambda txt: mw.notify("批量重启", txt))
+
+                    def _fin(txt):
+                        try:
+                            mw.notify("批量重启", txt)
+                        except Exception:
+                            pass
+                        _mh_batch_reboot_popup(mw, "批量重启完成", txt, ok_text="知道了")
+
+                    sb.sig.connect(_fin, _Qtg.QueuedConnection)
+
                     def _work():
                         okn = 0; fails = []
                         for d in devs:
