@@ -3863,13 +3863,16 @@ def _wps_purge_blank(cdp, sheet_prefix):
         return ""
 
 
-def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
-    """把「盒子（全新）」一行规范化后移到目标表末尾，再从源表清掉。"""
+def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label, src_prefix=None):
+    """把「盒子（全新）」/「起号（全新）」一行规范化后移到目标表末尾，再从源表清掉。"""
+    _src = str(src_prefix or "盒子（全新")
+    _src_is_start = "起号" in _src
+    _src_label = "起号（全新）" if _src_is_start else "盒子（全新）"
     try:
         _t_mv0 = _time.monotonic()
         _WPS_ANN["last_op"] = _time.monotonic()
-        if not _wps_open_sheet(cdp, "盒子（全新"):
-            return False, "WPS 未找到「盒子（全新）」标签"
+        if not _wps_open_sheet(cdp, _src):
+            return False, "WPS 未找到「%s」标签" % _src_label
         rows = _wps_read_rows(cdp)
         want_norm = _wps_norm_row(row_line)
         el = str(email or "").strip().lower()
@@ -3898,7 +3901,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
                 found_dest = any(el == str(c).strip().lower()
                                  for rr in dest_chk for c in rr.split("\t"))
                 if found_dest:
-                    _wps_open_sheet(cdp, "盒子（全新")
+                    _wps_open_sheet(cdp, _src)
                     _time.sleep(0.25)
                     rows2 = _wps_read_rows(cdp)
                     idx2 = _find_idx(rows2)
@@ -3906,9 +3909,12 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
                         rows = rows2
                         idx = idx2
                     else:
-                        _log("wps move already in dest acct=%s dest=%s" % (el, dest_label))
+                        _log("wps move already in dest acct=%s dest=%s src=%s" % (el, dest_label, _src_label))
                         try:
-                            _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows2))
+                            if _src_is_start:
+                                _fama_apply_acc_counts(unused_start=_wps_count_unused_rows(rows2))
+                            else:
+                                _fama_apply_acc_counts(unused=_wps_count_unused_rows(rows2))
                         except Exception:
                             pass
                         try:
@@ -3916,12 +3922,12 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
                         except Exception:
                             pass
                         try:
-                            _wps_update_total_box(cdp, "盒子（全新", count=len(rows2))
+                            _wps_update_total_box(cdp, _src, count=len(rows2))
                         except Exception:
                             pass
                         return True, ""
                 else:
-                    _wps_open_sheet(cdp, "盒子（全新")
+                    _wps_open_sheet(cdp, _src)
                     _time.sleep(0.2)
         if idx < 0:
             return False, "源表未找到该行"
@@ -4006,9 +4012,9 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         except Exception as _e_tb:
             _log("wps dest total box err %r" % (_e_tb,))
 
-        # 2) 从「盒子（全新）」清掉该行：只删这一行（选中整行 + Ctrl+-），不整表清空重写
-        if not _wps_open_sheet(cdp, "盒子（全新"):
-            return False, "切回「盒子（全新）」失败"
+        # 2) 从源表（盒子/起号 全新）清掉该行：只删这一行（选中整行 + Ctrl+-），不整表清空重写
+        if not _wps_open_sheet(cdp, _src):
+            return False, "切回「%s」失败" % _src_label
         _deleted = False
         try:
             _phys2 = _wps_read_region_rows(cdp, 900)
@@ -4055,10 +4061,13 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         if not _deleted:
             _log("wps del src row failed acct=%s（不整表重写，未使用账号一行未动）" % (email,))
             return False, "源表删除该行失败"
-        _fama_apply_acc_counts(unused=_wps_count_unused_rows(remaining))
+        if _src_is_start:
+            _fama_apply_acc_counts(unused_start=_wps_count_unused_rows(remaining))
+        else:
+            _fama_apply_acc_counts(unused=_wps_count_unused_rows(remaining))
         try:
             if not _WPS_TOTAL_WATCH.get("thread"):
-                _wps_update_total_box(cdp, "盒子（全新", count=len(remaining))
+                _wps_update_total_box(cdp, _src, count=len(remaining))
         except Exception as _e_tb2:
             _log("wps src total box err %r" % (_e_tb2,))
         try:
@@ -4071,12 +4080,12 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         except Exception as _e_h:
             _log("buhao record err %r" % (_e_h,))
         try:
-            _wps_open_sheet(cdp, "盒子（全新")
-            _wps_purge_blank(cdp, "盒子（全新")
+            _wps_open_sheet(cdp, _src)
+            _wps_purge_blank(cdp, _src)
         except Exception:
             pass
-        _log("wps move ok acct=%s dest=%s left=%d took=%.1fs" % (
-            email, dest_label, len(remaining), _time.monotonic() - _t_mv0))
+        _log("wps move ok acct=%s src=%s dest=%s left=%d took=%.1fs" % (
+            email, _src_label, dest_label, len(remaining), _time.monotonic() - _t_mv0))
         return True, ""
     except Exception as e:
         _log("wps move err %r" % (e,))
@@ -4178,8 +4187,8 @@ def _wps_used_date_write(cdp, email):
         return ""
 
 
-def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None):
-    ok, msg = _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label)
+def _wps_move_to_sheet(cdp, row_line, email, dest_prefix, dest_label, note=None, src_prefix=None):
+    ok, msg = _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label, src_prefix=src_prefix)
     if ok and "盒子无效" in str(dest_label or ""):
         try:
             _wps_note_invalid_reason(cdp, email, note or _flow_inv_reason_get() or "安全验证")
@@ -4224,13 +4233,14 @@ def _ocr_login_box_email(w=None):
         _log("ocr login email err %r" % (e,))
     return ""
 
-def _wps_move_invalid_row(cdp, row_line, email, reason=""):
+def _wps_move_invalid_row(cdp, row_line, email, reason="", src_prefix=None):
     return _wps_move_to_sheet(cdp, row_line, email, "盒子无效", "盒子无效",
-                              note=(reason or _flow_inv_reason_get()))
+                              note=(reason or _flow_inv_reason_get()),
+                              src_prefix=src_prefix)
 
 
-def _wps_move_sync_orig(acct, raw, dst):
-    """把一行从盒子（全新）移到 used=盒子库存（已用） / invalid=盒子无效；返回 (ok, msg)。"""
+def _wps_move_sync_orig(acct, raw, dst, src_prefix=None):
+    """把一行从盒子/起号（全新）移到 used=盒子库存（已用） / invalid=盒子无效；返回 (ok, msg)。"""
     lk = _wps_lock()
     if lk is not None:
         lk.acquire()
@@ -4240,8 +4250,8 @@ def _wps_move_sync_orig(acct, raw, dst):
         if cdp is None:
             return False, err or "未连接 WPS 表格"
         if dst == "invalid":
-            return _wps_move_invalid_row(cdp, raw, acct)
-        return _wps_move_row(cdp, raw, acct)
+            return _wps_move_invalid_row(cdp, raw, acct, src_prefix=src_prefix)
+        return _wps_move_row(cdp, raw, acct, src_prefix=src_prefix)
     except Exception as e:
         _log("wps move sync err %r" % (e,))
         return False, str(e)[:60]
@@ -4255,7 +4265,7 @@ def _wps_move_sync_orig(acct, raw, dst):
             lk.release()
 
 
-def _wps_move_sync(acct, raw, dst, reason=""):
+def _wps_move_sync(acct, raw, dst, reason="", src_prefix=None):
     if dst == "invalid":
         _rk = reason or _flow_inv_reason_get() or "安全验证"
         lk = _wps_lock()
@@ -4266,7 +4276,7 @@ def _wps_move_sync(acct, raw, dst, reason=""):
             cdp, err = _wps_connect()
             if cdp is None:
                 return False, err or "未连接 WPS 表格"
-            return _wps_move_invalid_row(cdp, raw, acct, reason=_rk)
+            return _wps_move_invalid_row(cdp, raw, acct, reason=_rk, src_prefix=src_prefix)
         except Exception as e:
             _log("wps move sync err %r" % (e,))
             return False, str(e)[:60]
@@ -4279,7 +4289,7 @@ def _wps_move_sync(acct, raw, dst, reason=""):
             if lk is not None:
                 lk.release()
             _flow_inv_reason_set("")
-    return _wps_move_sync_orig(acct, raw, dst)
+    return _wps_move_sync_orig(acct, raw, dst, src_prefix=src_prefix)
 
 
 # ==================== 异常账号移入盒子无效写异常原因（J列备注） ====================
@@ -10127,7 +10137,7 @@ def _mh_sidebar_watchdog():
                                 continue
                             try:
                                 need = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
-                                        or getattr(w, "b_rot", None) is None or str(getattr(getattr(w, "b_rot", None), "text", lambda: "")()) != "登录")
+                                        or getattr(w, "b_rot", None) is None or str(getattr(getattr(w, "b_rot", None), "text", lambda: "")()) not in ("登录", "盒子", "起号"))
                                 if not need:
                                     continue
                                 w._mh_side_ready = False
@@ -10208,7 +10218,7 @@ def _mh_sidebar_force_restore():
                                 b = getattr(w, "b_rot", None)
                                 if b is None:
                                     continue
-                                need = (not b.isVisible()) or (str(b.text()) != "登录")
+                                need = (not b.isVisible()) or (str(b.text()) not in ("登录", "盒子", "起号"))
                                 for attr in ("b_gold", "b_ip"):
                                     bb = getattr(w, attr, None)
                                     if bb is None or not bb.isVisible():
@@ -10296,7 +10306,7 @@ def _mh_sidebar_deep_restore():
                                     continue
                                 need = tag == "initial"
                                 b = getattr(w, "b_rot", None)
-                                if b is not None and (not b.isVisible() or str(b.text()) != "登录"):
+                                if b is not None and (not b.isVisible() or str(b.text()) not in ("登录", "盒子", "起号")):
                                     need = True
                                 for attr in ("b_gold", "b_ip"):
                                     bb = getattr(w, attr, None)
@@ -10536,7 +10546,8 @@ def _mh_sidebar_new_only():
                             if b is None:
                                 continue
                             missing = (getattr(w, "b_gold", None) is None or getattr(w, "b_ip", None) is None
-                                       or str(b.text()) != "登录")
+                                       or getattr(w, "b_mode", None) is None
+                                       or str(b.text()) not in ("登录", "盒子", "起号"))
                             if not missing:
                                 continue
                             w._mh_side_ready = False
@@ -10661,8 +10672,7 @@ except Exception:
 # ============ 补回侧栏「号」「IP」按钮（只补缺失，不重建已有） ============
 def _mh_ensure_coin_ip(w, _u):
     from PySide6.QtCore import Qt as _Qtci
-    from PySide6.QtGui import QIcon as _QIci
-    from PySide6.QtWidgets import QPushButton as _QPci
+    from PySide6.QtWidgets import QPushButton as _QPci, QWidget as _QWci, QHBoxLayout as _QHci
     btn = getattr(w, "b_home", None)
     if btn is None:
         return 0
@@ -10677,13 +10687,6 @@ def _mh_ensure_coin_ip(w, _u):
         cb.setFixedSize(CSZ, CSZ)
         cb.setToolTip("打开这台设备的绑定数据")
         cb.clicked.connect(lambda _=False, ww=w: _u._open_bind_for(ww))
-        lay = side.layout() if side is not None else None
-        if lay is not None:
-            idx = lay.indexOf(btn)
-            if idx >= 0:
-                lay.insertWidget(idx + 1, cb, 0, _Qtci.AlignHCenter)
-            else:
-                lay.addWidget(cb, 0, _Qtci.AlignHCenter)
         w.b_gold = cb
         cb.setText("号")
         _u._smooth_paint_btn(cb, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
@@ -10698,18 +10701,52 @@ def _mh_ensure_coin_ip(w, _u):
         ib.setFixedSize(CSZ, CSZ)
         ib.setToolTip("打开该窗口对应线路的小卡片（线路名 / 启用断开 / 改IP）")
         ib.clicked.connect(lambda _=False, ww=w, bb=ib: _u._live_ip_clicked(ww, bb))
-        lay = side.layout() if side is not None else None
-        if lay is not None:
-            idx = lay.indexOf(cb)
-            if idx >= 0:
-                lay.insertWidget(idx + 1, ib, 0, _Qtci.AlignHCenter)
-            else:
-                lay.addWidget(ib, 0, _Qtci.AlignHCenter)
         w.b_ip = ib
         _u._smooth_paint_btn(ib, "#ff3b30", "#ff5b52", "#e0342a", "#ffffff", 12, None)
         ib.show(); ib.raise_()
         made += 1
         _u._log("ip button added dev=%s" % _u._live_dev_no(w))
+    lay = side.layout() if side is not None else None
+    grow = getattr(w, "b_gold_row", None)
+    if grow is None or not isinstance(grow, _QWci):
+        grow = _QWci(side)
+        grow.setObjectName("b_gold_row")
+        grow.setStyleSheet("QWidget#b_gold_row{background:transparent;}")
+        gl = _QHci(grow)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(2)
+        w.b_gold_row = grow
+    gl = grow.layout()
+    if gl is None:
+        gl = _QHci(grow)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.setSpacing(2)
+    for _gb in (cb, ib):
+        if _gb.parent() is not grow:
+            if lay is not None and lay.indexOf(_gb) >= 0:
+                try:
+                    lay.removeWidget(_gb)
+                except Exception:
+                    pass
+            _gb.setParent(grow)
+        if gl.indexOf(_gb) < 0:
+            gl.addWidget(_gb, 0, _Qtci.AlignHCenter)
+        if _gb.width() != CSZ or _gb.height() != CSZ:
+            _gb.setFixedSize(CSZ, CSZ)
+        _gb.show()
+    _gw = CSZ * 2 + 2
+    if grow.width() != _gw or grow.height() != CSZ:
+        grow.setFixedSize(_gw, CSZ)
+    if lay is not None and lay.indexOf(grow) < 0:
+        try:
+            idx = lay.indexOf(btn)
+            if idx >= 0:
+                lay.insertWidget(idx + 1, grow, 0, _Qtci.AlignHCenter)
+            else:
+                lay.addWidget(grow, 0, _Qtci.AlignHCenter)
+        except Exception:
+            pass
+    grow.show(); grow.raise_()
     return made
 
 
@@ -17722,12 +17759,14 @@ def _mh_move_used_to_invalid(cdp, el, reason=""):
         return False, str(e)[:50]
 
 
-def _mh_move_sync_ex(acct, raw, dst, reason=None):
+def _mh_move_sync_ex(acct, raw, dst, reason=None, src_prefix=None):
     """移动一条：源表找不到时，invalid 再从「盒子库存（已用）」搬；绝不拿别的行顶替。"""
     import sys as _s
     ut = _s.modules.get("ui_tweak")
     if ut is None:
         return False, "WPS 模块未加载"
+    _src = str(src_prefix or "盒子（全新")
+    _src_is_start = "起号" in _src
     lk = None
     cdp = None
     try:
@@ -17742,9 +17781,11 @@ def _mh_move_sync_ex(acct, raw, dst, reason=None):
             return False, err or "未连接 WPS 表格"
         if dst == "invalid":
             ok, msg = _wps_move_to_sheet(cdp, raw, acct, "盒子无效", "盒子无效",
-                                        note=(reason or "安全验证"))
+                                        note=(reason or "安全验证"), src_prefix=_src)
             if ok:
                 return True, ""
+            if _src_is_start:
+                return False, msg
             el = str(acct or "").strip().lower()
             if el:
                 ok2, msg2 = _mh_move_used_to_invalid(cdp, el, reason or "安全验证")
@@ -17752,7 +17793,8 @@ def _mh_move_sync_ex(acct, raw, dst, reason=None):
                     return True, ""
                 return False, msg2 or msg
             return False, msg
-        return _wps_move_to_sheet(cdp, raw, acct, "盒子库存（已用", "盒子库存（已用）")
+        return _wps_move_to_sheet(cdp, raw, acct, "盒子库存（已用", "盒子库存（已用）",
+                                  src_prefix=_src)
     except Exception as e:
         _log("wps move ex err %r" % (e,))
         return False, str(e)[:60]
