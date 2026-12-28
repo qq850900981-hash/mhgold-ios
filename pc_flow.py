@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-28ui28"
+FLOW_VER = "2026-12-28ui29"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -2252,14 +2252,14 @@ except NameError:
 
 def _is_safe_verify_fail_page(img):
     """安全验证网页的失败页（标题「安全验证」+「请求失败，请返回重试」/「网易账号安全中心」）也算安全验证页，
-    否则会被判成 unknown 卡死不动。"""
+    否则会被判成 unknown 卡死不动。复用 _sv_ocr_union 的区域 OCR 文案，不再每轮跑整图 OCR。"""
     try:
-        items = _ocr_region_q(img, 0.0, 0.0, 1.0, 1.0) or []
+        t = _sv_ocr_union(img)
     except Exception:
         return False
-    t = "".join(str(it.get("text") or "") for it in items).replace(" ", "").replace("\u3000", "")
     if not t:
         return False
+    t = t.replace(" ", "").replace("\u3000", "")
     if ("请求失败" in t) and (("返回重试" in t) or ("安全验证" in t) or ("网易账号安全中心" in t)):
         return True
     if ("安全验证" in t) and ("网易账号安全中心" in t):
@@ -13686,6 +13686,17 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                 continue
             _none_n = 0
             qimg = img.convertToFormat(QImage.Format_RGB888)
+            # 画面没变就不重复跑整轮 OCR（自动登录时页面多数时间静止，原版每 0.35s 重识别把 CPU 打满）
+            try:
+                _qk = hash(bytes(qimg.constBits()))
+            except Exception:
+                _qk = None
+            _now_lp = _time.monotonic()
+            if _qk is not None and last_tap.get("_eval_k") == _qk and (_now_lp - float(last_tap.get("_eval_t") or 0.0)) < 0.9:
+                _time.sleep(0.22)
+                continue
+            last_tap["_eval_k"] = _qk
+            last_tap["_eval_t"] = _now_lp
             state = _ocr_login_state_q(qimg)
             if state != _last_state[0]:
                 _last_state[0] = state
@@ -13742,13 +13753,22 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                 continue
             # 安全验证/滑块拼图弹窗：屏幕上有它就不是标题页。原来会被当成标题页，
             # 一直点右上角「用户」空转（点的是弹窗外，永远不动），这里先按验证流程关掉。
+            # 用已缓存的 clean OCR 文案；昂贵的验证页 OCR 每 1.5s 最多查一次。
             try:
-                _vw = "".join(str(_x.get("text") or "") for _x in (_ocr_region_q(qimg, 0.0, 0.0, 1.0, 1.0) or []))
+                _vw = "".join(str(_x.get("text") or "") for _x in (_clean_ocr_q(qimg) or []))
                 _vw = _vw.replace(" ", "").replace("\u3000", "")
             except Exception:
                 _vw = ""
+            _svhit = False
+            _nowv = _time.monotonic()
+            if _nowv - float(last_tap.get("_svchk_t") or 0.0) >= 1.5:
+                last_tap["_svchk_t"] = _nowv
+                try:
+                    _svhit = bool(_is_safe_verify_page(qimg))
+                except Exception:
+                    _svhit = False
             if ("请完成安全验证" in _vw) or ("拖动滑块" in _vw) or ("填充拼图" in _vw) \
-                    or ("请求失败" in _vw) or ("网易账号安全中心" in _vw) or _is_safe_verify_page(qimg):
+                    or ("请求失败" in _vw) or ("网易账号安全中心" in _vw) or _svhit:
                 _vn = int(last_tap.get("_verify_n", 0) or 0) + 1
                 last_tap["_verify_n"] = _vn
                 if _vn >= 3:
@@ -13782,7 +13802,12 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                 continue
             if state in ("phone_login", "other_login"):
                 # 手机号登录页 / 其他账号登录页：先勾选底部「我已详细阅读并同意…」小方框（没勾才点），再点「网易邮箱」
-                _bc = _mh_find_agree_box(qimg)
+                # 底部区域只做一次 OCR，协议勾选框和「网易邮箱」按钮共用结果，避免 clean+aux 双全图 OCR 每轮爆 CPU
+                try:
+                    _bot_items = _ocr_region_q(qimg, 0.0, 0.55, 0.72, 1.0) or []
+                except Exception:
+                    _bot_items = []
+                _bc = _mh_find_agree_box(qimg, items=_bot_items)
                 if _bc is not None and not _mh_agree_box_checked_px(qimg, _bc[0], _bc[1]):
                     if _can_tap("agree_box_tick", 1.0):
                         _st("勾选用户协议")
@@ -13792,7 +13817,16 @@ def _prepare_email_password_page(w, stop_fn=None, status_fn=None, timeout=28.0):
                     _time.sleep(0.15)
                     continue
                 if _can_tap("other_netease", 1.4):
-                    _tp = _mh_find_netmail_btn(qimg)
+                    _tp = None
+                    for _it in _bot_items:
+                        try:
+                            _tx = str(_it.get("text") or "").replace(" ", "")
+                            if "网易邮箱" in _tx:
+                                _tp = ((float(_it.get("x0") or 0.0) + float(_it.get("x1") or 0.0)) / 2.0,
+                                       (float(_it.get("y0") or 0.0) + float(_it.get("y1") or 0.0)) / 2.0)
+                                break
+                        except Exception:
+                            continue
                     _st("点网易邮箱")
                     if _tp is not None:
                         _tap_screen_xy(w, _tp[0] * qimg.width(), _tp[1] * qimg.height(),
