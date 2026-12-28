@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-28ui29"
+FLOW_VER = "2026-12-28ui30"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -4034,7 +4034,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label, src_p
                     if _wps_norm_row(_r3):
                         _next_line = _r3
                         break
-                _deleted = bool(_wps_delete_row_at(cdp, _ip + 1, expect_next=_next_line))
+                _deleted = bool(_wps_delete_row_at(cdp, _ip + 1, expect_next=_next_line, sheet_prefix=_src))
         except Exception as _e_del:
             _log("wps del src row err %r" % (_e_del,))
             _deleted = False
@@ -4050,7 +4050,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label, src_p
                 _ph4 = _wps_read_region_rows(cdp, 900)
                 for _i4, _r4 in enumerate(_ph4):
                     if _wps_norm_row(_r4) == _wps_norm_row(target):
-                        _wps_delete_row_at(cdp, _i4 + 1)
+                        _wps_delete_row_at(cdp, _i4 + 1, sheet_prefix=_src)
                         break
                 _ph5 = _wps_read_region_rows(cdp, 900)
                 _deleted = not any(_wps_norm_row(x) == _wps_norm_row(target) for x in _ph5)
