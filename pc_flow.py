@@ -11779,6 +11779,9 @@ def _mh_batch_reboot_fix_sel():
         from PySide6.QtCore import QObject as _QOg, Slot as _SLg, Qt as _Qtg, QMetaObject as _QMg, Signal as _Sigg
         from PySide6.QtWidgets import QApplication as _QAg, QPushButton as _QPg
         app = _QAg.instance()
+        _u = _sg.modules.get("ui_tweak")
+        if app is None or _u is None:
+            return
 
         class _BG(_QOg):
             @_SLg()
