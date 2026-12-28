@@ -1481,7 +1481,13 @@ def _clean_used_emails():
               "const cnt=await sh.Count;const out=[];"
               "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const nm=String(await it.Name);"
               "if(nm.indexOf('盒子库存')<0&&nm.indexOf('盒子无效')<0)continue;"
-              "const v=await (await it.Range('A1:I400')).Value;"
+              "const v=[];{let stop=false;for(let st=1;st<=8000&&!stop;st+=800){"
+              "const part=await (await it.Range('A'+st+':I'+(st+799))).Value;"
+              "if(!part||!part.length)break;"
+              "for(let k=0;k<part.length;k++){v.push(part[k]);}"
+              "const lr=part[part.length-1]||[];let la=false;"
+              "for(let c=0;c<9;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"
+              "if(!la)stop=true;}}"
               "for(const r of (v||[])){const row=r||[];for(let c=0;c<9;c++){"
               "const t=String(row[c]==null?'':row[c]).trim().toLowerCase();"
               "if(t.indexOf('@163.com')>0)out.push(t);}}}"
@@ -3831,7 +3837,14 @@ def _wps_purge_blank(cdp, sheet_prefix):
               "for(let i=1;i<=cnt;i++){const it=await sh.Item(i);const np=await it.Name;const nm=String(np);"
               "if(nm.indexOf(" + _json.dumps(str(sheet_prefix)) + ")>=0){s=it;break;}}"
               "if(!s)return 'nosheet';"
-              "const v=await (await s.Range('A1:L500')).Value;let last=0;const blank=[];"
+              "const v=[];{let stop=false;for(let st=1;st<=8000&&!stop;st+=800){"
+              "const part=await (await s.Range('A'+st+':L'+(st+799))).Value;"
+              "if(!part||!part.length)break;"
+              "for(let k=0;k<part.length;k++){v.push(part[k]);}"
+              "const lr=part[part.length-1]||[];let la=false;"
+              "for(let c=0;c<12;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"
+              "if(!la)stop=true;}}"
+              "let last=0;const blank=[];"
               "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
               "for(let c=0;c<12;c++){const t=row[c];if(String(t==null?'':t).trim()!==''){any=true;break}}"
               "if(any)last=r+1;else blank.push(r+1);}"
@@ -3881,7 +3894,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         if idx < 0 and el:
             # 若源表确实没有该账号，但目标表已存在同一账号，说明已移动成功，按成功处理
             if _wps_open_sheet(cdp, dest_prefix):
-                dest_chk = _wps_read_region_rows(cdp, 400)
+                dest_chk = _wps_read_all_rows_dyn(cdp)
                 found_dest = any(el == str(c).strip().lower()
                                  for rr in dest_chk for c in rr.split("\t"))
                 if found_dest:
@@ -3917,7 +3930,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
         # 1) 追加到目标表最后一个非空行后面（按整段读取，避免中间空行/旧数据导致覆盖或重复）
         if not _wps_open_sheet(cdp, dest_prefix):
             return False, "WPS 未找到「%s」标签" % dest_label
-        phys = _wps_read_region_rows(cdp, 400)
+        phys = _wps_read_all_rows_dyn(cdp)
         dest_rows = []
         seen = set()
         _last_nz = 0
@@ -3953,7 +3966,7 @@ def _wps_move_to_sheet_orig(cdp, row_line, email, dest_prefix, dest_label):
             # 单行重试：重新定位末尾行再粘一次。绝不整表重写，避免动到未使用的账号行
             try:
                 _wps_escape_copy(cdp)
-                _physA = _wps_read_region_rows(cdp, 900)
+                _physA = _wps_read_all_rows_dyn(cdp)
                 _nextA = 1
                 for _pi2, _x2 in enumerate(_physA):
                     if _wps_norm_row(_x2):
@@ -4084,7 +4097,14 @@ def _wps_note_invalid_reason(cdp, email, reason):
               "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
               "if(nm.indexOf('盒子无效')>=0){s=x;break;}}"
               "if(!s)return 'nosheet';"
-              "const v=await (await s.Range('A1:I500')).Value;let hit=0;"
+              "const v=[];{let stop=false;for(let st=1;st<=8000&&!stop;st+=800){"
+              "const part=await (await s.Range('A'+st+':I'+(st+799))).Value;"
+              "if(!part||!part.length)break;"
+              "for(let k=0;k<part.length;k++){v.push(part[k]);}"
+              "const lr=part[part.length-1]||[];let la=false;"
+              "for(let c=0;c<9;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"
+              "if(!la)stop=true;}}"
+              "let hit=0;"
               "const em=" + _json.dumps(em) + ";"
               "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
               "const tt=String(row[c]||'').trim().toLowerCase();"
@@ -4133,7 +4153,14 @@ def _wps_used_date_write(cdp, email):
               "for(let i=1;i<=await sh.Count;i++){const x=await sh.Item(i);const nm=String(await x.Name);"
               "if(nm.indexOf('盒子库存')>=0&&nm.indexOf('已用')>=0){s=x;break;}}"
               "if(!s)return 'nosheet';"
-              "const v=await (await s.Range('A1:I500')).Value;let hit=0;"
+              "const v=[];{let stop=false;for(let st=1;st<=8000&&!stop;st+=800){"
+              "const part=await (await s.Range('A'+st+':I'+(st+799))).Value;"
+              "if(!part||!part.length)break;"
+              "for(let k=0;k<part.length;k++){v.push(part[k]);}"
+              "const lr=part[part.length-1]||[];let la=false;"
+              "for(let c=0;c<9;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"
+              "if(!la)stop=true;}}"
+              "let hit=0;"
               "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];for(let c=0;c<row.length;c++){"
               "if(String(row[c]||'').trim().toLowerCase()===" + _json.dumps(em) + "){hit=r+1;break;}}if(hit)break;}"
               "if(!hit)return 'norow';"
@@ -16876,7 +16903,11 @@ def _wps_total_js(idxs, prefixes, max_row=400):
             """if(t.indexOf(P)>=0){idx=i;nm=t;break}}catch(e){}}}"""
             """if(!idx){out.push({p:P,idx:0,err:'nosheet'});continue}"""
             """const s=await sh.Item(idx);"""
-            """const v=await (await s.Range('A1:I'+MAXR)).Value;let n=0;"""
+            """const v=[];{let stop=false;for(let st=1;st<=8000&&!stop;st+=800){"""
+            """const part=await (await s.Range('A'+st+':I'+(st+799))).Value;"""
+            """if(!part||!part.length)break;for(let k=0;k<part.length;k++){v.push(part[k]);}"""
+            """const lr=part[part.length-1]||[];let la=false;for(let c=0;c<9;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"""
+            """if(!la)stop=true;}}let n=0;"""
             """for(const r of (v||[])){let any=false;for(let j=0;j<9;j++){const c=(r||[])[j];"""
             """if(String(c==null?'':c).trim()!==''){any=true;break}}if(any)n++}"""
             """try{const ov=String((await (await s.Range('K1')).Value)||'');"""
@@ -17452,7 +17483,34 @@ except Exception:
 
 
 # ==================== 侧栏「无效」：只认屏幕上的这个账号，不认识就不动表 ====================
-def _mh_move_used_to_invalid(cdp, el):
+def _wps_read_all_rows_dyn(cdp, chunk=800, cap=8000):
+    """从第 1 行读到最后一行非空（分块动态扩展，不写死行号上限，表变长也不会找不到账号）。
+    返回与 _wps_read_region_rows 相同的物理行列表。"""
+    import sys as _s
+    ut = _s.modules.get("ui_tweak")
+    rr = getattr(ut, "_wps_read_region_rows", None) if ut is not None else None
+    if rr is None:
+        try:
+            rr = _wps_read_region_rows
+        except Exception:
+            rr = None
+    if rr is None:
+        return []
+    out = []
+    st = 1
+    while st <= cap:
+        try:
+            part = list(rr(cdp, st + chunk - 1, st) or [])
+        except Exception:
+            part = []
+        out.extend(part)
+        if len(part) < chunk:
+            break
+        st += chunk
+    return out
+
+
+def _mh_move_used_to_invalid(cdp, el, reason=""):
     """账号已经被搬到「盒子库存（已用）」后再点无效：从已用搬到无效，再删已用那一行。"""
     import sys as _s
     ut = _s.modules.get("ui_tweak")
@@ -17462,7 +17520,7 @@ def _mh_move_used_to_invalid(cdp, el):
     try:
         if not ut._wps_open_sheet(cdp, "盒子库存"):
             return False, "未找到「盒子库存（已用）」"
-        phys = list(ut._wps_read_region_rows(cdp, 400) or [])
+        phys = list(_wps_read_all_rows_dyn(cdp) or [])
         hit = 0
         for i, line in enumerate(phys):
             for c in str(line).split("\t"):
@@ -17474,42 +17532,47 @@ def _mh_move_used_to_invalid(cdp, el):
         if not hit:
             return False, "全新、已用里都没有这个账号"
         target = ut._wps_row_to_nine(phys[hit - 1])
-        if not ut._wps_open_sheet(cdp, "盒子无效"):
-            return False, "未找到「盒子无效」"
-        dst = list(ut._wps_read_region_rows(cdp, 400) or [])
-        next_row = len(dst) + 1
-        saved = None
+        _nr_js = 0
         try:
-            saved = ut._win_clip_get()
+            _nr_js = int(ut._wps_append_row_js(cdp, target, "盒子无效") or 0)
         except Exception:
-            saved = None
-        try:
-            ut._win_clip_set(target)
-            ut._wps_select_range(cdp, "A%d" % next_row)
-            cdp.key("v", "KeyV", 86, 2)
-            _time.sleep(0.9)
-        finally:
-            try:
-                ut._win_clip_set(saved)
-            except Exception:
-                pass
-        back = [x for x in (ut._wps_read_region_rows(cdp, next_row + 2, max(1, next_row - 1)) or [])]
-        ok_back = any(ut._wps_norm_row(x) == ut._wps_norm_row(target) for x in back)
-        if not ok_back:
-            ok_back = any(el in str(x).lower() for x in back)
-        if not ok_back:
+            _nr_js = 0
+        if _nr_js <= 0:
             return False, "写入「盒子无效」失败"
-        if not ut._wps_open_sheet(cdp, "盒子库存"):
-            return False, "切回「盒子库存」失败"
         try:
-            _wps_delete_row_at(cdp, hit, sheet_prefix="盒子库存")
+            ut._wps_note_invalid_reason(cdp, el, reason or "安全验证")
+        except Exception as _e_n:
+            _log("wps used->invalid note err %r" % (_e_n,))
+        _deleted = False
+        try:
+            phys2 = list(_wps_read_all_rows_dyn(cdp) or [])
+            ip = -1
+            for i2, r2 in enumerate(phys2):
+                if el in [c.strip().lower() for c in str(r2).split("\t")]:
+                    ip = i2
+                    break
+            if ip < 0:
+                for i2, r2 in enumerate(phys2):
+                    if ut._wps_norm_row(r2) == ut._wps_norm_row(target):
+                        ip = i2
+                        break
+            if ip >= 0:
+                nxt = ""
+                for r3 in (phys2 or [])[ip + 1:]:
+                    if ut._wps_norm_row(r3):
+                        nxt = r3
+                        break
+                _deleted = bool(ut._wps_delete_row_at(cdp, ip + 1, expect_next=nxt,
+                                                      sheet_prefix="盒子库存"))
         except Exception as _e_dr:
-            _log("used del row err %r" % (_e_dr,))
+            _log("wps used->invalid del err %r" % (_e_dr,))
         try:
-            _wps_note_invalid_reason(cdp, el, "安全验证")
+            ut._wps_purge_blank(cdp, "盒子无效")
         except Exception:
             pass
-        _log("wps move used->invalid ok acct=%s row=%d" % (el, hit))
+        _log("wps move used->invalid ok acct=%s row=%d dest_row=%s deleted=%s" % (el, hit, _nr_js, _deleted))
+        if not _deleted:
+            return True, "已移入「盒子无效」（已用表那行没删掉，需要手动核对）"
         return True, ""
     except Exception as e:
         _log("wps move used->invalid err %r" % (e,))
@@ -17541,7 +17604,7 @@ def _mh_move_sync_ex(acct, raw, dst, reason=None):
                 return True, ""
             el = str(acct or "").strip().lower()
             if el:
-                ok2, msg2 = _mh_move_used_to_invalid(cdp, el)
+                ok2, msg2 = _mh_move_used_to_invalid(cdp, el, reason or "安全验证")
                 if ok2:
                     return True, ""
                 return False, msg2 or msg
@@ -17710,8 +17773,16 @@ def _wps_append_row_js(cdp, target, sheet_prefix="", sheet_name=""):
               "for(let i=1;i<=n;i++){const sh=await app.Sheets.Item(i);const nm=String(await sh.Name);"
               "if(nm.indexOf(" + _json.dumps(pref) + ")>=0){t=sh;tname=nm;break}}"
               "if(!t)return 'err nosheet';"
-              "const v=await (await t.Range('A1:I600')).Value;let last=0;"
-              "for(let r=0;r<(v||[]).length;r++){const row=v[r]||[];let any=false;"
+              "const v=[];let stop=false;"
+              "for(let st=1;st<=8000&&!stop;st+=800){"
+              "const part=await (await t.Range('A'+st+':I'+(st+799))).Value;"
+              "if(!part||!part.length)break;"
+              "for(let k=0;k<part.length;k++){v.push(part[k]);}"
+              "const lr=part[part.length-1]||[];let la=false;"
+              "for(let c=0;c<9;c++){if(String(lr[c]==null?'':lr[c]).trim()!==''){la=true;break}}"
+              "if(!la)stop=true;}"
+              "let last=0;"
+              "for(let r=0;r<v.length;r++){const row=v[r]||[];let any=false;"
               "for(let c=0;c<9;c++){const x=String(row[c]==null?'':row[c]).trim();if(x!==''){any=true;break}}"
               "if(any)last=r+1;}"
               "const nr=last+1;const cells=" + _json.dumps(cells) + ";"
