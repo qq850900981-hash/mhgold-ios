@@ -1,6 +1,6 @@
 /* 梦幻金币 · 手机版 */
 'use strict';
-var WEB_VER = '1.1.55';
+var WEB_VER = '1.1.56';
 /* RAL 提前声明：boot() 早于原定义位置执行，设置在启动页会读 RAL.url，不提前会白屏 */
 var RAL = {
   url: localStorage.getItem('mg_ralurl') || 'http://router.hgjc.site:9098',
@@ -268,6 +268,8 @@ function fetchAll() {
     if (lst.length < 1000 || out.length >= count) break;
     page++;
   }
+  out = dedupeRoles(out);
+  out = out.filter(function (r) { return !isEmptyShell(r); });
   return { rows: out, total: count || out.length };
 }
 
@@ -366,9 +368,9 @@ function norm(row) {  var d = row.Data || {};
   } catch (e) { }
   var dev = v('设备');
   if (dev === '' || dev == null) dev = v('设备名称');
-  var upd = v('更新时间');
+  var upd = v('更新时间') || row['更新时间'] || '';
   return {
-    id: row._id || v('id'),
+    id: v('id') || row._id, _id: row._id,
     dev: dev, acct: v('账号'), srv: v('服务器'), cross: v('跨服'),
     nick: v('昵称'), look: v('形象'), gender: goldGender(v('形象')), school: v('门派'),
     lv: v('等级'), score: v('评分'), gold: num(v('金币')), locked: num(v('被锁金币')),
@@ -387,6 +389,54 @@ function badDate(r) {
 function isBad(r) {
   var s = String(r.status || '') + String(r.iso || '');
   return /人脸|隔离|失效|被顶/.test(s);
+}
+
+/* 同一角色分组：相同业务 id，或相同(账号+区服+昵称)都算同一角色（并查集合并） */
+function roleGroups(rows) {
+  var n = rows.length, par = [];
+  for (var i = 0; i < n; i++) par.push(i);
+  function find(x) { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }
+  function union(a, b) { var ra = find(a), rb = find(b); if (ra !== rb) par[rb] = ra; }
+  var byId = {}, byRole = {}, i, r, key;
+  for (i = 0; i < n; i++) {
+    r = rows[i];
+    var rid = String(r.id || '').trim();
+    if (rid) { if (byId[rid] != null) union(i, byId[rid]); else byId[rid] = i; }
+    var a = String(r.acct || '').trim(), sv = String(r.srv || '').trim(), nk = String(r.nick || '').trim();
+    if (a && sv && nk) { key = a + '|' + sv + '|' + nk; if (byRole[key] != null) union(i, byRole[key]); else byRole[key] = i; }
+  }
+  var groups = {};
+  for (i = 0; i < n; i++) { var g = find(i); (groups[g] = groups[g] || []).push(rows[i]); }
+  var list = [];
+  for (var k in groups) list.push(groups[k]);
+  return list;
+}
+
+/* 按角色去重：每组只留更新时间最新一条；旧记录缺的字段用历史记录补齐 */
+function dedupeRoles(rows) {
+  var groups = roleGroups(rows), out = [];
+  for (var gi = 0; gi < groups.length; gi++) {
+    var arr = groups[gi].slice();
+    arr.sort(function (a, b) { return String(a.upd || '') < String(b.upd || '') ? -1 : (String(a.upd || '') > String(b.upd || '') ? 1 : 0); });
+    var src = arr[arr.length - 1], cur = {};
+    for (var f in src) cur[f] = src[f];
+    for (var oi = arr.length - 2; oi >= 0; oi--) {
+      var old = arr[oi];
+      for (var f2 in old) {
+        if (cur[f2] == null || cur[f2] === '') { if (old[f2] != null && old[f2] !== '') cur[f2] = old[f2]; }
+      }
+    }
+    out.push(cur);
+  }
+  return out;
+}
+
+/* 空壳：非异常且区服/昵称/形象/等级/评分/门派 全空的未识别记录，不进台账 */
+function isEmptyShell(r) {
+  if (isBad(r)) return false;
+  var fields = [r.srv, r.nick, r.look, r.lv, r.score, r.school];
+  for (var i = 0; i < fields.length; i++) { if (String(fields[i] == null ? '' : fields[i]).trim()) return false; }
+  return true;
 }
 
 /* 梦幻西游手游官方角色性别（按形象角色判定） */
