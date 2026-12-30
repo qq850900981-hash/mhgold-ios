@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk2"
+FLOW_VER = "2026-12-30hk3"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -18272,6 +18272,11 @@ def _wps_append_row_js(cdp, target, sheet_prefix="", sheet_name=""):
 
 
 # ==================== 出货助手：全局快捷键呼出 + 「收起助手」右侧「设置」按钮 ====================
+try:
+    _log("hk section start")
+except Exception:
+    pass
+
 # 需求：出货助手底部「收起助手」右边加一个「设置」；设置里可自定义全局快捷键，
 #       任何界面按下组合键都把出货助手叫出来（收起状态 → 展开并置顶主界面）。
 def _mh_hk_spec(txt):
@@ -18707,6 +18712,11 @@ def _mh_hk_install():
 
 def _mh_hk_boot(_n=0):
     import sys as _bsys
+    if _n in (0, 1, 2, 3, 5, 10, 20):
+        try:
+            _log("hk boot try n=%d gp=%s" % (_n, "y" if _bsys.modules.get("gold_panel") is not None else "n"))
+        except Exception:
+            pass
     try:
         _bgp = _bsys.modules.get("gold_panel")
         if _bgp is not None and hasattr(_bgp, "RecvPanel"):
