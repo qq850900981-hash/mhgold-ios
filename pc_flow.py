@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk7"
+FLOW_VER = "2026-12-30hk8"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17540,37 +17540,49 @@ def _mh_hk_apply(_gp, txt=None):
 
 
 def _mh_hk_inject(_gp, panel):
-    """在「收起助手」红色悬浮按钮右边插一个「设置」。"""
+    """在「收起助手」红色悬浮按钮右边挂一个「设置」（每次调用都对位 + 置顶）。"""
     try:
-        if panel is None or getattr(panel, "_mh_set_btn", None) is not None:
+        if panel is None:
             return
         from PySide6.QtWidgets import QPushButton
         from PySide6.QtCore import Qt
         box = getattr(panel, "_fold_float", None) or getattr(panel, "btn_fold_float", None)
         if box is None:
-            _log("recv set btn: no fold widget")
             return
-        host = box.parentWidget()
+        b = getattr(panel, "_mh_set_btn", None)
+        if b is None:
+            b = QPushButton("设置", panel)
+            b.setObjectName("rcvMini")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip("出货助手设置：全局快捷键可自定义")
+            b.setFixedSize(64, 28)
+            b.clicked.connect(lambda: _mh_hk_dialog(_gp, panel))
+            panel._mh_set_btn = b
+            _log("recv set btn created")
+        host = box.parentWidget() or panel
         lay = host.layout() if host is not None else None
-        if lay is None:
-            _log("recv set btn: host layout none host=%r" % (type(host).__name__,))
-            return
-        b = QPushButton("设置", host)
-        b.setObjectName("rcvMini")
-        b.setCursor(Qt.PointingHandCursor)
-        b.setToolTip("出货助手设置：全局快捷键可自定义")
-        b.setFixedHeight(28)
-        b.clicked.connect(lambda: _mh_hk_dialog(_gp, panel))
-        i = lay.indexOf(box)
-        if i >= 0:
+        i = lay.indexOf(box) if lay is not None else -1
+        if i >= 0 and lay.indexOf(b) < 0:
             lay.insertWidget(i + 1, b)
+            _log("recv set btn in layout")
         else:
-            # 悬浮按钮不在布局里：直接贴到它右边
-            b.setParent(host)
-            b.move(box.x() + box.width() + 8, box.y() + 3)
-            b.show()
-        panel._mh_set_btn = b
-        _log("recv set btn injected")
+            if b.parentWidget() is not host:
+                b.setParent(host)
+            _bx = box.x() + box.width() + 6
+            try:
+                _pw = int(host.width() or panel.width() or 0)
+                if _pw > 80:
+                    _bx = min(_bx, _pw - 64 - 4)
+            except Exception:
+                pass
+            b.move(int(_bx), box.y() + 3)
+        b.setFixedSize(64, 28)
+        b.show()
+        b.raise_()
+        g = b.geometry().getRect()
+        if getattr(panel, "_mh_set_geo", None) != g:
+            panel._mh_set_geo = g
+            _log("recv set btn at %s vis=%s" % (g, b.isVisible()))
         st2 = _mh_hk_state(_gp)
         if not st2.get("bound"):
             try:
