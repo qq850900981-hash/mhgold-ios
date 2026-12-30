@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk4"
+FLOW_VER = "2026-12-30hk5"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5295,9 +5295,25 @@ def _mh_plamp_install():
                     _log("cmp lamp err %r lu=%r lb=%r" % (_e6c, type(getattr(self, "_mh_lb_pull", None)).__name__, type(getattr(self, "_mh_lb_cmp", None)).__name__))
                 except Exception:
                     pass
-            # 全局快捷键 / 「设置」按钮：借这个 5 秒 tick 挂一次（函数级热载只换函数，顶层调用不执行）
+            # 全局快捷键 / 「设置」按钮：函数级热载只换函数体，新增函数不会进来，
+            # 所以这里直接把流程文件尾部的补丁段 exec 进本模块（只跑一次），再调它的 tick 钩子
             try:
                 _hkf2 = globals().get("_mh_hk_tick_hook")
+                if _hkf2 is None and not globals().get("_mh_hk_load_failed"):
+                    try:
+                        import io as _iohk
+                        _hksrc = _iohk.open(r"C:\wxsniff\pc_flow_cache.py", encoding="utf-8", errors="ignore").read()
+                        _hki = _hksrc.find("# ==================== 出货助手：全局快捷键呼出")
+                        if _hki > 0:
+                            _hkg = globals()
+                            exec(compile(_hksrc[_hki:], "<hkpatch>", "exec"), _hkg)
+                            _hkf2 = _hkg.get("_mh_hk_tick_hook")
+                            _log("hk patch loaded inline func=%r" % (callable(_hkf2),))
+                        else:
+                            _log("hk patch section not found")
+                    except Exception as _ehk2:
+                        globals()["_mh_hk_load_failed"] = True
+                        _log("hk patch exec err %r" % (_ehk2,))
                 if _hkf2 is not None:
                     _hkf2()
             except Exception:
