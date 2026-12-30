@@ -8345,19 +8345,61 @@ def _ts_open(w):
         except Exception:
             pass
         return
+    from PySide6.QtCore import Qt as _QtT, QEvent as _QEvT, QObject as _QObT
+    from PySide6.QtWidgets import QFrame as _QFrT
     dlg = QDialog(w)
     dlg.setWindowTitle("一键对时")
+    try:
+        dlg.setWindowFlags(_QtT.FramelessWindowHint | _QtT.Dialog)
+        dlg.setAttribute(_QtT.WA_TranslucentBackground, True)
+    except Exception:
+        pass
     dlg.resize(490, 640)
     dlg.setStyleSheet(
-        "QDialog{background:#ffffff;}"
+        "QDialog{background:transparent;}"
         "QCheckBox{font-family:'Microsoft YaHei UI';font-size:13px;color:#222;padding:3px 0;}"
         "QLabel{font-family:'Microsoft YaHei UI';font-size:12px;color:#444;}"
         "QPushButton{font-family:'Microsoft YaHei UI';font-size:12px;padding:5px 12px;"
         "border:1px solid #d8d8d8;border-radius:8px;background:#fff;}"
         "QPushButton:hover{background:#f3f3f3;}"
     )
-    outer = QVBoxLayout(dlg)
+    _wrapT = QVBoxLayout(dlg)
+    _wrapT.setContentsMargins(8, 8, 8, 8)
+    _cardT = _QFrT(dlg)
+    _cardT.setObjectName("tscard")
+    try:
+        _cardT.setAttribute(_QtT.WA_StyledBackground, True)
+    except Exception:
+        pass
+    _cardT.setStyleSheet(
+        "QFrame#tscard{background:#ffffff;border:1px solid #e3e7ee;border-radius:16px;}")
+    _wrapT.addWidget(_cardT)
+    outer = QVBoxLayout(_cardT)
     outer.setContentsMargins(14, 12, 14, 12)
+    # 无边框卡片：按住卡片空白/标题可拖动
+    _dragT = {"p": None}
+
+    class _DragT(_QObT):
+        def eventFilter(self, obj, ev):
+            try:
+                t = ev.type()
+                if t == _QEvT.MouseButtonPress and ev.button() == _QtT.LeftButton:
+                    _dragT["p"] = ev.globalPosition().toPoint() - dlg.frameGeometry().topLeft()
+                elif t == _QEvT.MouseMove and _dragT["p"] is not None and (ev.buttons() & _QtT.LeftButton):
+                    dlg.move(ev.globalPosition().toPoint() - _dragT["p"])
+                elif t == _QEvT.MouseButtonRelease:
+                    _dragT["p"] = None
+            except Exception:
+                pass
+            return False
+
+    _drgT = _DragT(dlg)
+    for _wt in (_cardT,):
+        try:
+            _wt.installEventFilter(_drgT)
+        except Exception:
+            pass
+    dlg._mh_drag = _drgT
     outer.addWidget(QLabel("勾选要校时的窗口；每行显示手机当前系统时间，点「开始对时」直接走投屏服务静默对时："))
     bar = QHBoxLayout()
     b_all = QPushButton("全选")
@@ -8379,6 +8421,8 @@ def _ts_open(w):
     times = {}
     fails = {}
     syncs = {}
+    hist = {}
+    hist_sync = {}
     pending = {}
     queued = {}
     reasons = {}
@@ -8474,7 +8518,9 @@ def _ts_open(w):
         now = _time.time()
         for cb in boxes:
             host = cb.property("mh_host")
-            ep = times.get(host)
+            ep_live = times.get(host)
+            ep = ep_live if ep_live is not None else hist.get(host)
+            stale = (ep_live is None and ep is not None)
             tag = ""
             if host in pending:
                 timestr = "手机 读取中…"
@@ -8486,12 +8532,14 @@ def _ts_open(w):
                 timestr = "手机 读取失败" if host in fails else "手机 --"
                 anom = False
             else:
-                timestr = "手机 " + _fmt_epoch(ep)
+                # 没勾选/取消勾选时不清空，继续显示上次读到的时间，方便分批恢复
+                timestr = "手机 " + _fmt_epoch(ep) + ("（上次）" if stale else "")
                 anom = abs(ep - now) > _TS_ANOM_SEC
-                if host in syncs:
-                    if syncs.get(host):
+                if (host in syncs) or (stale and host in hist_sync):
+                    _okv = syncs.get(host) if (host in syncs) else hist_sync.get(host)
+                    if _okv:
                         tag = "  ✓已对时"
-                    else:
+                    elif not stale:
                         tag = "  ⚠对时失败·%s" % (reasons.get(host) or "")
             warn = "  ⚠时间异常" if anom else ""
             if ep is not None and ep < 1000000000 and host not in pending and host not in queued:
@@ -8532,12 +8580,15 @@ def _ts_open(w):
                     fails[host] = True
                     return
                 times[host] = ep
+                hist[host] = ep
                 ok, why = _ts_sync_any(host, port)
                 ep2 = _ts_phone_epoch(host, port, timeout=2.0)
                 if ep2 is not None:
                     times[host] = ep2
+                    hist[host] = ep2
                     ok = abs(ep2 - _time.time()) <= _TS_ANOM_SEC
                 syncs[host] = bool(ok)
+                hist_sync[host] = bool(ok)
                 reasons[host] = "" if ok else (why or "未对上")
                 try:
                     _ts_log("ts auto dev=%s host=%s ok=%s" % (num, host, ok))
@@ -8577,6 +8628,8 @@ def _ts_open(w):
         for cb in boxes:
             host = cb.property("mh_host")
             ep = times.get(host)
+            if ep is None:
+                ep = hist.get(host)
             if ep is None:
                 cb.setChecked(False)
                 unknown += 1
@@ -8754,9 +8807,39 @@ def _ts_open(w):
                 pass
     except Exception:
         pass
-    dlg.exec()
+    def _ts_on_done(_r=None):
+        try:
+            pool.shutdown(wait=False)
+        except Exception:
+            pass
+        try:
+            if dlg in _ts_dlg_keep:
+                _ts_dlg_keep.remove(dlg)
+        except Exception:
+            pass
+
     try:
-        pool.shutdown(wait=False)
+        dlg.setWindowModality(_QtT.NonModal)
+    except Exception:
+        pass
+    dlg.finished.connect(_ts_on_done)
+    # 非模态：开着对时窗口也能继续投屏操作；重复点「一键对时」只留一个
+    try:
+        _ts_dlg_keep = globals().setdefault("_ts_dlg_keep", [])
+        for _od in list(_ts_dlg_keep):
+            try:
+                if _od is not dlg:
+                    _od.close()
+                    _od.deleteLater()
+            except Exception:
+                pass
+        _ts_dlg_keep.clear()
+        _ts_dlg_keep.append(dlg)
+    except Exception:
+        pass
+    dlg.show()
+    try:
+        dlg.raise_()
     except Exception:
         pass
 
