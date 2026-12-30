@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk6"
+FLOW_VER = "2026-12-30hk7"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17546,12 +17546,14 @@ def _mh_hk_inject(_gp, panel):
             return
         from PySide6.QtWidgets import QPushButton
         from PySide6.QtCore import Qt
-        box = getattr(panel, "_fold_float", None)
+        box = getattr(panel, "_fold_float", None) or getattr(panel, "btn_fold_float", None)
         if box is None:
+            _log("recv set btn: no fold widget")
             return
         host = box.parentWidget()
         lay = host.layout() if host is not None else None
         if lay is None:
+            _log("recv set btn: host layout none host=%r" % (type(host).__name__,))
             return
         b = QPushButton("设置", host)
         b.setObjectName("rcvMini")
@@ -17560,7 +17562,13 @@ def _mh_hk_inject(_gp, panel):
         b.setFixedHeight(28)
         b.clicked.connect(lambda: _mh_hk_dialog(_gp, panel))
         i = lay.indexOf(box)
-        lay.insertWidget((i + 1) if i >= 0 else 0, b)
+        if i >= 0:
+            lay.insertWidget(i + 1, b)
+        else:
+            # 悬浮按钮不在布局里：直接贴到它右边
+            b.setParent(host)
+            b.move(box.x() + box.width() + 8, box.y() + 3)
+            b.show()
         panel._mh_set_btn = b
         _log("recv set btn injected")
         st2 = _mh_hk_state(_gp)
@@ -17582,11 +17590,20 @@ def _mh_hk_scan(_gp):
         app = QApplication.instance()
         if app is None:
             return
+        n = 0
         for w in app.allWidgets():
-            if getattr(w, "_fold_float", None) is not None:
+            if (getattr(w, "_fold_float", None) is not None) or (getattr(w, "btn_fold_float", None) is not None):
+                n += 1
                 _mh_hk_inject(_gp, w)
-    except Exception:
-        pass
+        _gp._mh_hk_btn_n = n
+        if getattr(_gp, "_mh_hk_scan_last", -1) != n:
+            _gp._mh_hk_scan_last = n
+            _log("hk scan panels=%d" % n)
+    except Exception as _e:
+        try:
+            _log("hk scan err %r" % (_e,))
+        except Exception:
+            pass
 
 
 def _mh_hk_dialog(_gp, parent=None):
@@ -17750,10 +17767,11 @@ def _mh_hk_dialog(_gp, parent=None):
 
 
 def _mh_hk_install():
+    """先挂类（不依赖 app），再起定时器 + 扫按钮 + 注册热键（依赖 app）。"""
     import sys as _sys
     _gp = _sys.modules.get("gold_panel")
     if _gp is None or not hasattr(_gp, "RecvPanel"):
-        return
+        return False
     st = _mh_hk_state(_gp)
     _RP = getattr(_gp, "RecvPanel", None)
     if _RP is not None and not getattr(_RP, "_mh_hk_cls", False):
@@ -17768,64 +17786,74 @@ def _mh_hk_install():
 
         _RP.__init__ = _init2
         _RP._mh_hk_cls = True
+        _log("hk class wrapped RecvPanel")
     try:
         from PySide6.QtCore import QTimer
         from PySide6.QtWidgets import QApplication
-        if QApplication.instance() is None:
-            return
-        if st.get("timer") is None:
-            tm = QTimer()
-            tm.timeout.connect(lambda: _mh_hk_scan(_gp))
-            tm.start(15000)
-            st["timer"] = tm
-        QTimer.singleShot(300, lambda: _mh_hk_scan(_gp))
-        QTimer.singleShot(1500, lambda: _mh_hk_apply(_gp))
     except Exception as _e:
+        _log("hk import err %r" % (_e,))
+        return False
+    if QApplication.instance() is None:
+        return False
+    if st.get("timer") is None:
+        tm = QTimer()
+        tm.timeout.connect(lambda: _mh_hk_tick_hook())
+        tm.start(4000)
+        st["timer"] = tm
+        _log("hk timer started")
+    try:
+        _mh_hk_scan(_gp)
+    except Exception:
+        pass
+    if not st.get("bound"):
         try:
-            _log("hk install err %r" % (_e,))
-        except Exception:
-            pass
-
+            _mh_hk_apply(_gp)
+        except Exception as _e2:
+            _log("hk apply err %r" % (_e2,))
+    return bool(st.get("bound"))
 
 def _mh_hk_tick_hook():
-    # 5 秒一次：未装就装；已装则低频补按钮
+    """4 秒一次：没装就装，装了低频补按钮 / 补热键。"""
     import sys as _s3, time as _t3
     _g3 = _s3.modules.get("gold_panel")
     if _g3 is None or not hasattr(_g3, "RecvPanel"):
         return
-    if getattr(_g3, "_mh_hk_state", None) is None or not getattr(_g3, "_mh_hk_state").get("bound"):
+    st = _mh_hk_state(_g3)
+    if (not st.get("bound")) or (getattr(_g3, "_mh_hk_btn_n", 0) or 0) <= 0:
         _mh_hk_install()
     _ts3 = float(getattr(_g3, "_mh_hk_scan_ts", 0) or 0)
-    if _t3.time() - _ts3 > 30:
+    if _t3.time() - _ts3 > 4:
         _g3._mh_hk_scan_ts = _t3.time()
         _mh_hk_scan(_g3)
 
-
 def _mh_hk_boot(_n=0):
     import sys as _bsys
-    if _n in (0, 1, 2, 3, 5, 10, 20):
-        try:
-            _log("hk boot try n=%d gp=%s" % (_n, "y" if _bsys.modules.get("gold_panel") is not None else "n"))
-        except Exception:
-            pass
+    ok = False
     try:
-        _bgp = _bsys.modules.get("gold_panel")
-        if _bgp is not None and hasattr(_bgp, "RecvPanel"):
-            _mh_hk_install()
-            if getattr(_bgp, "_mh_hk_state", None) is not None:
-                return
+        _mh_hk_install()
     except Exception as _be:
         try:
             _log("hk boot err %r" % (_be,))
         except Exception:
             pass
     try:
+        _bgp = _bsys.modules.get("gold_panel")
+        st = getattr(_bgp, "_mh_hk_state", None) if _bgp is not None else None
+        ok = bool(st and st.get("bound") and (getattr(_bgp, "_mh_hk_btn_n", 0) or 0) > 0)
+    except Exception:
+        ok = False
+    if _n in (0, 1, 3, 10, 30, 60) or (not ok and _n % 20 == 0):
+        try:
+            _log("hk boot n=%d ok=%s" % (_n, "y" if ok else "n"))
+        except Exception:
+            pass
+    if ok or _n >= 300:
+        return
+    try:
         from PySide6.QtCore import QTimer as _BQT
-        if _n < 120:
-            _BQT.singleShot(2000, lambda: _mh_hk_boot(_n + 1))
+        _BQT.singleShot(2000, lambda: _mh_hk_boot(_n + 1))
     except Exception:
         pass
-
 
 try:
     _mh_hk_boot()
