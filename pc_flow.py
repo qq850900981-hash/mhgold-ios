@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk12"
+FLOW_VER = "2026-12-30hk13"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17454,14 +17454,20 @@ def _mh_hk_fire(_gp, what="show"):
         if app is None:
             return
         if str(what) == "send":
+            # 去发送热键：和呼出热键同一套逻辑——不管在哪个程序、哪个板块按，都要抢前台再点「去发送」
             pop = None
+            _anypop = None
             for w in app.allWidgets():
                 p = getattr(w, "_alert_popup", None)
                 try:
-                    if p is not None and p.isVisible():
-                        pop = p
+                    if p is not None:
+                        _anypop = p
+                        if p.isVisible():
+                            pop = p
                 except Exception:
                     pass
+            if pop is None:
+                pop = _anypop
             if pop is None:
                 _log("send hotkey: no popup")
                 return
@@ -17473,10 +17479,34 @@ def _mh_hk_fire(_gp, what="show"):
             if b is None:
                 _log("send hotkey: no send btn")
                 return
+            if not b.isEnabled():
+                _log("send hotkey: send btn disabled")
+                return
+            # 先把助手/弹窗顶到最前（同呼出热键的抢前台方式），再点
             try:
-                if not b.isEnabled():
-                    _log("send hotkey: send btn disabled")
-                    return
+                import ctypes as _ct2
+                _u2 = _ct2.windll.user32
+                _hw2 = 0
+                try:
+                    if not pop.isVisible():
+                        pop.show()
+                    _hw2 = int(pop.winId())
+                except Exception:
+                    _hw2 = 0
+                if _hw2:
+                    _u2.ShowWindow(_hw2, 9)
+                    _u2.SetForegroundWindow(_hw2)
+                _mw2 = 0
+                try:
+                    _mw2 = int(pop.window().winId())
+                except Exception:
+                    _mw2 = 0
+                if _mw2 and _mw2 != _hw2:
+                    _u2.ShowWindow(_mw2, 9)
+                _log("send hotkey bring front hwnd=%s" % (_hw2,))
+            except Exception as _e6:
+                _log("send hotkey front err %r" % (_e6,))
+            try:
                 b.click()
                 _log("send hotkey fired")
             except Exception as _e2:
