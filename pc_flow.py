@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk8"
+FLOW_VER = "2026-12-30hk9"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17357,35 +17357,39 @@ except Exception:
 # 需求：出货助手底部「收起助手」右边加一个「设置」；设置里可自定义全局快捷键，
 #       任何界面按下组合键都把出货助手叫出来（收起状态 → 展开并置顶主界面）。
 def _mh_hk_spec(txt):
-    """把 "Ctrl+Alt+G" 转成 (Win32 修饰键, VK)，失败返回 (0, 0)。"""
+    """把 "Ctrl+G" 转成 (Win32 修饰键, VK)，失败返回 (0, 0)。
+
+    只接受 2 位组合：1 个修饰键 + 1 个主键（字母 / 数字 / F1–F12 / Space / Enter）。
+    """
     import re as _re
     t = str(txt or "").strip()
     if not t:
         return 0, 0
     parts = [p.strip() for p in _re.split(r"[+\-]", t) if p.strip()]
-    if not parts:
+    if len(parts) != 2:
         return 0, 0
-    mods = 0
-    vk = 0
-    for p in parts:
-        low = p.lower()
-        if low in ("ctrl", "control", "ctl"):
-            mods |= 0x0002
-        elif low == "alt":
-            mods |= 0x0001
-        elif low == "shift":
-            mods |= 0x0004
-        elif low in ("win", "meta", "cmd"):
-            mods |= 0x0008
-        elif _re.match(r"^f([1-9]|1[0-2])$", low):
-            vk = 0x70 + int(low[1:]) - 1
-        elif low in ("space", "空格"):
-            vk = 0x20
-        elif len(p) == 1 and (p.isalnum()):
-            vk = ord(p.upper())
-        else:
-            return 0, 0
-    if vk == 0 or mods == 0:
+    low0 = parts[0].lower()
+    if low0 in ("ctrl", "control", "ctl"):
+        mods = 0x0002
+    elif low0 == "alt":
+        mods = 0x0001
+    elif low0 == "shift":
+        mods = 0x0004
+    elif low0 in ("win", "meta", "cmd"):
+        mods = 0x0008
+    else:
+        return 0, 0
+    p = parts[1]
+    low = p.lower()
+    if _re.match(r"^f([1-9]|1[0-2])$", low):
+        vk = 0x70 + int(low[1:]) - 1
+    elif low in ("space", "空格"):
+        vk = 0x20
+    elif low in ("enter", "return", "回车"):
+        vk = 0x0D
+    elif len(p) == 1 and p.isalnum():
+        vk = ord(p.upper())
+    else:
         return 0, 0
     return mods, vk
 
@@ -17404,6 +17408,8 @@ def _mh_hk_text(mods, vk):
         out.append("F%d" % (vk - 0x70 + 1))
     elif vk == 0x20:
         out.append("Space")
+    elif vk == 0x0D:
+        out.append("Enter")
     elif 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
         out.append(chr(vk))
     else:
@@ -17427,15 +17433,54 @@ def _mh_hk_cfg_get(_gp):
         t = str(ui.get("recv_hotkey") or "")
     except Exception:
         t = ""
-    return t or "Ctrl+Alt+G"
+    return t or "Ctrl+G"
 
 
-def _mh_hk_fire(_gp):
-    """全局热键触发：把出货助手展开并置顶。"""
+def _mh_hk_cfg_get_send(_gp):
+    t = ""
     try:
-        from PySide6.QtWidgets import QApplication
+        ui = _gp.load_ui()
+        t = str(ui.get("recv_send_hotkey") or "")
+    except Exception:
+        t = ""
+    return t or "Alt+S"
+
+
+def _mh_hk_fire(_gp, what="show"):
+    """全局热键触发：what="show" 展开出货助手并置顶；what="send" 点命中弹窗的「去发送」。"""
+    try:
+        from PySide6.QtWidgets import QApplication, QPushButton
         app = QApplication.instance()
         if app is None:
+            return
+        if str(what) == "send":
+            pop = None
+            for w in app.allWidgets():
+                p = getattr(w, "_alert_popup", None)
+                try:
+                    if p is not None and p.isVisible():
+                        pop = p
+                except Exception:
+                    pass
+            if pop is None:
+                _log("send hotkey: no popup")
+                return
+            b = None
+            try:
+                b = pop.findChild(QPushButton, "rcvSend")
+            except Exception:
+                b = None
+            if b is None:
+                _log("send hotkey: no send btn")
+                return
+            try:
+                if not b.isEnabled():
+                    _log("send hotkey: send btn disabled")
+                    return
+                b.click()
+                _log("send hotkey fired")
+            except Exception as _e2:
+                _log("send hotkey err %r" % (_e2,))
             return
         target = None
         for w in app.allWidgets():
@@ -17484,7 +17529,10 @@ def _mh_hk_make_win(_gp):
                 from ctypes import wintypes
                 m = ctypes.cast(int(msg), ctypes.POINTER(wintypes.MSG)).contents
                 if int(m.message) == 0x0312:
-                    _mh_hk_fire(_gp)
+                    if int(m.wParam) == 0x4D49:
+                        _mh_hk_fire(_gp, "send")
+                    else:
+                        _mh_hk_fire(_gp)
             except Exception:
                 pass
             return False, 0
@@ -17499,33 +17547,69 @@ def _mh_hk_make_win(_gp):
     return w
 
 
-def _mh_hk_apply(_gp, txt=None):
-    """注册全局热键。返回 (是否成功, 实际使用的组合键文本)。"""
+def _mh_hk_apply(_gp, txt=None, stxt=None):
+    """注册两个全局热键：呼出助手(0x4D48) + 命中去发送(0x4D49)。
+
+    只接受 2 位组合。返回 (呼出热键是否成功, 实际使用的呼出热键文本, 实际使用的去发送文本)。
+    """
     import ctypes
     st = _mh_hk_state(_gp)
+    try:
+        ui = _gp.load_ui() or {}
+    except Exception:
+        ui = {}
     if txt is None:
-        txt = _mh_hk_cfg_get(_gp)
+        txt = str(ui.get("recv_hotkey") or "")
+    if stxt is None:
+        stxt = str(ui.get("recv_send_hotkey") or "")
     mods, vk = _mh_hk_spec(txt)
     if not vk:
-        mods, vk = _mh_hk_spec("Ctrl+Alt+G")
+        mods, vk = _mh_hk_spec("Ctrl+G")
     text = _mh_hk_text(mods, vk)
-    if st.get("bound") and st.get("mods") == mods and st.get("vk") == vk and st.get("hwnd"):
+    smods, svk = _mh_hk_spec(stxt)
+    if not svk:
+        smods, svk = _mh_hk_spec("Alt+S")
+    if (smods, svk) == (mods, vk):
+        _log("send hotkey 与呼出热键相同，跳过注册")
+        smods, svk = 0, 0
+    stext = _mh_hk_text(smods, svk) if svk else ""
+
+    if (st.get("win_v") == 2 and st.get("bound") and st.get("hwnd")
+            and st.get("mods") == mods and st.get("vk") == vk
+            and st.get("smods") == smods and st.get("svk") == svk):
         st["text"] = text
-        return True, text
-    try:
-        if st.get("hwnd"):
-            ctypes.windll.user32.UnregisterHotKey(int(st["hwnd"]), 0x4D48)
-    except Exception:
-        pass
+        st["stext"] = stext
+        return True, text, stext
+
+    # 换版本（多了去发送热键）或热键变了：注销旧热键、重建承载窗口
+    if st.get("hwnd"):
+        for _i in (0x4D48, 0x4D49):
+            try:
+                ctypes.windll.user32.UnregisterHotKey(int(st["hwnd"]), _i)
+            except Exception:
+                pass
     st["bound"] = False
-    try:
-        if st.get("win") is None:
+    if st.get("win") is None or st.get("win_v") != 2:
+        try:
+            old = st.get("win")
+            if old is not None:
+                old.close()
+                old.deleteLater()
+        except Exception:
+            pass
+        try:
             st["win"] = _mh_hk_make_win(_gp)
+            st["win_v"] = 2
+            st["hwnd"] = 0
+        except Exception as _e:
+            _log("hk win err %r" % (_e,))
+            return False, text, stext
+    try:
         hwnd = int(st["win"].winId())
         ok = ctypes.windll.user32.RegisterHotKey(hwnd, 0x4D48, int(mods) | 0x4000, int(vk))
     except Exception as _e:
         _log("hk register err %r" % (_e,))
-        return False, text
+        return False, text, stext
     if not ok:
         try:
             err = ctypes.windll.kernel32.GetLastError()
@@ -17533,10 +17617,24 @@ def _mh_hk_apply(_gp, txt=None):
             err = 0
         _log("hk register failed %s err=%s (可能被别的程序占用)" % (text, err))
         st["text"] = text
-        return False, text
-    st.update({"hwnd": hwnd, "mods": mods, "vk": vk, "bound": True, "text": text})
-    _log("hotkey registered %s" % text)
-    return True, text
+        return False, text, stext
+    ok2 = False
+    if svk:
+        try:
+            ok2 = bool(ctypes.windll.user32.RegisterHotKey(hwnd, 0x4D49,
+                                                           int(smods) | 0x4000, int(svk)))
+        except Exception:
+            ok2 = False
+        if not ok2:
+            try:
+                err2 = ctypes.windll.kernel32.GetLastError()
+            except Exception:
+                err2 = 0
+            _log("send hk register failed %s err=%s" % (stext, err2))
+    st.update({"hwnd": hwnd, "mods": mods, "vk": vk, "bound": True, "text": text,
+               "smods": smods, "svk": svk, "stext": stext, "sbound": bool(ok2)})
+    _log("hotkey registered %s / send=%s(%s)" % (text, stext, "y" if ok2 else "n"))
+    return True, text, stext
 
 
 def _mh_hk_inject(_gp, panel):
@@ -17619,16 +17717,19 @@ def _mh_hk_scan(_gp):
 
 
 def _mh_hk_dialog(_gp, parent=None):
-    """出货助手设置：无边框圆角卡片，改全局快捷键。"""
+    """出货助手设置：无边框圆角卡片，两条 2 位快捷键（呼出助手 / 命中去发送）。"""
     from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QPushButton,
                                    QVBoxLayout, QHBoxLayout, QLineEdit)
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QKeySequence
 
+    DEF_SHOW = "Ctrl+G"
+    DEF_SEND = "Alt+S"
+
     dlg = QDialog(parent)
     dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
     dlg.setModal(True)
-    dlg.setFixedWidth(440)
+    dlg.setFixedWidth(470)
     outer = QVBoxLayout(dlg)
     outer.setContentsMargins(0, 0, 0, 0)
     card = QFrame()
@@ -17654,51 +17755,72 @@ def _mh_hk_dialog(_gp, parent=None):
     h.addWidget(x)
     v.addLayout(h)
 
-    row = QHBoxLayout()
-    row.setSpacing(8)
-    lb = QLabel("全局快捷键")
-    lb.setStyleSheet("font-size:13px;font-weight:700;color:#3d2410;background:transparent;")
-    row.addWidget(lb)
-    cur = _mh_hk_cfg_get(_gp)
-    ed = QLineEdit(cur)
-    ed.setReadOnly(True)
-    ed.setFixedHeight(30)
-    ed.setStyleSheet("QLineEdit{border:1px solid #b98f5c;border-radius:10px;background:#fff9ea;"
-                     "color:#3d2410;font-size:13px;font-weight:800;padding:0 10px;}")
-    row.addWidget(ed, 1)
-    btn_rec = QPushButton("录制")
-    btn_rec.setCursor(Qt.PointingHandCursor)
-    btn_rec.setFixedHeight(30)
-    btn_rec.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
-                          "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
-                          "QPushButton:hover{background:#ffeccc;}")
-    row.addWidget(btn_rec)
-    v.addLayout(row)
+    ed_style = ("QLineEdit{border:1px solid #b98f5c;border-radius:10px;background:#fff9ea;"
+                "color:#3d2410;font-size:13px;font-weight:800;padding:0 10px;}")
+    rec_style_off = ("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
+                     "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
+                     "QPushButton:hover{background:#ffeccc;}")
+    rec_style_on = ("QPushButton{border:1px solid #d99a86;border-radius:10px;background:#ffe1d6;"
+                    "color:#c22a1c;font-size:13px;font-weight:800;padding:0 14px;}")
+    lb_style = "font-size:13px;font-weight:700;color:#3d2410;background:transparent;"
 
-    tip = QLabel("点「录制」后直接按组合键（须含 Ctrl / Alt，字母、数字或 F1–F12）。"
-                 "热键在任何界面按下，都会把出货助手展开并置顶。")
+    cur_show = _mh_hk_cfg_get(_gp)
+    try:
+        cur_send = _mh_hk_cfg_get_send(_gp)
+    except Exception:
+        cur_send = DEF_SEND
+
+    st = {"rec": "", "show": cur_show, "send": cur_send}
+
+    def _mk_row(label, cur):
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        lb = QLabel(label)
+        lb.setFixedWidth(78)
+        lb.setStyleSheet(lb_style)
+        row.addWidget(lb)
+        ed = QLineEdit(cur)
+        ed.setReadOnly(True)
+        ed.setFixedHeight(30)
+        ed.setStyleSheet(ed_style)
+        row.addWidget(ed, 1)
+        btn = QPushButton("录制")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setFixedHeight(30)
+        btn.setStyleSheet(rec_style_off)
+        row.addWidget(btn)
+        v.addLayout(row)
+        return ed, btn
+
+    ed_show, btn_show = _mk_row("呼出助手", cur_show)
+    ed_send, btn_send = _mk_row("命中去发送", cur_send)
+
+    tip = QLabel("点「录制」后按 2 个键：1 个 Ctrl / Alt / Shift + 1 个字母、数字、F1–F12 或回车。\n"
+                 "呼出助手：任何界面按下都展开并置顶助手；命中去发送：右下角命中弹窗在时直接点「去发送」。")
     tip.setWordWrap(True)
     tip.setStyleSheet("font-size:12px;color:#6b4a24;background:transparent;")
     v.addWidget(tip)
 
-    st = {"rec": False, "text": cur}
     hint = QLabel("")
     hint.setWordWrap(True)
     hint.setStyleSheet("font-size:12px;font-weight:700;color:#c22a1c;background:transparent;")
     v.addWidget(hint)
 
-    def _set_rec(on):
-        st["rec"] = bool(on)
-        btn_rec.setText("按键中…" if on else "录制")
-        btn_rec.setStyleSheet(
-            "QPushButton{border:1px solid #d99a86;border-radius:10px;background:#ffe1d6;"
-            "color:#c22a1c;font-size:13px;font-weight:800;padding:0 14px;}" if on else
-            "QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
-            "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
-            "QPushButton:hover{background:#ffeccc;}")
-        hint.setText("" if not on else "请按下组合键…")
+    def _paint_rec():
+        on_show = st["rec"] == "show"
+        on_send = st["rec"] == "send"
+        btn_show.setText("按键中…" if on_show else "录制")
+        btn_send.setText("按键中…" if on_send else "录制")
+        btn_show.setStyleSheet(rec_style_on if on_show else rec_style_off)
+        btn_send.setStyleSheet(rec_style_on if on_send else rec_style_off)
+        hint.setText("请按下 2 个键…" if st["rec"] else "")
 
-    btn_rec.clicked.connect(lambda: _set_rec(not st["rec"]))
+    def _set_rec(which):
+        st["rec"] = "" if st["rec"] == which else which
+        _paint_rec()
+
+    btn_show.clicked.connect(lambda: _set_rec("show"))
+    btn_send.clicked.connect(lambda: _set_rec("send"))
 
     def _keyPress(ev):
         if not st["rec"]:
@@ -17707,18 +17829,24 @@ def _mh_hk_dialog(_gp, parent=None):
         if k in (int(Qt.Key_Control), int(Qt.Key_Shift), int(Qt.Key_Alt), int(Qt.Key_Meta)):
             return
         if k == int(Qt.Key_Escape):
-            _set_rec(False)
+            st["rec"] = ""
+            _paint_rec()
             return
         seq = QKeySequence(k | int(ev.modifiers()))
         text = seq.toString()
         mods, vk = _mh_hk_spec(text)
         if not vk:
-            hint.setText("这个组合不行：须含 Ctrl / Alt，且最后是字母、数字或 F1–F12")
+            hint.setText("只要 2 个键：1 个 Ctrl / Alt / Shift + 1 个字母、数字、F1–F12 或回车")
             return
-        st["text"] = _mh_hk_text(mods, vk)
-        ed.setText(st["text"])
-        _set_rec(False)
-        hint.setText("")
+        used = _mh_hk_text(mods, vk)
+        other = st["send"] if st["rec"] == "show" else st["show"]
+        if used == other:
+            hint.setText("两个快捷键不能一样")
+            return
+        st[st["rec"]] = used
+        (ed_show if st["rec"] == "show" else ed_send).setText(used)
+        st["rec"] = ""
+        _paint_rec()
 
     dlg.keyPressEvent = _keyPress
 
@@ -17730,7 +17858,10 @@ def _mh_hk_dialog(_gp, parent=None):
     b_def.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
                         "color:#5c3814;font-size:13px;font-weight:700;padding:0 16px;}"
                         "QPushButton:hover{background:#ffeccc;}")
-    b_def.clicked.connect(lambda: (st.__setitem__("text", "Ctrl+Alt+G"), ed.setText("Ctrl+Alt+G")))
+    b_def.clicked.connect(lambda: (st.__setitem__("show", DEF_SHOW),
+                                   st.__setitem__("send", DEF_SEND),
+                                   ed_show.setText(DEF_SHOW),
+                                   ed_send.setText(DEF_SEND)))
     brow.addWidget(b_def)
     b_ok = QPushButton("保存")
     b_ok.setCursor(Qt.PointingHandCursor)
@@ -17743,16 +17874,17 @@ def _mh_hk_dialog(_gp, parent=None):
     v.addLayout(brow)
 
     def _save():
-        text = st["text"] or "Ctrl+Alt+G"
-        ok, used = _mh_hk_apply(_gp, text)
+        sh = st["show"] or DEF_SHOW
+        sd = st["send"] or DEF_SEND
+        ok, used, used2 = _mh_hk_apply(_gp, sh, sd)
         if not ok:
             hint.setText("「%s」被别的程序占用了，换一个组合" % used)
             return
         try:
-            _gp.save_ui({"recv_hotkey": used})
+            _gp.save_ui({"recv_hotkey": used, "recv_send_hotkey": used2})
         except Exception:
             pass
-        _log("hotkey saved %s" % used)
+        _log("hotkey saved %s / send=%s" % (used, used2))
         dlg.accept()
 
     b_ok.clicked.connect(_save)
@@ -17831,6 +17963,22 @@ def _mh_hk_tick_hook():
     if _g3 is None or not hasattr(_g3, "RecvPanel"):
         return
     st = _mh_hk_state(_g3)
+    try:
+        _ui3 = _g3.load_ui() or {}
+        _p1 = _mh_hk_spec(str(_ui3.get("recv_hotkey") or ""))
+        if not _p1[1]:
+            _p1 = _mh_hk_spec("Ctrl+G")
+        _p2 = _mh_hk_spec(str(_ui3.get("recv_send_hotkey") or ""))
+        if not _p2[1]:
+            _p2 = _mh_hk_spec("Alt+S")
+        if _p2 == _p1:
+            _p2 = (0, 0)
+        if ((not st.get("bound")) or st.get("win_v") != 2
+                or (st.get("mods") or 0, st.get("vk") or 0) != _p1
+                or (st.get("smods") or 0, st.get("svk") or 0) != _p2):
+            _mh_hk_apply(_g3)
+    except Exception:
+        pass
     if (not st.get("bound")) or (getattr(_g3, "_mh_hk_btn_n", 0) or 0) <= 0:
         _mh_hk_install()
     _ts3 = float(getattr(_g3, "_mh_hk_scan_ts", 0) or 0)
