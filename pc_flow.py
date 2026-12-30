@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk9"
+FLOW_VER = "2026-12-30hk11"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17490,28 +17490,65 @@ def _mh_hk_fire(_gp, what="show"):
         if target is None:
             return
         try:
-            if target.isMinimized():
-                target.showNormal()
+            import time as _tk
+            _nowf = _tk.time()
+            if _nowf - float(getattr(_gp, "_mh_hk_last_fire", 0) or 0) < 0.8:
+                return
+            _gp._mh_hk_last_fire = _nowf
         except Exception:
             pass
+        rp = getattr(target, "recv_panel", None)
+        _was = False
         try:
-            target.show()
-            target.raise_()
-            target.activateWindow()
+            _was = bool(rp.isVisible()) if rp is not None else False
         except Exception:
-            pass
-        try:
-            target.toggle_recv(True)
-        except Exception:
+            _was = False
+        _log("hotkey fired vis_was=%s" % ("y" if _was else "n"))
+        # 只展开面板：不动主窗口的 show/raise/activateWindow（会重排整窗导致卡住）
+        if rp is not None and not _was:
             try:
-                target.recv_panel.setVisible(True)
+                rp.setVisible(True)
             except Exception:
                 pass
+            for _an in ("btn_recv", "btn_recv_float"):
+                try:
+                    _b = getattr(target, _an, None)
+                    if _b is not None:
+                        _b.blockSignals(True)
+                        _b.setChecked(True)
+                        _b.blockSignals(False)
+                except Exception:
+                    pass
         try:
-            _mh_hk_scan(_gp)
+            if rp is not None:
+                rp.raise_()
         except Exception:
             pass
-        _log("hotkey fired")
+        # 全局呼出：用 Win32 把主窗口顶到最前并抢前台（不走 Qt 的 show/activateWindow，避免重排卡住）
+        try:
+            import ctypes
+            _hw = int(target.window().winId())
+            HWND_TOPMOST = -1
+            HWND_NOTOPMOST = -2
+            SWP_NOSIZE = 0x0001
+            SWP_NOMOVE = 0x0002
+            SWP_SHOWWINDOW = 0x0040
+            SWP_NOACTIVATE = 0x0010
+            u = ctypes.windll.user32
+            u.ShowWindow(_hw, 9)
+            u.SetWindowPos(_hw, HWND_TOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            u.SetWindowPos(_hw, HWND_NOTOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+            u.SetForegroundWindow(_hw)
+            _log("hotkey bring front hwnd=%s fg=%s" % (_hw, u.GetForegroundWindow() == _hw))
+        except Exception as _e3:
+            _log("hotkey front err %r" % (_e3,))
+        try:
+            _mh_hk_inject(_gp, rp)
+        except Exception:
+            pass
+        return
     except Exception as _e:
         try:
             _log("hk fire err %r" % (_e,))
@@ -17721,12 +17758,28 @@ def _mh_hk_dialog(_gp, parent=None):
     from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QPushButton,
                                    QVBoxLayout, QHBoxLayout, QLineEdit)
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QKeySequence
 
     DEF_SHOW = "Ctrl+G"
     DEF_SEND = "Alt+S"
 
-    dlg = QDialog(parent)
+    class _HkDlg(QDialog):
+        """按键录制必须靠类级 keyPressEvent 才收得到（实例属性覆盖在 Qt 里无效）。"""
+
+        def keyPressEvent(self, ev):
+            cb = getattr(self, "_mh_keycb", None)
+            if cb is not None:
+                try:
+                    if cb(ev):
+                        return
+                except Exception as _e:
+                    _log("hk key cb err %r" % (_e,))
+            QDialog.keyPressEvent(self, ev)
+
+    def _norm(t, d):
+        _m, _v = _mh_hk_spec(t)
+        return _mh_hk_text(_m, _v) if _v else d
+
+    dlg = _HkDlg(parent)
     dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
     dlg.setModal(True)
     dlg.setFixedWidth(470)
@@ -17764,9 +17817,9 @@ def _mh_hk_dialog(_gp, parent=None):
                     "color:#c22a1c;font-size:13px;font-weight:800;padding:0 14px;}")
     lb_style = "font-size:13px;font-weight:700;color:#3d2410;background:transparent;"
 
-    cur_show = _mh_hk_cfg_get(_gp)
+    cur_show = _norm(_mh_hk_cfg_get(_gp), DEF_SHOW)
     try:
-        cur_send = _mh_hk_cfg_get_send(_gp)
+        cur_send = _norm(_mh_hk_cfg_get_send(_gp), DEF_SEND)
     except Exception:
         cur_send = DEF_SEND
 
@@ -17781,6 +17834,7 @@ def _mh_hk_dialog(_gp, parent=None):
         row.addWidget(lb)
         ed = QLineEdit(cur)
         ed.setReadOnly(True)
+        ed.setFocusPolicy(Qt.NoFocus)
         ed.setFixedHeight(30)
         ed.setStyleSheet(ed_style)
         row.addWidget(ed, 1)
@@ -17822,33 +17876,69 @@ def _mh_hk_dialog(_gp, parent=None):
     btn_show.clicked.connect(lambda: _set_rec("show"))
     btn_send.clicked.connect(lambda: _set_rec("send"))
 
+    def _iv(v):
+        """PySide6 的枚举不能直接 int()，统一取 .value。"""
+        return int(getattr(v, "value", v))
+
     def _keyPress(ev):
+        """返回 True 表示这按键被录制吃掉了。"""
         if not st["rec"]:
-            return QDialog.keyPressEvent(dlg, ev)
-        k = int(ev.key())
-        if k in (int(Qt.Key_Control), int(Qt.Key_Shift), int(Qt.Key_Alt), int(Qt.Key_Meta)):
-            return
-        if k == int(Qt.Key_Escape):
+            return False
+        k = _iv(ev.key())
+        if k in (_iv(Qt.Key_Control), _iv(Qt.Key_Shift), _iv(Qt.Key_Alt), _iv(Qt.Key_Meta)):
+            return True
+        if k == _iv(Qt.Key_Escape):
             st["rec"] = ""
             _paint_rec()
-            return
-        seq = QKeySequence(k | int(ev.modifiers()))
-        text = seq.toString()
-        mods, vk = _mh_hk_spec(text)
-        if not vk:
-            hint.setText("只要 2 个键：1 个 Ctrl / Alt / Shift + 1 个字母、数字、F1–F12 或回车")
-            return
-        used = _mh_hk_text(mods, vk)
+            return True
+        mods = _iv(ev.modifiers())
+        mk = 0
+        nmod = 0
+        if mods & _iv(Qt.ControlModifier):
+            mk = 0x0002
+            nmod += 1
+        if mods & _iv(Qt.AltModifier):
+            if nmod == 0:
+                mk = 0x0001
+            nmod += 1
+        if mods & _iv(Qt.ShiftModifier):
+            if nmod == 0:
+                mk = 0x0004
+            nmod += 1
+        if mods & _iv(Qt.MetaModifier):
+            if nmod == 0:
+                mk = 0x0008
+            nmod += 1
+        vk = 0
+        if 0x41 <= k <= 0x5A:
+            vk = k
+        elif 0x30 <= k <= 0x39:
+            vk = k
+        elif _iv(Qt.Key_F1) <= k <= _iv(Qt.Key_F12):
+            vk = 0x70 + (k - _iv(Qt.Key_F1))
+        elif k in (_iv(Qt.Key_Return), _iv(Qt.Key_Enter)):
+            vk = 0x0D
+        elif k == _iv(Qt.Key_Space):
+            vk = 0x20
+        if nmod == 0 or vk == 0:
+            hint.setText("只要 1 个修饰键（Ctrl / Alt / Shift）+ 1 个字母、数字、F1–F12 或回车")
+            return True
+        if nmod > 1:
+            hint.setText("只要 2 个键，不要同时按多个修饰键")
+            return True
+        used = _mh_hk_text(mk, vk)
         other = st["send"] if st["rec"] == "show" else st["show"]
         if used == other:
             hint.setText("两个快捷键不能一样")
-            return
-        st[st["rec"]] = used
-        (ed_show if st["rec"] == "show" else ed_send).setText(used)
+            return True
+        which = st["rec"]
+        st[which] = used
+        (ed_show if which == "show" else ed_send).setText(used)
         st["rec"] = ""
         _paint_rec()
+        return True
 
-    dlg.keyPressEvent = _keyPress
+    dlg._mh_keycb = _keyPress
 
     brow = QHBoxLayout()
     brow.addStretch()
