@@ -8489,29 +8489,36 @@ def _ts_open(w):
         cb.setProperty("mh_num", num)
         cb._mh_base = base
         cb._mh_anom = False
-        row = QWidget(inner)
-        row.setObjectName("tsrow")
-        row.setStyleSheet("QWidget#tsrow{background:transparent;}")
-        rl = QHBoxLayout(row)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(6)
-        rl.addWidget(cb, 1)
-        bs = QPushButton("对时")
-        bs.setObjectName("tssingle")
-        bs.setCursor(_QtT.CursorShape.PointingHandCursor)
-        bs.setFixedSize(52, 26)
-        bs.setToolTip("只对这台手机对时")
-        bs.setStyleSheet(
-            "QPushButton#tssingle{font-family:'Microsoft YaHei UI';font-size:12px;"
-            "border:1px solid #ffd0cd;border-radius:8px;background:#fff5f4;color:#e0342a;padding:0;}"
-            "QPushButton#tssingle:hover{background:#ffe8e6;border-color:#ffb3ae;}"
-            "QPushButton#tssingle:pressed{background:#ffdad6;}")
-        bs.setProperty("mh_host", host)
-        bs.setProperty("mh_num", num)
-        bs.setProperty("mh_port", port)
-        bs.clicked.connect(lambda _f=False, n=num, h=host, p=port: _sync_one(n, h, p))
-        rl.addWidget(bs)
-        iv.addWidget(row)
+        try:
+            row = QWidget(inner)
+            row.setObjectName("tsrow")
+            row.setStyleSheet("QWidget#tsrow{background:transparent;}")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(6)
+            rl.addWidget(cb, 1)
+            bs = QPushButton("对时")
+            bs.setObjectName("tssingle")
+            bs.setCursor(_QtT.CursorShape.PointingHandCursor)
+            bs.setFixedSize(52, 26)
+            bs.setToolTip("只对这台手机对时")
+            bs.setStyleSheet(
+                "QPushButton#tssingle{font-family:'Microsoft YaHei UI';font-size:12px;"
+                "border:1px solid #ffd0cd;border-radius:8px;background:#fff5f4;color:#e0342a;padding:0;}"
+                "QPushButton#tssingle:hover{background:#ffe8e6;border-color:#ffb3ae;}"
+                "QPushButton#tssingle:pressed{background:#ffdad6;}")
+            bs.setProperty("mh_host", host)
+            bs.setProperty("mh_num", num)
+            bs.setProperty("mh_port", port)
+            bs.clicked.connect(lambda _f=False, n=num, h=host, p=port: _sync_one(n, h, p))
+            rl.addWidget(bs)
+            iv.addWidget(row)
+        except Exception:
+            # 出任何意外都退回原来的单勾选框，保证窗口还能开
+            try:
+                iv.addWidget(cb)
+            except Exception:
+                pass
         boxes.append(cb)
     iv.addStretch(1)
     sc.setWidget(inner)
