@@ -8498,7 +8498,7 @@ def _ts_open(w):
         rl.addWidget(cb, 1)
         bs = QPushButton("对时")
         bs.setObjectName("tssingle")
-        bs.setCursor(_QtT.PointingHandCursor)
+        bs.setCursor(_QtT.CursorShape.PointingHandCursor)
         bs.setFixedSize(52, 26)
         bs.setToolTip("只对这台手机对时")
         bs.setStyleSheet(
