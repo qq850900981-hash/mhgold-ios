@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk3"
+FLOW_VER = "2026-12-30hk4"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5295,6 +5295,13 @@ def _mh_plamp_install():
                     _log("cmp lamp err %r lu=%r lb=%r" % (_e6c, type(getattr(self, "_mh_lb_pull", None)).__name__, type(getattr(self, "_mh_lb_cmp", None)).__name__))
                 except Exception:
                     pass
+            # 全局快捷键 / 「设置」按钮：借这个 5 秒 tick 挂一次（函数级热载只换函数，顶层调用不执行）
+            try:
+                _hkf2 = globals().get("_mh_hk_tick_hook")
+                if _hkf2 is not None:
+                    _hkf2()
+            except Exception:
+                pass
             _s = "读 %s %s 发 %s" % ("●" if _rd else "✕", _tailtxt, "●" if _wr else "✕")
             _k2 = ""
             if _rd and _wr:
@@ -18708,6 +18715,20 @@ def _mh_hk_install():
             _log("hk install err %r" % (_e,))
         except Exception:
             pass
+
+
+def _mh_hk_tick_hook():
+    # 5 秒一次：未装就装；已装则低频补按钮
+    import sys as _s3, time as _t3
+    _g3 = _s3.modules.get("gold_panel")
+    if _g3 is None or not hasattr(_g3, "RecvPanel"):
+        return
+    if getattr(_g3, "_mh_hk_state", None) is None or not getattr(_g3, "_mh_hk_state").get("bound"):
+        _mh_hk_install()
+    _ts3 = float(getattr(_g3, "_mh_hk_scan_ts", 0) or 0)
+    if _t3.time() - _ts3 > 30:
+        _g3._mh_hk_scan_ts = _t3.time()
+        _mh_hk_scan(_g3)
 
 
 def _mh_hk_boot(_n=0):
