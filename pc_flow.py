@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk14"
+FLOW_VER = "2026-12-30hk15"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -18133,7 +18133,7 @@ def _mh_hk_tick_hook():
             _p1 = _mh_hk_spec("Ctrl+G")
         _p2 = _mh_hk_spec(str(_ui3.get("recv_send_hotkey") or ""))
         if not _p2[1]:
-            _p2 = _mh_hk_spec("Alt+S")
+            _p2 = (0, 0)   # 去发送未设置就不占键，别默认抢 Alt+S
         if _p2 == _p1:
             _p2 = (0, 0)
         if ((not st.get("bound")) or st.get("win_v") != 2
