@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk13"
+FLOW_VER = "2026-12-30hk14"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17443,7 +17443,7 @@ def _mh_hk_cfg_get_send(_gp):
         t = str(ui.get("recv_send_hotkey") or "")
     except Exception:
         t = ""
-    return t or "Alt+S"
+    return t
 
 
 def _mh_hk_fire(_gp, what="show"):
@@ -17676,7 +17676,7 @@ def _mh_hk_apply(_gp, txt=None, stxt=None):
     text = _mh_hk_text(mods, vk)
     smods, svk = _mh_hk_spec(stxt)
     if not svk:
-        smods, svk = _mh_hk_spec("Alt+S")
+        smods, svk = 0, 0   # 未设置就不注册，别去占 Alt+S 这类常用键
     if (smods, svk) == (mods, vk):
         _log("send hotkey 与呼出热键相同，跳过注册")
         smods, svk = 0, 0
@@ -17831,7 +17831,7 @@ def _mh_hk_dialog(_gp, parent=None):
     from PySide6.QtCore import Qt
 
     DEF_SHOW = "Ctrl+G"
-    DEF_SEND = "Alt+S"
+    DEF_SEND = ""
 
     class _HkDlg(QDialog):
         """按键录制必须靠类级 keyPressEvent 才收得到（实例属性覆盖在 Qt 里无效）。"""
@@ -17919,6 +17919,8 @@ def _mh_hk_dialog(_gp, parent=None):
 
     ed_show, btn_show = _mk_row("呼出助手", cur_show)
     ed_send, btn_send = _mk_row("命中去发送", cur_send)
+    if not cur_send:
+        ed_send.setPlaceholderText("未设置（点录制）")
 
     tip = QLabel("点「录制」后按 2 个键：1 个 Ctrl / Alt / Shift + 1 个字母、数字、F1–F12 或回车。\n"
                  "呼出助手：任何界面按下都展开并置顶助手；命中去发送：右下角命中弹窗在时直接点「去发送」。")
@@ -18036,7 +18038,7 @@ def _mh_hk_dialog(_gp, parent=None):
 
     def _save():
         sh = st["show"] or DEF_SHOW
-        sd = st["send"] or DEF_SEND
+        sd = st["send"]
         ok, used, used2 = _mh_hk_apply(_gp, sh, sd)
         if not ok:
             hint.setText("「%s」被别的程序占用了，换一个组合" % used)
