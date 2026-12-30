@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk5"
+FLOW_VER = "2026-12-30hk6"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -5295,25 +5295,9 @@ def _mh_plamp_install():
                     _log("cmp lamp err %r lu=%r lb=%r" % (_e6c, type(getattr(self, "_mh_lb_pull", None)).__name__, type(getattr(self, "_mh_lb_cmp", None)).__name__))
                 except Exception:
                     pass
-            # 全局快捷键 / 「设置」按钮：函数级热载只换函数体，新增函数不会进来，
-            # 所以这里直接把流程文件尾部的补丁段 exec 进本模块（只跑一次），再调它的 tick 钩子
+            # 全局快捷键 / 「设置」按钮：由文件前部注入的补丁段自行安装
             try:
                 _hkf2 = globals().get("_mh_hk_tick_hook")
-                if _hkf2 is None and not globals().get("_mh_hk_load_failed"):
-                    try:
-                        import io as _iohk
-                        _hksrc = _iohk.open(r"C:\wxsniff\pc_flow_cache.py", encoding="utf-8", errors="ignore").read()
-                        _hki = _hksrc.find("# ==================== 出货助手：全局快捷键呼出")
-                        if _hki > 0:
-                            _hkg = globals()
-                            exec(compile(_hksrc[_hki:], "<hkpatch>", "exec"), _hkg)
-                            _hkf2 = _hkg.get("_mh_hk_tick_hook")
-                            _log("hk patch loaded inline func=%r" % (callable(_hkf2),))
-                        else:
-                            _log("hk patch section not found")
-                    except Exception as _ehk2:
-                        globals()["_mh_hk_load_failed"] = True
-                        _log("hk patch exec err %r" % (_ehk2,))
                 if _hkf2 is not None:
                     _hkf2()
             except Exception:
@@ -17364,6 +17348,495 @@ def _mh_bindup_install():
     _log("bind upload patched (后台同款上传) ver=%s cls=%r" % (FLOW_VER, hit))
 
 
+# ==================== 出货助手：全局快捷键呼出 + 「收起助手」右侧「设置」按钮 ====================
+try:
+    _log("hk section start")
+except Exception:
+    pass
+
+# 需求：出货助手底部「收起助手」右边加一个「设置」；设置里可自定义全局快捷键，
+#       任何界面按下组合键都把出货助手叫出来（收起状态 → 展开并置顶主界面）。
+def _mh_hk_spec(txt):
+    """把 "Ctrl+Alt+G" 转成 (Win32 修饰键, VK)，失败返回 (0, 0)。"""
+    import re as _re
+    t = str(txt or "").strip()
+    if not t:
+        return 0, 0
+    parts = [p.strip() for p in _re.split(r"[+\-]", t) if p.strip()]
+    if not parts:
+        return 0, 0
+    mods = 0
+    vk = 0
+    for p in parts:
+        low = p.lower()
+        if low in ("ctrl", "control", "ctl"):
+            mods |= 0x0002
+        elif low == "alt":
+            mods |= 0x0001
+        elif low == "shift":
+            mods |= 0x0004
+        elif low in ("win", "meta", "cmd"):
+            mods |= 0x0008
+        elif _re.match(r"^f([1-9]|1[0-2])$", low):
+            vk = 0x70 + int(low[1:]) - 1
+        elif low in ("space", "空格"):
+            vk = 0x20
+        elif len(p) == 1 and (p.isalnum()):
+            vk = ord(p.upper())
+        else:
+            return 0, 0
+    if vk == 0 or mods == 0:
+        return 0, 0
+    return mods, vk
+
+
+def _mh_hk_text(mods, vk):
+    out = []
+    if mods & 0x0002:
+        out.append("Ctrl")
+    if mods & 0x0001:
+        out.append("Alt")
+    if mods & 0x0004:
+        out.append("Shift")
+    if mods & 0x0008:
+        out.append("Win")
+    if 0x70 <= vk <= 0x7B:
+        out.append("F%d" % (vk - 0x70 + 1))
+    elif vk == 0x20:
+        out.append("Space")
+    elif 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
+        out.append(chr(vk))
+    else:
+        out.append("VK%d" % vk)
+    return "+".join(out)
+
+
+def _mh_hk_state(_gp):
+    st = getattr(_gp, "_mh_hk_state", None)
+    if st is None:
+        st = {"hwnd": 0, "mods": 0, "vk": 0, "win": None, "bound": False,
+              "text": "", "timer": None}
+        _gp._mh_hk_state = st
+    return st
+
+
+def _mh_hk_cfg_get(_gp):
+    t = ""
+    try:
+        ui = _gp.load_ui()
+        t = str(ui.get("recv_hotkey") or "")
+    except Exception:
+        t = ""
+    return t or "Ctrl+Alt+G"
+
+
+def _mh_hk_fire(_gp):
+    """全局热键触发：把出货助手展开并置顶。"""
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        target = None
+        for w in app.allWidgets():
+            if hasattr(w, "toggle_recv") and hasattr(w, "recv_panel"):
+                target = w
+                break
+        if target is None:
+            return
+        try:
+            if target.isMinimized():
+                target.showNormal()
+        except Exception:
+            pass
+        try:
+            target.show()
+            target.raise_()
+            target.activateWindow()
+        except Exception:
+            pass
+        try:
+            target.toggle_recv(True)
+        except Exception:
+            try:
+                target.recv_panel.setVisible(True)
+            except Exception:
+                pass
+        try:
+            _mh_hk_scan(_gp)
+        except Exception:
+            pass
+        _log("hotkey fired")
+    except Exception as _e:
+        try:
+            _log("hk fire err %r" % (_e,))
+        except Exception:
+            pass
+
+
+def _mh_hk_make_win(_gp):
+    from PySide6.QtWidgets import QWidget
+
+    class _MHHKWin(QWidget):
+        def nativeEvent(self, etype, msg):
+            try:
+                import ctypes
+                from ctypes import wintypes
+                m = ctypes.cast(int(msg), ctypes.POINTER(wintypes.MSG)).contents
+                if int(m.message) == 0x0312:
+                    _mh_hk_fire(_gp)
+            except Exception:
+                pass
+            return False, 0
+
+    w = _MHHKWin(None)
+    w.resize(1, 1)
+    w.hide()
+    try:
+        w.winId()
+    except Exception:
+        pass
+    return w
+
+
+def _mh_hk_apply(_gp, txt=None):
+    """注册全局热键。返回 (是否成功, 实际使用的组合键文本)。"""
+    import ctypes
+    st = _mh_hk_state(_gp)
+    if txt is None:
+        txt = _mh_hk_cfg_get(_gp)
+    mods, vk = _mh_hk_spec(txt)
+    if not vk:
+        mods, vk = _mh_hk_spec("Ctrl+Alt+G")
+    text = _mh_hk_text(mods, vk)
+    if st.get("bound") and st.get("mods") == mods and st.get("vk") == vk and st.get("hwnd"):
+        st["text"] = text
+        return True, text
+    try:
+        if st.get("hwnd"):
+            ctypes.windll.user32.UnregisterHotKey(int(st["hwnd"]), 0x4D48)
+    except Exception:
+        pass
+    st["bound"] = False
+    try:
+        if st.get("win") is None:
+            st["win"] = _mh_hk_make_win(_gp)
+        hwnd = int(st["win"].winId())
+        ok = ctypes.windll.user32.RegisterHotKey(hwnd, 0x4D48, int(mods) | 0x4000, int(vk))
+    except Exception as _e:
+        _log("hk register err %r" % (_e,))
+        return False, text
+    if not ok:
+        try:
+            err = ctypes.windll.kernel32.GetLastError()
+        except Exception:
+            err = 0
+        _log("hk register failed %s err=%s (可能被别的程序占用)" % (text, err))
+        st["text"] = text
+        return False, text
+    st.update({"hwnd": hwnd, "mods": mods, "vk": vk, "bound": True, "text": text})
+    _log("hotkey registered %s" % text)
+    return True, text
+
+
+def _mh_hk_inject(_gp, panel):
+    """在「收起助手」红色悬浮按钮右边插一个「设置」。"""
+    try:
+        if panel is None or getattr(panel, "_mh_set_btn", None) is not None:
+            return
+        from PySide6.QtWidgets import QPushButton
+        from PySide6.QtCore import Qt
+        box = getattr(panel, "_fold_float", None)
+        if box is None:
+            return
+        host = box.parentWidget()
+        lay = host.layout() if host is not None else None
+        if lay is None:
+            return
+        b = QPushButton("设置", host)
+        b.setObjectName("rcvMini")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolTip("出货助手设置：全局快捷键可自定义")
+        b.setFixedHeight(28)
+        b.clicked.connect(lambda: _mh_hk_dialog(_gp, panel))
+        i = lay.indexOf(box)
+        lay.insertWidget((i + 1) if i >= 0 else 0, b)
+        panel._mh_set_btn = b
+        _log("recv set btn injected")
+        st2 = _mh_hk_state(_gp)
+        if not st2.get("bound"):
+            try:
+                _mh_hk_apply(_gp)
+            except Exception:
+                pass
+    except Exception as _e:
+        try:
+            _log("recv set btn err %r" % (_e,))
+        except Exception:
+            pass
+
+
+def _mh_hk_scan(_gp):
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is None:
+            return
+        for w in app.allWidgets():
+            if getattr(w, "_fold_float", None) is not None:
+                _mh_hk_inject(_gp, w)
+    except Exception:
+        pass
+
+
+def _mh_hk_dialog(_gp, parent=None):
+    """出货助手设置：无边框圆角卡片，改全局快捷键。"""
+    from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QPushButton,
+                                   QVBoxLayout, QHBoxLayout, QLineEdit)
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+
+    dlg = QDialog(parent)
+    dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+    dlg.setModal(True)
+    dlg.setFixedWidth(440)
+    outer = QVBoxLayout(dlg)
+    outer.setContentsMargins(0, 0, 0, 0)
+    card = QFrame()
+    card.setObjectName("hkCard")
+    card.setStyleSheet("#hkCard{background:#f7e7c6;border:1px solid #b98f5c;border-radius:16px;}")
+    outer.addWidget(card)
+    v = QVBoxLayout(card)
+    v.setContentsMargins(22, 16, 22, 18)
+    v.setSpacing(12)
+
+    h = QHBoxLayout()
+    t = QLabel("出货助手设置")
+    t.setStyleSheet("font-size:16px;font-weight:800;color:#3d2410;background:transparent;")
+    h.addWidget(t)
+    h.addStretch()
+    x = QPushButton("✕")
+    x.setFixedSize(26, 26)
+    x.setCursor(Qt.PointingHandCursor)
+    x.setStyleSheet("QPushButton{border:0;border-radius:13px;background:transparent;"
+                    "color:#8a6a44;font-size:15px;font-weight:800;}"
+                    "QPushButton:hover{background:#e8d2a8;color:#5c3814;}")
+    x.clicked.connect(dlg.reject)
+    h.addWidget(x)
+    v.addLayout(h)
+
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    lb = QLabel("全局快捷键")
+    lb.setStyleSheet("font-size:13px;font-weight:700;color:#3d2410;background:transparent;")
+    row.addWidget(lb)
+    cur = _mh_hk_cfg_get(_gp)
+    ed = QLineEdit(cur)
+    ed.setReadOnly(True)
+    ed.setFixedHeight(30)
+    ed.setStyleSheet("QLineEdit{border:1px solid #b98f5c;border-radius:10px;background:#fff9ea;"
+                     "color:#3d2410;font-size:13px;font-weight:800;padding:0 10px;}")
+    row.addWidget(ed, 1)
+    btn_rec = QPushButton("录制")
+    btn_rec.setCursor(Qt.PointingHandCursor)
+    btn_rec.setFixedHeight(30)
+    btn_rec.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
+                          "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
+                          "QPushButton:hover{background:#ffeccc;}")
+    row.addWidget(btn_rec)
+    v.addLayout(row)
+
+    tip = QLabel("点「录制」后直接按组合键（须含 Ctrl / Alt，字母、数字或 F1–F12）。"
+                 "热键在任何界面按下，都会把出货助手展开并置顶。")
+    tip.setWordWrap(True)
+    tip.setStyleSheet("font-size:12px;color:#6b4a24;background:transparent;")
+    v.addWidget(tip)
+
+    st = {"rec": False, "text": cur}
+    hint = QLabel("")
+    hint.setWordWrap(True)
+    hint.setStyleSheet("font-size:12px;font-weight:700;color:#c22a1c;background:transparent;")
+    v.addWidget(hint)
+
+    def _set_rec(on):
+        st["rec"] = bool(on)
+        btn_rec.setText("按键中…" if on else "录制")
+        btn_rec.setStyleSheet(
+            "QPushButton{border:1px solid #d99a86;border-radius:10px;background:#ffe1d6;"
+            "color:#c22a1c;font-size:13px;font-weight:800;padding:0 14px;}" if on else
+            "QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
+            "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
+            "QPushButton:hover{background:#ffeccc;}")
+        hint.setText("" if not on else "请按下组合键…")
+
+    btn_rec.clicked.connect(lambda: _set_rec(not st["rec"]))
+
+    def _keyPress(ev):
+        if not st["rec"]:
+            return QDialog.keyPressEvent(dlg, ev)
+        k = int(ev.key())
+        if k in (int(Qt.Key_Control), int(Qt.Key_Shift), int(Qt.Key_Alt), int(Qt.Key_Meta)):
+            return
+        if k == int(Qt.Key_Escape):
+            _set_rec(False)
+            return
+        seq = QKeySequence(k | int(ev.modifiers()))
+        text = seq.toString()
+        mods, vk = _mh_hk_spec(text)
+        if not vk:
+            hint.setText("这个组合不行：须含 Ctrl / Alt，且最后是字母、数字或 F1–F12")
+            return
+        st["text"] = _mh_hk_text(mods, vk)
+        ed.setText(st["text"])
+        _set_rec(False)
+        hint.setText("")
+
+    dlg.keyPressEvent = _keyPress
+
+    brow = QHBoxLayout()
+    brow.addStretch()
+    b_def = QPushButton("恢复默认")
+    b_def.setCursor(Qt.PointingHandCursor)
+    b_def.setFixedHeight(32)
+    b_def.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
+                        "color:#5c3814;font-size:13px;font-weight:700;padding:0 16px;}"
+                        "QPushButton:hover{background:#ffeccc;}")
+    b_def.clicked.connect(lambda: (st.__setitem__("text", "Ctrl+Alt+G"), ed.setText("Ctrl+Alt+G")))
+    brow.addWidget(b_def)
+    b_ok = QPushButton("保存")
+    b_ok.setCursor(Qt.PointingHandCursor)
+    b_ok.setFixedHeight(32)
+    b_ok.setStyleSheet("QPushButton{border:0;border-radius:10px;"
+                       "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffb04d,stop:1 #f07a1a);"
+                       "color:#fff;font-size:13px;font-weight:800;padding:0 22px;}"
+                       "QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffc06b,stop:1 #ff8a2a);}")
+    brow.addWidget(b_ok)
+    v.addLayout(brow)
+
+    def _save():
+        text = st["text"] or "Ctrl+Alt+G"
+        ok, used = _mh_hk_apply(_gp, text)
+        if not ok:
+            hint.setText("「%s」被别的程序占用了，换一个组合" % used)
+            return
+        try:
+            _gp.save_ui({"recv_hotkey": used})
+        except Exception:
+            pass
+        _log("hotkey saved %s" % used)
+        dlg.accept()
+
+    b_ok.clicked.connect(_save)
+
+    try:
+        RW = getattr(_gp, "RoundWin", None)
+        if RW is not None:
+            dlg._rw = RW(dlg, 16)
+    except Exception:
+        pass
+
+    def _center(e):
+        QDialog.showEvent(dlg, e)
+        try:
+            p = dlg.parent()
+            g = p.window().geometry() if p is not None else dlg.geometry()
+            dlg.move(g.center().x() - dlg.width() // 2,
+                     g.center().y() - dlg.height() // 2)
+        except Exception:
+            pass
+
+    dlg.showEvent = _center
+    dlg.exec()
+
+
+def _mh_hk_install():
+    import sys as _sys
+    _gp = _sys.modules.get("gold_panel")
+    if _gp is None or not hasattr(_gp, "RecvPanel"):
+        return
+    st = _mh_hk_state(_gp)
+    _RP = getattr(_gp, "RecvPanel", None)
+    if _RP is not None and not getattr(_RP, "_mh_hk_cls", False):
+        _o_init = _RP.__init__
+
+        def _init2(self, *a, **k):
+            _o_init(self, *a, **k)
+            try:
+                _mh_hk_inject(_gp, self)
+            except Exception:
+                pass
+
+        _RP.__init__ = _init2
+        _RP._mh_hk_cls = True
+    try:
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        if QApplication.instance() is None:
+            return
+        if st.get("timer") is None:
+            tm = QTimer()
+            tm.timeout.connect(lambda: _mh_hk_scan(_gp))
+            tm.start(15000)
+            st["timer"] = tm
+        QTimer.singleShot(300, lambda: _mh_hk_scan(_gp))
+        QTimer.singleShot(1500, lambda: _mh_hk_apply(_gp))
+    except Exception as _e:
+        try:
+            _log("hk install err %r" % (_e,))
+        except Exception:
+            pass
+
+
+def _mh_hk_tick_hook():
+    # 5 秒一次：未装就装；已装则低频补按钮
+    import sys as _s3, time as _t3
+    _g3 = _s3.modules.get("gold_panel")
+    if _g3 is None or not hasattr(_g3, "RecvPanel"):
+        return
+    if getattr(_g3, "_mh_hk_state", None) is None or not getattr(_g3, "_mh_hk_state").get("bound"):
+        _mh_hk_install()
+    _ts3 = float(getattr(_g3, "_mh_hk_scan_ts", 0) or 0)
+    if _t3.time() - _ts3 > 30:
+        _g3._mh_hk_scan_ts = _t3.time()
+        _mh_hk_scan(_g3)
+
+
+def _mh_hk_boot(_n=0):
+    import sys as _bsys
+    if _n in (0, 1, 2, 3, 5, 10, 20):
+        try:
+            _log("hk boot try n=%d gp=%s" % (_n, "y" if _bsys.modules.get("gold_panel") is not None else "n"))
+        except Exception:
+            pass
+    try:
+        _bgp = _bsys.modules.get("gold_panel")
+        if _bgp is not None and hasattr(_bgp, "RecvPanel"):
+            _mh_hk_install()
+            if getattr(_bgp, "_mh_hk_state", None) is not None:
+                return
+    except Exception as _be:
+        try:
+            _log("hk boot err %r" % (_be,))
+        except Exception:
+            pass
+    try:
+        from PySide6.QtCore import QTimer as _BQT
+        if _n < 120:
+            _BQT.singleShot(2000, lambda: _mh_hk_boot(_n + 1))
+    except Exception:
+        pass
+
+
+try:
+    _mh_hk_boot()
+except Exception as _e_hk:
+    try:
+        _log("hk boot0 err %r" % (_e_hk,))
+    except Exception:
+        pass
+
+
+
 try:
     _mh_bindup_install()
 except Exception as _e_bu:
@@ -18292,491 +18765,3 @@ def _wps_append_row_js(cdp, target, sheet_prefix="", sheet_name=""):
     except Exception as _e:
         _log("wps append js err %r" % (_e,))
         return 0
-
-
-# ==================== 出货助手：全局快捷键呼出 + 「收起助手」右侧「设置」按钮 ====================
-try:
-    _log("hk section start")
-except Exception:
-    pass
-
-# 需求：出货助手底部「收起助手」右边加一个「设置」；设置里可自定义全局快捷键，
-#       任何界面按下组合键都把出货助手叫出来（收起状态 → 展开并置顶主界面）。
-def _mh_hk_spec(txt):
-    """把 "Ctrl+Alt+G" 转成 (Win32 修饰键, VK)，失败返回 (0, 0)。"""
-    import re as _re
-    t = str(txt or "").strip()
-    if not t:
-        return 0, 0
-    parts = [p.strip() for p in _re.split(r"[+\-]", t) if p.strip()]
-    if not parts:
-        return 0, 0
-    mods = 0
-    vk = 0
-    for p in parts:
-        low = p.lower()
-        if low in ("ctrl", "control", "ctl"):
-            mods |= 0x0002
-        elif low == "alt":
-            mods |= 0x0001
-        elif low == "shift":
-            mods |= 0x0004
-        elif low in ("win", "meta", "cmd"):
-            mods |= 0x0008
-        elif _re.match(r"^f([1-9]|1[0-2])$", low):
-            vk = 0x70 + int(low[1:]) - 1
-        elif low in ("space", "空格"):
-            vk = 0x20
-        elif len(p) == 1 and (p.isalnum()):
-            vk = ord(p.upper())
-        else:
-            return 0, 0
-    if vk == 0 or mods == 0:
-        return 0, 0
-    return mods, vk
-
-
-def _mh_hk_text(mods, vk):
-    out = []
-    if mods & 0x0002:
-        out.append("Ctrl")
-    if mods & 0x0001:
-        out.append("Alt")
-    if mods & 0x0004:
-        out.append("Shift")
-    if mods & 0x0008:
-        out.append("Win")
-    if 0x70 <= vk <= 0x7B:
-        out.append("F%d" % (vk - 0x70 + 1))
-    elif vk == 0x20:
-        out.append("Space")
-    elif 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
-        out.append(chr(vk))
-    else:
-        out.append("VK%d" % vk)
-    return "+".join(out)
-
-
-def _mh_hk_state(_gp):
-    st = getattr(_gp, "_mh_hk_state", None)
-    if st is None:
-        st = {"hwnd": 0, "mods": 0, "vk": 0, "win": None, "bound": False,
-              "text": "", "timer": None}
-        _gp._mh_hk_state = st
-    return st
-
-
-def _mh_hk_cfg_get(_gp):
-    t = ""
-    try:
-        ui = _gp.load_ui()
-        t = str(ui.get("recv_hotkey") or "")
-    except Exception:
-        t = ""
-    return t or "Ctrl+Alt+G"
-
-
-def _mh_hk_fire(_gp):
-    """全局热键触发：把出货助手展开并置顶。"""
-    try:
-        from PySide6.QtWidgets import QApplication
-        app = QApplication.instance()
-        if app is None:
-            return
-        target = None
-        for w in app.allWidgets():
-            if hasattr(w, "toggle_recv") and hasattr(w, "recv_panel"):
-                target = w
-                break
-        if target is None:
-            return
-        try:
-            if target.isMinimized():
-                target.showNormal()
-        except Exception:
-            pass
-        try:
-            target.show()
-            target.raise_()
-            target.activateWindow()
-        except Exception:
-            pass
-        try:
-            target.toggle_recv(True)
-        except Exception:
-            try:
-                target.recv_panel.setVisible(True)
-            except Exception:
-                pass
-        try:
-            _mh_hk_scan(_gp)
-        except Exception:
-            pass
-        _log("hotkey fired")
-    except Exception as _e:
-        try:
-            _log("hk fire err %r" % (_e,))
-        except Exception:
-            pass
-
-
-def _mh_hk_make_win(_gp):
-    from PySide6.QtWidgets import QWidget
-
-    class _MHHKWin(QWidget):
-        def nativeEvent(self, etype, msg):
-            try:
-                import ctypes
-                from ctypes import wintypes
-                m = ctypes.cast(int(msg), ctypes.POINTER(wintypes.MSG)).contents
-                if int(m.message) == 0x0312:
-                    _mh_hk_fire(_gp)
-            except Exception:
-                pass
-            return False, 0
-
-    w = _MHHKWin(None)
-    w.resize(1, 1)
-    w.hide()
-    try:
-        w.winId()
-    except Exception:
-        pass
-    return w
-
-
-def _mh_hk_apply(_gp, txt=None):
-    """注册全局热键。返回 (是否成功, 实际使用的组合键文本)。"""
-    import ctypes
-    st = _mh_hk_state(_gp)
-    if txt is None:
-        txt = _mh_hk_cfg_get(_gp)
-    mods, vk = _mh_hk_spec(txt)
-    if not vk:
-        mods, vk = _mh_hk_spec("Ctrl+Alt+G")
-    text = _mh_hk_text(mods, vk)
-    if st.get("bound") and st.get("mods") == mods and st.get("vk") == vk and st.get("hwnd"):
-        st["text"] = text
-        return True, text
-    try:
-        if st.get("hwnd"):
-            ctypes.windll.user32.UnregisterHotKey(int(st["hwnd"]), 0x4D48)
-    except Exception:
-        pass
-    st["bound"] = False
-    try:
-        if st.get("win") is None:
-            st["win"] = _mh_hk_make_win(_gp)
-        hwnd = int(st["win"].winId())
-        ok = ctypes.windll.user32.RegisterHotKey(hwnd, 0x4D48, int(mods) | 0x4000, int(vk))
-    except Exception as _e:
-        _log("hk register err %r" % (_e,))
-        return False, text
-    if not ok:
-        try:
-            err = ctypes.windll.kernel32.GetLastError()
-        except Exception:
-            err = 0
-        _log("hk register failed %s err=%s (可能被别的程序占用)" % (text, err))
-        st["text"] = text
-        return False, text
-    st.update({"hwnd": hwnd, "mods": mods, "vk": vk, "bound": True, "text": text})
-    _log("hotkey registered %s" % text)
-    return True, text
-
-
-def _mh_hk_inject(_gp, panel):
-    """在「收起助手」红色悬浮按钮右边插一个「设置」。"""
-    try:
-        if panel is None or getattr(panel, "_mh_set_btn", None) is not None:
-            return
-        from PySide6.QtWidgets import QPushButton
-        from PySide6.QtCore import Qt
-        box = getattr(panel, "_fold_float", None)
-        if box is None:
-            return
-        host = box.parentWidget()
-        lay = host.layout() if host is not None else None
-        if lay is None:
-            return
-        b = QPushButton("设置", host)
-        b.setObjectName("rcvMini")
-        b.setCursor(Qt.PointingHandCursor)
-        b.setToolTip("出货助手设置：全局快捷键可自定义")
-        b.setFixedHeight(28)
-        b.clicked.connect(lambda: _mh_hk_dialog(_gp, panel))
-        i = lay.indexOf(box)
-        lay.insertWidget((i + 1) if i >= 0 else 0, b)
-        panel._mh_set_btn = b
-        _log("recv set btn injected")
-        st2 = _mh_hk_state(_gp)
-        if not st2.get("bound"):
-            try:
-                _mh_hk_apply(_gp)
-            except Exception:
-                pass
-    except Exception as _e:
-        try:
-            _log("recv set btn err %r" % (_e,))
-        except Exception:
-            pass
-
-
-def _mh_hk_scan(_gp):
-    try:
-        from PySide6.QtWidgets import QApplication
-        app = QApplication.instance()
-        if app is None:
-            return
-        for w in app.allWidgets():
-            if getattr(w, "_fold_float", None) is not None:
-                _mh_hk_inject(_gp, w)
-    except Exception:
-        pass
-
-
-def _mh_hk_dialog(_gp, parent=None):
-    """出货助手设置：无边框圆角卡片，改全局快捷键。"""
-    from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QPushButton,
-                                   QVBoxLayout, QHBoxLayout, QLineEdit)
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QKeySequence
-
-    dlg = QDialog(parent)
-    dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-    dlg.setModal(True)
-    dlg.setFixedWidth(440)
-    outer = QVBoxLayout(dlg)
-    outer.setContentsMargins(0, 0, 0, 0)
-    card = QFrame()
-    card.setObjectName("hkCard")
-    card.setStyleSheet("#hkCard{background:#f7e7c6;border:1px solid #b98f5c;border-radius:16px;}")
-    outer.addWidget(card)
-    v = QVBoxLayout(card)
-    v.setContentsMargins(22, 16, 22, 18)
-    v.setSpacing(12)
-
-    h = QHBoxLayout()
-    t = QLabel("出货助手设置")
-    t.setStyleSheet("font-size:16px;font-weight:800;color:#3d2410;background:transparent;")
-    h.addWidget(t)
-    h.addStretch()
-    x = QPushButton("✕")
-    x.setFixedSize(26, 26)
-    x.setCursor(Qt.PointingHandCursor)
-    x.setStyleSheet("QPushButton{border:0;border-radius:13px;background:transparent;"
-                    "color:#8a6a44;font-size:15px;font-weight:800;}"
-                    "QPushButton:hover{background:#e8d2a8;color:#5c3814;}")
-    x.clicked.connect(dlg.reject)
-    h.addWidget(x)
-    v.addLayout(h)
-
-    row = QHBoxLayout()
-    row.setSpacing(8)
-    lb = QLabel("全局快捷键")
-    lb.setStyleSheet("font-size:13px;font-weight:700;color:#3d2410;background:transparent;")
-    row.addWidget(lb)
-    cur = _mh_hk_cfg_get(_gp)
-    ed = QLineEdit(cur)
-    ed.setReadOnly(True)
-    ed.setFixedHeight(30)
-    ed.setStyleSheet("QLineEdit{border:1px solid #b98f5c;border-radius:10px;background:#fff9ea;"
-                     "color:#3d2410;font-size:13px;font-weight:800;padding:0 10px;}")
-    row.addWidget(ed, 1)
-    btn_rec = QPushButton("录制")
-    btn_rec.setCursor(Qt.PointingHandCursor)
-    btn_rec.setFixedHeight(30)
-    btn_rec.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
-                          "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
-                          "QPushButton:hover{background:#ffeccc;}")
-    row.addWidget(btn_rec)
-    v.addLayout(row)
-
-    tip = QLabel("点「录制」后直接按组合键（须含 Ctrl / Alt，字母、数字或 F1–F12）。"
-                 "热键在任何界面按下，都会把出货助手展开并置顶。")
-    tip.setWordWrap(True)
-    tip.setStyleSheet("font-size:12px;color:#6b4a24;background:transparent;")
-    v.addWidget(tip)
-
-    st = {"rec": False, "text": cur}
-    hint = QLabel("")
-    hint.setWordWrap(True)
-    hint.setStyleSheet("font-size:12px;font-weight:700;color:#c22a1c;background:transparent;")
-    v.addWidget(hint)
-
-    def _set_rec(on):
-        st["rec"] = bool(on)
-        btn_rec.setText("按键中…" if on else "录制")
-        btn_rec.setStyleSheet(
-            "QPushButton{border:1px solid #d99a86;border-radius:10px;background:#ffe1d6;"
-            "color:#c22a1c;font-size:13px;font-weight:800;padding:0 14px;}" if on else
-            "QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
-            "color:#5c3814;font-size:13px;font-weight:700;padding:0 14px;}"
-            "QPushButton:hover{background:#ffeccc;}")
-        hint.setText("" if not on else "请按下组合键…")
-
-    btn_rec.clicked.connect(lambda: _set_rec(not st["rec"]))
-
-    def _keyPress(ev):
-        if not st["rec"]:
-            return QDialog.keyPressEvent(dlg, ev)
-        k = int(ev.key())
-        if k in (int(Qt.Key_Control), int(Qt.Key_Shift), int(Qt.Key_Alt), int(Qt.Key_Meta)):
-            return
-        if k == int(Qt.Key_Escape):
-            _set_rec(False)
-            return
-        seq = QKeySequence(k | int(ev.modifiers()))
-        text = seq.toString()
-        mods, vk = _mh_hk_spec(text)
-        if not vk:
-            hint.setText("这个组合不行：须含 Ctrl / Alt，且最后是字母、数字或 F1–F12")
-            return
-        st["text"] = _mh_hk_text(mods, vk)
-        ed.setText(st["text"])
-        _set_rec(False)
-        hint.setText("")
-
-    dlg.keyPressEvent = _keyPress
-
-    brow = QHBoxLayout()
-    brow.addStretch()
-    b_def = QPushButton("恢复默认")
-    b_def.setCursor(Qt.PointingHandCursor)
-    b_def.setFixedHeight(32)
-    b_def.setStyleSheet("QPushButton{border:1px solid #b98f5c;border-radius:10px;background:#f6e4c0;"
-                        "color:#5c3814;font-size:13px;font-weight:700;padding:0 16px;}"
-                        "QPushButton:hover{background:#ffeccc;}")
-    b_def.clicked.connect(lambda: (st.__setitem__("text", "Ctrl+Alt+G"), ed.setText("Ctrl+Alt+G")))
-    brow.addWidget(b_def)
-    b_ok = QPushButton("保存")
-    b_ok.setCursor(Qt.PointingHandCursor)
-    b_ok.setFixedHeight(32)
-    b_ok.setStyleSheet("QPushButton{border:0;border-radius:10px;"
-                       "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffb04d,stop:1 #f07a1a);"
-                       "color:#fff;font-size:13px;font-weight:800;padding:0 22px;}"
-                       "QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffc06b,stop:1 #ff8a2a);}")
-    brow.addWidget(b_ok)
-    v.addLayout(brow)
-
-    def _save():
-        text = st["text"] or "Ctrl+Alt+G"
-        ok, used = _mh_hk_apply(_gp, text)
-        if not ok:
-            hint.setText("「%s」被别的程序占用了，换一个组合" % used)
-            return
-        try:
-            _gp.save_ui({"recv_hotkey": used})
-        except Exception:
-            pass
-        _log("hotkey saved %s" % used)
-        dlg.accept()
-
-    b_ok.clicked.connect(_save)
-
-    try:
-        RW = getattr(_gp, "RoundWin", None)
-        if RW is not None:
-            dlg._rw = RW(dlg, 16)
-    except Exception:
-        pass
-
-    def _center(e):
-        QDialog.showEvent(dlg, e)
-        try:
-            p = dlg.parent()
-            g = p.window().geometry() if p is not None else dlg.geometry()
-            dlg.move(g.center().x() - dlg.width() // 2,
-                     g.center().y() - dlg.height() // 2)
-        except Exception:
-            pass
-
-    dlg.showEvent = _center
-    dlg.exec()
-
-
-def _mh_hk_install():
-    import sys as _sys
-    _gp = _sys.modules.get("gold_panel")
-    if _gp is None or not hasattr(_gp, "RecvPanel"):
-        return
-    st = _mh_hk_state(_gp)
-    _RP = getattr(_gp, "RecvPanel", None)
-    if _RP is not None and not getattr(_RP, "_mh_hk_cls", False):
-        _o_init = _RP.__init__
-
-        def _init2(self, *a, **k):
-            _o_init(self, *a, **k)
-            try:
-                _mh_hk_inject(_gp, self)
-            except Exception:
-                pass
-
-        _RP.__init__ = _init2
-        _RP._mh_hk_cls = True
-    try:
-        from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import QApplication
-        if QApplication.instance() is None:
-            return
-        if st.get("timer") is None:
-            tm = QTimer()
-            tm.timeout.connect(lambda: _mh_hk_scan(_gp))
-            tm.start(15000)
-            st["timer"] = tm
-        QTimer.singleShot(300, lambda: _mh_hk_scan(_gp))
-        QTimer.singleShot(1500, lambda: _mh_hk_apply(_gp))
-    except Exception as _e:
-        try:
-            _log("hk install err %r" % (_e,))
-        except Exception:
-            pass
-
-
-def _mh_hk_tick_hook():
-    # 5 秒一次：未装就装；已装则低频补按钮
-    import sys as _s3, time as _t3
-    _g3 = _s3.modules.get("gold_panel")
-    if _g3 is None or not hasattr(_g3, "RecvPanel"):
-        return
-    if getattr(_g3, "_mh_hk_state", None) is None or not getattr(_g3, "_mh_hk_state").get("bound"):
-        _mh_hk_install()
-    _ts3 = float(getattr(_g3, "_mh_hk_scan_ts", 0) or 0)
-    if _t3.time() - _ts3 > 30:
-        _g3._mh_hk_scan_ts = _t3.time()
-        _mh_hk_scan(_g3)
-
-
-def _mh_hk_boot(_n=0):
-    import sys as _bsys
-    if _n in (0, 1, 2, 3, 5, 10, 20):
-        try:
-            _log("hk boot try n=%d gp=%s" % (_n, "y" if _bsys.modules.get("gold_panel") is not None else "n"))
-        except Exception:
-            pass
-    try:
-        _bgp = _bsys.modules.get("gold_panel")
-        if _bgp is not None and hasattr(_bgp, "RecvPanel"):
-            _mh_hk_install()
-            if getattr(_bgp, "_mh_hk_state", None) is not None:
-                return
-    except Exception as _be:
-        try:
-            _log("hk boot err %r" % (_be,))
-        except Exception:
-            pass
-    try:
-        from PySide6.QtCore import QTimer as _BQT
-        if _n < 120:
-            _BQT.singleShot(2000, lambda: _mh_hk_boot(_n + 1))
-    except Exception:
-        pass
-
-
-try:
-    _mh_hk_boot()
-except Exception as _e_hk:
-    try:
-        _log("hk boot0 err %r" % (_e_hk,))
-    except Exception:
-        pass
