@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk11"
+FLOW_VER = "2026-12-30hk12"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -17492,7 +17492,7 @@ def _mh_hk_fire(_gp, what="show"):
         try:
             import time as _tk
             _nowf = _tk.time()
-            if _nowf - float(getattr(_gp, "_mh_hk_last_fire", 0) or 0) < 0.8:
+            if _nowf - float(getattr(_gp, "_mh_hk_last_fire", 0) or 0) < 0.4:
                 return
             _gp._mh_hk_last_fire = _nowf
         except Exception:
@@ -17503,22 +17503,63 @@ def _mh_hk_fire(_gp, what="show"):
             _was = bool(rp.isVisible()) if rp is not None else False
         except Exception:
             _was = False
-        _log("hotkey fired vis_was=%s" % ("y" if _was else "n"))
-        # 只展开面板：不动主窗口的 show/raise/activateWindow（会重排整窗导致卡住）
-        if rp is not None and not _was:
+        # 现在停在哪个板块：只有「金币」板块（左侧导轨金币按钮选中）时助手才挂得住
+        _mw = None
+        try:
+            _mw = target.window()
+        except Exception:
+            _mw = None
+        _gold_btn = None
+        try:
+            _gold_btn = getattr(_mw, "_gold_btn", None)
+        except Exception:
+            _gold_btn = None
+        if _gold_btn is None and _mw is not None:
             try:
-                rp.setVisible(True)
+                from PySide6.QtWidgets import QToolButton
+                _gold_btn = _mw.findChild(QToolButton, "navGold")
+            except Exception:
+                _gold_btn = None
+        _on_gold = False
+        try:
+            _on_gold = bool(_gold_btn is not None and _gold_btn.isChecked())
+        except Exception:
+            _on_gold = False
+        _log("hotkey fired vis_was=%s gold=%s" % ("y" if _was else "n", "y" if _on_gold else "n"))
+        if _was and _on_gold:
+            # 再按一次 = 收回助手
+            try:
+                target.toggle_recv(False)
+                _log("hotkey fold recv")
+            except Exception as _e5:
+                _log("hotkey fold err %r" % (_e5,))
+        else:
+            # 任何板块下都先跳到「金币」板块，再展开助手
+            try:
+                if _gold_btn is not None and not _on_gold:
+                    _gold_btn.click()
+                    _log("hotkey jump gold")
+            except Exception as _e4:
+                _log("hotkey jump gold err %r" % (_e4,))
+            try:
+                target.switch_page(0)
             except Exception:
                 pass
-            for _an in ("btn_recv", "btn_recv_float"):
+            if rp is not None and not rp.isVisible():
                 try:
-                    _b = getattr(target, _an, None)
-                    if _b is not None:
-                        _b.blockSignals(True)
-                        _b.setChecked(True)
-                        _b.blockSignals(False)
+                    # 直接展开，不走 toggle_recv（rows 为空时会弹模态框，看起来像卡死）
+                    rp.setVisible(True)
                 except Exception:
                     pass
+                for _an in ("btn_recv", "btn_recv_float"):
+                    try:
+                        _b = getattr(target, _an, None)
+                        if _b is not None:
+                            _b.blockSignals(True)
+                            _b.setChecked(True)
+                            _b.blockSignals(False)
+                    except Exception:
+                        pass
         try:
             if rp is not None:
                 rp.raise_()
