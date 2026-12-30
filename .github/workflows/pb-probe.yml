@@ -1,0 +1,8 @@
+name: pb-probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: macos-latest
+    steps:
+      - run: uname -a; sw_vers
