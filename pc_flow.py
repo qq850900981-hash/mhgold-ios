@@ -4627,6 +4627,64 @@ def _uc_email_in_old(old, email):
     return False
 
 
+# ---------- 后台线程把活交回主线程（Qt 对象只能在主线程动） ----------
+_UIQ_PC = []
+_UIQ_PC_LOCK = _th.Lock()
+_UIQ_PC_TIMER = {"t": None}
+
+
+def _uiq_pc_pump():
+    try:
+        with _UIQ_PC_LOCK:
+            items = list(_UIQ_PC)
+            del _UIQ_PC[:]
+    except Exception:
+        return
+    for fn in items:
+        try:
+            fn()
+        except Exception as e:
+            _log("uiq pc err %r" % (e,))
+
+
+def _uiq_pc_start():
+    try:
+        if _th.current_thread() is not _th.main_thread():
+            return
+        _cur = _UIQ_PC_TIMER.get("t")
+        if _cur is not None:
+            try:
+                if _cur.isActive():
+                    return
+            except Exception:
+                return
+        from PySide6.QtCore import QTimer as _QTq
+        t = _QTq()
+        t.setInterval(60)
+        t.timeout.connect(_uiq_pc_pump)
+        t.start()
+        _UIQ_PC_TIMER["t"] = t
+        _log("uiq pc pump started")
+    except Exception as e:
+        _log("uiq pc start err %r" % (e,))
+
+
+def _ui_post_pc(fn):
+    if fn is None:
+        return
+    try:
+        if _th.current_thread() is _th.main_thread():
+            fn()
+            return
+    except Exception:
+        pass
+    try:
+        with _UIQ_PC_LOCK:
+            _UIQ_PC.append(fn)
+    except Exception:
+        return
+
+
 def _fill_bind_data(w, btn):
     """绑定：停在「用户中心」界面时识别页面邮箱，按后台换号数据格式换邮箱追加一行；
     其他界面走原来的剪贴板/WPS 盒子（全新）流程。一键连运行中不启用此识别。"""
@@ -4636,30 +4694,65 @@ def _fill_bind_data(w, btn):
     except Exception:
         pass
     try:
-        ok_uc, em_uc = _uc_detect_user_center(w)
+        if getattr(w, "_mh_fill_probing", False):
+            _show_btn_tip(btn, "正在识别…")
+            return
+        w._mh_fill_probing = True
+        _uiq_pc_start()
     except Exception:
+        return
+
+    def _probe():
         ok_uc, em_uc = False, ""
-    if not ok_uc:
-        # 兜底：绑定填的必须是当前设备画面上正在登录的账号，
-        # 不能因为没识别成「用户中心」就回退去 WPS 盒子（全新）第一条（会填错号）。
         try:
-            import re as _re_fb
-            _qf = _dev_shot_image(w)
-            _emf = ""
-            if _qf is not None:
-                try:
-                    _itf = _ocr_region_q(_qf, 0.0, 0.0, 1.0, 1.0) or []
-                except Exception:
-                    _itf = []
-                _txf = "".join(str(x.get("text") or "") for x in _itf)
-                _mf = _re_fb.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,6}", _txf)
-                if _mf:
-                    _emf = _mf.group(0).lower()
-            if _emf:
-                ok_uc, em_uc = True, _emf
-                _log("fill uc fallback by screen ocr dev=%s email=%s" % (_live_dev_no(w), _emf))
-        except Exception as _e_fb:
-            _log("fill uc fallback err %r" % (_e_fb,))
+            ok_uc, em_uc = _uc_detect_user_center(w)
+        except Exception:
+            ok_uc, em_uc = False, ""
+        if not ok_uc:
+            # 兜底：绑定填的必须是当前设备画面上正在登录的账号，
+            # 不能因为没识别成「用户中心」就回退去 WPS 盒子（全新）第一条（会填错号）。
+            try:
+                import re as _re_fb
+                _qf = _dev_shot_image(w)
+                _emf = ""
+                if _qf is not None:
+                    try:
+                        _itf = _ocr_region_q(_qf, 0.0, 0.0, 1.0, 1.0) or []
+                    except Exception:
+                        _itf = []
+                    _txf = "".join(str(x.get("text") or "") for x in _itf)
+                    _mf = _re_fb.search(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,6}", _txf)
+                    if _mf:
+                        _emf = _mf.group(0).lower()
+                if _emf:
+                    ok_uc, em_uc = True, _emf
+                    _log("fill uc fallback by screen ocr dev=%s email=%s" % (_live_dev_no(w), _emf))
+            except Exception as _e_fb:
+                _log("fill uc fallback err %r" % (_e_fb,))
+        return ok_uc, em_uc
+
+    def _run():
+        try:
+            ok_uc, em_uc = _probe()
+        except Exception as e:
+            _log("fill bind probe err %r" % (e,))
+            ok_uc, em_uc = False, ""
+        _ui_post_pc(lambda: _fill_bind_apply(w, btn, ok_uc, em_uc))
+
+    # 截图（HTTP）+ rapidocr 一起要 0.5~1.5 秒，绝不能占主线程，否则整机大屏一起冻
+    try:
+        _show_btn_tip(btn, "正在识别…")
+    except Exception:
+        pass
+    _th.Thread(target=_run, daemon=True).start()
+    return
+
+
+def _fill_bind_apply(w, btn, ok_uc, em_uc):
+    try:
+        w._mh_fill_probing = False
+    except Exception:
+        pass
     if not ok_uc:
         return _orig_fill_bind_data_uc(w, btn)
     dev = _live_dev_no(w)
@@ -5895,6 +5988,35 @@ def _mh_db_run(panel=None, tag=""):
     except Exception:
         pass
     _ok8 = False
+    # 推送放后台线程：_mh_db_push_to_doubao 里有 1.5~10 秒的窗口等待 + 按键间隔，
+    # 留在 GUI 线程上会把整个面板卡成「未响应」（日志里 1506ms 卡顿就是这段）。
+    _stD = {"done": False, "ok": False}
+
+    def _workerD():
+        try:
+            _stD["ok"] = _mh_db_push_to_doubao()
+        except Exception:
+            _stD["ok"] = False
+        _stD["done"] = True
+
+    def _pollD():
+        if not _stD["done"]:
+            try:
+                from PySide6.QtCore import QTimer as _QTp
+                _QTp.singleShot(120, _pollD)
+            except Exception:
+                pass
+            return
+        _mh_db_finish(panel, _payload, bool(_stD["ok"]), _b)
+
+    try:
+        from PySide6.QtCore import QTimer as _QTp2
+        import threading as _thD
+        _thD.Thread(target=_workerD, name="mhDbPush", daemon=True).start()
+        _QTp2.singleShot(120, _pollD)
+        return
+    except Exception:
+        pass
     try:
         _ok8 = _mh_db_push_to_doubao()
     except Exception:
@@ -5940,6 +6062,89 @@ def _mh_db_run(panel=None, tag=""):
                 pass
         return
     # 没能把豆包拉到前台：不弹模态框（弹在后面看着像卡死），只在大屏底部弹胶囊 + 改按钮字
+    try:
+        import sys as _s8
+        _ut8 = _s8.modules.get("ui_tweak")
+        if _ut8 is not None and hasattr(_ut8, "_w_toast") and panel is not None:
+            _ut8._w_toast(panel, "体检报告已复制，去豆包 Ctrl+V 发送", "ok")
+    except Exception:
+        pass
+    if _b is not None:
+        try:
+            _b.setText("  体检已复制 · 去豆包粘贴")
+        except Exception:
+            pass
+        try:
+            _b.setEnabled(True)
+        except Exception:
+            pass
+        try:
+            from PySide6.QtCore import QTimer as _QT9
+
+            def _rst9():
+                try:
+                    _b.setText("  豆包监测在线")
+                except Exception:
+                    pass
+                try:
+                    _b.setEnabled(True)
+                except Exception:
+                    pass
+
+            _QT9.singleShot(6000, _rst9)
+        except Exception:
+            try:
+                _b.setEnabled(True)
+            except Exception:
+                pass
+
+
+def _mh_db_finish(panel=None, _payload="", _ok8=False, _b=None):
+    """_mh_db_run 的收尾，只在 GUI 线程调用：存档、提示、恢复按钮。"""
+    import os as _o
+    if _b is None:
+        _b = _MH_DB_ST.get("btn")
+    if _ok8:
+        try:
+            _p8b = _o.path.join(_o.environ.get("APPDATA", ""), "梦幻投屏", "doubao_last_push.txt")
+            with open(_p8b, "w", encoding="utf-8") as _f8b:
+                _f8b.write(_payload)
+        except Exception:
+            pass
+        try:
+            import sys as _s8a
+            _ut8a = _s8a.modules.get("ui_tweak")
+            if _ut8a is not None and hasattr(_ut8a, "_w_toast") and panel is not None:
+                _ut8a._w_toast(panel, "体检报告已自动发到豆包", "ok")
+        except Exception:
+            pass
+        if _b is not None:
+            try:
+                _b.setText("  已发送 · 豆包")
+            except Exception:
+                pass
+            try:
+                _b.setEnabled(True)
+            except Exception:
+                pass
+            try:
+                from PySide6.QtCore import QTimer as _QT8
+
+                def _rst8():
+                    try:
+                        _b.setText("  豆包监测在线")
+                    except Exception:
+                        pass
+                    try:
+                        _b.setEnabled(True)
+                    except Exception:
+                        pass
+
+                _QT8.singleShot(3000, _rst8)
+            except Exception:
+                pass
+        return
+    # 没能把豆包拉到前台：不弹模态框，只在大屏底部弹胶囊 + 改按钮字
     try:
         import sys as _s8
         _ut8 = _s8.modules.get("ui_tweak")
@@ -18066,3 +18271,420 @@ def _wps_append_row_js(cdp, target, sheet_prefix="", sheet_name=""):
         return 0
 
 
+
+
+# ==================== 侧栏统一主题：白磨砂底 + 全灰图标/文字 + 去闪（2026-12-30 21:00） ====================
+# 走 pc_flow 云端热载：本段在 ui_tweak 命名空间里 exec，同名函数直接覆盖生效。
+try:
+    from PySide6.QtCore import QObject as _MhmQObj, QEvent as _MhmEv, Qt as _MhmQt, \
+        QRectF as _MhmRF, QSize as _MhmSz
+    from PySide6.QtGui import QPainter as _MhmP, QColor as _MhmC, QLinearGradient as _MhmLG, \
+        QIcon as _MhmIcon, QPixmap as _MhmPM, QImage as _MhmImg, QFont as _MhmF, QPainterPath as _MhmPP
+    from PySide6.QtWidgets import QWidget as _MhmW, QAbstractButton as _MhmAB, QLabel as _MhmL, \
+        QLineEdit as _MhmLE, QApplication as _MhmApp
+except Exception as _e_mhm_imp:
+    _log("mhm import err %r" % (_e_mhm_imp,))
+
+_MHM = {
+    "bg": "#f5f5f7",
+    "hover": "#e9e9ef",
+    "press": "#dcdce3",
+    "fg": "#3a3a3c",
+    "fg2": "#7b7b82",
+    "line": "#dadade",
+}
+
+
+def _mhm_btn_css(rad=9, fs=12):
+    return (
+        "QPushButton{border:0;border-radius:%dpx;background:%s;color:%s;"
+        "font-family:'Microsoft YaHei';font-size:%dpx;font-weight:600;padding:0px;outline:none;}"
+        "QPushButton:hover{border:0;border-radius:%dpx;background:%s;outline:none;}"
+        "QPushButton:pressed{border:0;border-radius:%dpx;background:%s;outline:none;}"
+        "QPushButton:focus{border:0;border-radius:%dpx;outline:none;}"
+    ) % (rad, _MHM["bg"], _MHM["fg"], fs, rad, _MHM["hover"], rad, _MHM["press"], rad)
+
+
+# ---- 覆盖各按钮样式入口：原版是红/绿/蓝/橙，这里统一灰阶 ----
+def _paste_btn_css():
+    return _mhm_btn_css()
+
+
+def _invalid_btn_css():
+    return _mhm_btn_css()
+
+
+def _clean_btn_css():
+    return _mhm_btn_css()
+
+
+def _stop_btn_css():
+    return _mhm_btn_css()
+
+
+def _num_pill_css(font_px):
+    fs = max(6, min(999, int(font_px or 24)))
+    base = (
+        "border:0;border-radius:20px;background:%s;color:%s;"
+        "font-family:'Microsoft YaHei';font-size:%dpx;font-weight:700;"
+        "padding:0px;outline:none;"
+    ) % (_MHM["bg"], _MHM["fg"], fs)
+    return ("QPushButton#b_no_pill{" + base + "}"
+            "QPushButton#b_no_pill:hover{" + base + "}"
+            "QPushButton#b_no_pill:pressed{" + base + "}"
+            "QPushButton#b_no_pill:focus{" + base + "}")
+
+
+try:
+    _mhm_orig_smooth_btn = _smooth_paint_btn
+except Exception:
+    _mhm_orig_smooth_btn = None
+
+
+def _smooth_paint_btn(btn, bg, hover=None, pressed=None, fg="#ffffff",
+                      font_px=12, radius=9.0):
+    """所有自绘按钮统一成灰底深灰字，不再有红/绿/蓝/橙。"""
+    if _mhm_orig_smooth_btn is None:
+        return
+    try:
+        return _mhm_orig_smooth_btn(btn, _MHM["bg"], _MHM["hover"], _MHM["press"],
+                                    _MHM["fg"], font_px, radius)
+    except Exception as _e:
+        _log("mhm smooth err %r" % (_e,))
+
+
+# ---- 编号胶囊（自绘类）：红底白字 -> 浅灰底深灰字 ----
+def _mhm_pill_paint(self, ev):
+    try:
+        p = _MhmP(self)
+        p.setRenderHint(_MhmP.Antialiasing, True)
+        p.setRenderHint(_MhmP.TextAntialiasing, True)
+        r = self.rect()
+        rad = min(20.0, r.height() / 2.0 - 0.5, r.width() / 2.0 - 0.5)
+        rad = max(0.0, rad)
+        path = _MhmPP()
+        path.addRoundedRect(_MhmRF(r), rad, rad)
+        p.fillPath(path, _MhmC(_MHM["hover"] if getattr(self, "_mh_hover", False) else _MHM["bg"]))
+        fs = max(6, min(999, int(getattr(self, "_mh_fs", 24) or 24)))
+        sub = str(getattr(self, "_mh_sub", "") or "")
+        f = _MhmF("Microsoft YaHei")
+        f.setBold(True)
+        f.setPixelSize(fs)
+        p.setFont(f)
+        p.setPen(_MhmC(_MHM["fg"]))
+        if sub:
+            f.setPixelSize(max(8, int(fs * 0.62)))
+            p.setFont(f)
+            p.drawText(_MhmRF(r.x(), r.y() + r.height() * 0.06, r.width(), r.height() * 0.54),
+                       _MhmQt.AlignCenter, str(self.text() or ""))
+            f2 = _MhmF("Microsoft YaHei")
+            f2.setBold(True)
+            f2.setPixelSize(max(7, int(fs * 0.36)))
+            p.setFont(f2)
+            p.drawText(_MhmRF(r.x(), r.y() + r.height() * 0.56, r.width(), r.height() * 0.42),
+                       _MhmQt.AlignCenter, sub)
+        else:
+            p.drawText(r, _MhmQt.AlignCenter, str(self.text() or ""))
+        p.end()
+    except Exception:
+        try:
+            p.end()
+        except Exception:
+            pass
+
+
+def _mhm_patch_pill_cls(cls):
+    try:
+        if cls is not None and not getattr(cls, "_mhm_patched", False):
+            cls.paintEvent = _mhm_pill_paint
+            cls._mhm_patched = True
+    except Exception as _e:
+        _log("mhm pill cls err %r" % (_e,))
+
+
+try:
+    _mhm_orig_pill_class = _num_pill_class
+except Exception:
+    _mhm_orig_pill_class = None
+
+if _mhm_orig_pill_class is not None:
+    def _num_pill_class():
+        cls = _mhm_orig_pill_class()
+        _mhm_patch_pill_cls(cls)
+        return cls
+    try:
+        _mhm_patch_pill_cls(_NUM_PILL_CLS.get("cls"))
+    except Exception:
+        pass
+
+
+# ---- 图标灰化：保留形状，统一染成侧栏同色系深灰 ----
+def _mhm_gray_icon(icon):
+    try:
+        if icon is None or icon.isNull():
+            return None
+        pm = icon.pixmap(_MhmSz(72, 72))
+        if pm.isNull():
+            return None
+        out = _MhmPM(pm.size())
+        out.fill(_MhmQt.transparent)
+        p = _MhmP(out)
+        p.setRenderHint(_MhmP.Antialiasing, True)
+        p.drawPixmap(0, 0, pm)
+        p.setCompositionMode(_MhmP.CompositionMode_SourceIn)
+        p.fillRect(out.rect(), _MhmC(_MHM["fg"]))
+        p.end()
+        return _MhmIcon(out)
+    except Exception:
+        return None
+
+
+def _mhm_gray_pixmap(pm):
+    try:
+        if pm is None or pm.isNull():
+            return None
+        out = _MhmPM(pm.size())
+        out.fill(_MhmQt.transparent)
+        p = _MhmP(out)
+        p.setRenderHint(_MhmP.Antialiasing, True)
+        p.drawPixmap(0, 0, pm)
+        p.setCompositionMode(_MhmP.CompositionMode_SourceIn)
+        p.fillRect(out.rect(), _MhmC(_MHM["fg"]))
+        p.end()
+        return out
+    except Exception:
+        return None
+
+
+def _mhm_side_mono(w):
+    """侧栏里的图标、文字、输入框统一成灰阶；相同样式不重复设置，避免每秒重绘闪。"""
+    side = getattr(w, "_side", None)
+    if side is None:
+        return
+    try:
+        if int(side.width()) < 20:
+            return
+    except Exception:
+        return
+    lb_css = "QLabel{color:%s;background:transparent;}" % _MHM["fg"]
+    ed_css = ("QLineEdit{color:%s;background:#ffffff;border:1px solid %s;"
+              "border-radius:6px;padding:0px 2px;selection-background-color:%s;}"
+              % (_MHM["fg"], _MHM["line"], _MHM["hover"]))
+    try:
+        kids = side.findChildren(_MhmW)
+    except Exception:
+        return
+    for c in kids:
+        try:
+            if isinstance(c, _MhmAB):
+                ic = None
+                try:
+                    ic = c.icon()
+                except Exception:
+                    ic = None
+                if ic is not None and not ic.isNull():
+                    key = _mhm_gray_icon(ic)
+                    if key is not None and not getattr(c, "_mhm_icon_done", False):
+                        c.setIcon(key)
+                        c._mhm_icon_done = True
+                continue
+            if isinstance(c, _MhmLE):
+                if getattr(c, "_mhm_css_done", None) != ed_css:
+                    c.setStyleSheet(ed_css)
+                    c._mhm_css_done = ed_css
+                continue
+            if isinstance(c, _MhmL):
+                pm = None
+                try:
+                    pm = c.pixmap()
+                except Exception:
+                    pm = None
+                if pm is not None and not pm.isNull():
+                    if not getattr(c, "_mhm_pm_done", False):
+                        gp = _mhm_gray_pixmap(pm)
+                        if gp is not None:
+                            c.setPixmap(gp)
+                            c._mhm_pm_done = True
+                    continue
+                if getattr(c, "_mhm_css_done", None) != lb_css:
+                    c.setStyleSheet(lb_css)
+                    c._mhm_css_done = lb_css
+        except Exception:
+            pass
+
+
+# ---- 白磨砂底：贴在侧栏最底层，位于所有按钮之下 ----
+def _mhm_glass_cls():
+    if "mhm_glass_cls" in _T:
+        return _T["mhm_glass_cls"]
+
+    class _MhmGlass(_MhmW):
+        def __init__(self, parent=None):
+            super(_MhmGlass, self).__init__(parent)
+            self.setAttribute(_MhmQt.WA_TransparentForMouseEvents, True)
+            self.setAttribute(_MhmQt.WA_NoSystemBackground, True)
+            self.setObjectName("mhm_side_glass")
+
+        def paintEvent(self, ev):
+            try:
+                p = _MhmP(self)
+                p.setRenderHint(_MhmP.Antialiasing, True)
+                r = self.rect()
+                g = _MhmLG(0, 0, 0, r.height())
+                g.setColorAt(0.0, _MhmC(255, 255, 255, 250))
+                g.setColorAt(0.45, _MhmC(250, 250, 252, 246))
+                g.setColorAt(1.0, _MhmC(243, 243, 247, 242))
+                p.fillRect(r, g)
+                # 左边缘 1px 高光 + 内侧一道极淡阴影，做出浮窗卡片的玻璃感
+                p.fillRect(_MhmRF(0, 0, 1, r.height()), _MhmC(255, 255, 255, 252))
+                p.fillRect(_MhmRF(1, 0, 1, r.height()), _MhmC(0, 0, 0, 10))
+                p.fillRect(_MhmRF(0, 0, r.width(), 1), _MhmC(255, 255, 255, 220))
+                p.end()
+            except Exception:
+                pass
+
+    _T["mhm_glass_cls"] = _MhmGlass
+    return _MhmGlass
+
+
+def _mhm_side_glass(w):
+    side = getattr(w, "_side", None)
+    if side is None:
+        return
+    try:
+        sw, sh = int(side.width()), int(side.height())
+    except Exception:
+        return
+    if sw < 20 or sh < 20:
+        return
+    g = getattr(w, "_mhm_glass", None)
+    if g is None:
+        g = _mhm_glass_cls()(side)
+        w._mhm_glass = g
+        try:
+            g.setGeometry(0, 0, sw, sh)
+            g.lower()
+            g.show()
+        except Exception:
+            pass
+        return
+    try:
+        if g.width() != sw or g.height() != sh:
+            g.setGeometry(0, 0, sw, sh)
+            g.lower()
+    except Exception:
+        pass
+
+
+# ---- 上一台/下一台箭头：彻底压住，不再每秒被原程序显示出来 ----
+class _MhmShowBlock(_MhmQObj):
+    def eventFilter(self, obj, ev):
+        try:
+            if ev.type() in (_MhmEv.Show, _MhmEv.ShowToParent):
+                obj.setVisible(False)
+                return True
+        except Exception:
+            pass
+        return False
+
+
+def _mhm_kill_arrows(w):
+    for attr in ("b_prev", "b_next"):
+        b = getattr(w, attr, None)
+        if b is None:
+            continue
+        try:
+            if getattr(b, "_mhm_killed", False):
+                continue
+            b._mhm_killed = True
+            b.hide()
+            b.setFixedSize(0, 0)
+            b.setEnabled(False)
+            f = _MhmShowBlock(b)
+            b.installEventFilter(f)
+            b._mhm_block = f
+        except Exception:
+            pass
+
+
+# ---- 去闪：窗外取色改成 30 秒缓存 + 只取一个点（原来每秒 4 点抓屏卡 150-250ms） ----
+_MHM_BGC = {"key": None, "col": None, "t": 0.0}
+
+
+def _mh_bg_color(w):
+    try:
+        geo = w.frameGeometry()
+        key = (geo.x(), geo.y(), geo.width(), geo.height())
+    except Exception:
+        key = None
+    now = _time.monotonic()
+    if key is not None and _MHM_BGC["key"] == key and (now - float(_MHM_BGC["t"] or 0)) < 30.0:
+        return _MHM_BGC["col"]
+    col = None
+    try:
+        geo = w.frameGeometry()
+        c = _mh_px(geo.x() + geo.width() // 2, geo.y() + geo.height() + 6)
+        if c:
+            col = _MhmC(c[0], c[1], c[2])
+    except Exception:
+        col = None
+    if col is None:
+        col = _MhmC(255, 255, 255)
+    _MHM_BGC["key"] = key
+    _MHM_BGC["col"] = col
+    _MHM_BGC["t"] = now
+    return col
+
+
+# ---- 定时器：每 700ms 轻量巡检一次（幂等，只在首次/尺寸变化时真的动控件） ----
+def _mhm_tick():
+    try:
+        app = _MhmApp.instance()
+    except Exception:
+        return
+    if app is None:
+        return
+    try:
+        tops = list(app.topLevelWidgets())
+    except Exception:
+        return
+    for w in tops:
+        try:
+            if w.__class__.__name__ != "LiveWindow":
+                continue
+        except Exception:
+            continue
+        try:
+            _mhm_kill_arrows(w)
+        except Exception:
+            pass
+        try:
+            _mhm_side_glass(w)
+        except Exception:
+            pass
+        try:
+            _mhm_side_mono(w)
+        except Exception:
+            pass
+
+
+def _mhm_start():
+    try:
+        from PySide6.QtCore import QTimer as _QTm
+        if _T.get("mhm_timer") is not None:
+            return
+        t = _QTm()
+        t.setInterval(700)
+        t.timeout.connect(_mhm_tick)
+        t.start()
+        _T["mhm_timer"] = t
+        _mhm_tick()
+        _log("mhm mono/glass timer started")
+    except Exception as _e:
+        _log("mhm timer err %r" % (_e,))
+
+
+try:
+    _mhm_start()
+except Exception:
+    pass
