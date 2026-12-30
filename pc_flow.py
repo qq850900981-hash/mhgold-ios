@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-30hk1"
+FLOW_VER = "2026-12-30hk2"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -18705,4 +18705,31 @@ def _mh_hk_install():
             pass
 
 
-_mh_hk_install()
+def _mh_hk_boot(_n=0):
+    import sys as _bsys
+    try:
+        _bgp = _bsys.modules.get("gold_panel")
+        if _bgp is not None and hasattr(_bgp, "RecvPanel"):
+            _mh_hk_install()
+            if getattr(_bgp, "_mh_hk_state", None) is not None:
+                return
+    except Exception as _be:
+        try:
+            _log("hk boot err %r" % (_be,))
+        except Exception:
+            pass
+    try:
+        from PySide6.QtCore import QTimer as _BQT
+        if _n < 120:
+            _BQT.singleShot(2000, lambda: _mh_hk_boot(_n + 1))
+    except Exception:
+        pass
+
+
+try:
+    _mh_hk_boot()
+except Exception as _e_hk:
+    try:
+        _log("hk boot0 err %r" % (_e_hk,))
+    except Exception:
+        pass
