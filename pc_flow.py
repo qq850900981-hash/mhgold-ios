@@ -8,7 +8,7 @@
 """
 import re as _flow_re
 
-FLOW_VER = "2026-12-31ts03"
+FLOW_VER = "2026-12-31ts06"
 
 if not callable(globals().get("_flow_orig_quick_login_page")):
     _flow_orig_quick_login_page = _ocr_is_quick_login_page
@@ -6532,21 +6532,28 @@ def _mh_pull_lamp_install():
             _lim_soft5, _lim_hard5 = 3600, 5400
         else:
             _lim_soft5, _lim_hard5 = 1200, 2700
+        _alive5 = _mh_pipe_alive()
         if _busy5 and _bs5 and (_now5 - _bs5) > 60:
             _txt5, _st5, _kind = "面板 比对卡住", "slow", "比对卡住"
         elif _ncnt <= 0:
             _txt5, _st5, _kind = "面板 0条 · 拉空", "slow", "拉取到 0 条"
-        elif _taila > _lim_hard5:
-            # 抓取端彻底停了：原始数据最新一条已经 45 分钟没动，两路一起冻结时 _lag5 会是 0，光比差值会误报「齐」
+        elif _taila > _lim_hard5 and not _alive5:
+            # 抓取端彻底停了（且心跳也没了）：原始数据最新一条已经很久没动
             _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "dead", "收货数据源停了"
-        elif _taila > _lim_soft5:
+        elif _taila > _lim_soft5 and not _alive5:
             _txt5, _st5, _kind = "面板 %d条 · 数据源停%.0f分" % (_ncnt, _taila / 60.0), "slow", "收货数据源停了"
+        elif _taila > _lim_soft5:
+            # 心跳还在、只是群里没人发新收货 —— 群安静，不算异常，不弹卡
+            _txt5, _st5, _kind = "面板 %d条 · 群安静%.0f分" % (_ncnt, _taila / 60.0), "ok", ""
         elif not _meas5:
             _txt5, _st5, _kind = "面板 %d条 · 未拉取" % _ncnt, "wait", ""
-        elif _lag5 > 600:
+        elif _lag5 > 600 and not _alive5:
             _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "dead", "面板比对彻底停了"
-        elif _lag5 > 180:
+        elif _lag5 > 180 and not _alive5:
             _txt5, _st5, _kind = "面板 %d条 · 落%.0f分" % (_ncnt, _lag5 / 60.0), "slow", "面板比对停了"
+        elif _lag5 > 180:
+            # 心跳正常：群里一直在说话，只是最近没有新的「收货」消息 —— 不是比对停了
+            _txt5, _st5, _kind = "面板 %d条 · 近%.0f分无新收货" % (_ncnt, _lag5 / 60.0), "ok", ""
         else:
             _txt5, _st5, _kind = "面板 %d条 · 齐" % _ncnt, "ok", ""
         try:
@@ -6576,6 +6583,30 @@ def _mh_pull_lamp_install():
         except Exception:
             pass
         return
+
+
+def _mh_pipe_alive():
+    """链路心跳：抓取端还在不在。原始池/合并池任一文件仍在写（90 秒内）就算活着。
+    群安静（没新消息）和链路断了是两回事，判「数据源停了」必须先过这道心跳。"""
+    try:
+        import os as _op
+        import time as _tp
+        _now = _tp.time()
+        _c = globals().setdefault("_MH_PIPE_CACHE", {"t": 0.0, "ok": False})
+        if _c.get("t") and (_now - float(_c["t"])) < 10:
+            return bool(_c.get("ok"))
+        _fresh = 0
+        for _p in (r"C:\wxsniff\merged_raw.json", r"C:\wxsniff\rcv_raw.json"):
+            try:
+                if _op.path.exists(_p) and (_now - _op.path.getmtime(_p)) < 90:
+                    _fresh += 1
+            except Exception:
+                pass
+        _c["t"] = _now
+        _c["ok"] = bool(_fresh >= 1)
+        return bool(_c["ok"])
+    except Exception:
+        return True
 
 
 def _mh_tail_ts(_gp):
@@ -8354,7 +8385,7 @@ def _ts_open(w):
         dlg.setAttribute(_QtT.WA_TranslucentBackground, True)
     except Exception:
         pass
-    dlg.resize(560, 660)
+    dlg.resize(660, 700)
     dlg.setStyleSheet(
         "QDialog{background:transparent;}"
         "QCheckBox{font-family:'Microsoft YaHei UI';font-size:13px;color:#222;padding:3px 0;}"
@@ -8489,6 +8520,13 @@ def _ts_open(w):
         cb.setProperty("mh_num", num)
         cb._mh_base = base
         cb._mh_anom = False
+        # 让勾选框可以被压缩，避免整行过长把右边的「对时」按钮挤出可视区
+        try:
+            from PySide6.QtWidgets import QSizePolicy as _QSPT
+            cb.setSizePolicy(_QSPT.Ignored, _QSPT.Fixed)
+            cb.setMinimumWidth(150)
+        except Exception:
+            pass
         try:
             row = QWidget(inner)
             row.setObjectName("tsrow")
@@ -8539,7 +8577,7 @@ def _ts_open(w):
 
     def _fmt_epoch(ep):
         try:
-            return _time.strftime("%Y-%m-%d %H:%M:%S", _time.localtime(ep))
+            return _time.strftime("%H:%M:%S", _time.localtime(ep))
         except Exception:
             return "--"
 
@@ -8562,7 +8600,7 @@ def _ts_open(w):
                 anom = False
             else:
                 # 没勾选/取消勾选时不清空，继续显示上次读到的时间，方便分批恢复
-                timestr = "手机 " + _fmt_epoch(ep) + ("（上次）" if stale else "")
+                timestr = "手机 " + _fmt_epoch(ep) + (" 上次" if stale else "")
                 anom = abs(ep - now) > _TS_ANOM_SEC
                 if (host in syncs) or (stale and host in hist_sync):
                     _okv = syncs.get(host) if (host in syncs) else hist_sync.get(host)
@@ -17622,7 +17660,12 @@ def _mh_hk_fire(_gp, what="show"):
                 except Exception:
                     _hw2 = 0
                 if _hw2:
-                    _u2.ShowWindow(_hw2, 9)
+                    # 只有最小化才恢复：SW_RESTORE 会把撑满的窗口缩回小窗，顶前台不该改尺寸
+                    try:
+                        if _u2.IsIconic(_hw2):
+                            _u2.ShowWindow(_hw2, 9)
+                    except Exception:
+                        pass
                     _u2.SetForegroundWindow(_hw2)
                 _mw2 = 0
                 try:
@@ -17630,7 +17673,11 @@ def _mh_hk_fire(_gp, what="show"):
                 except Exception:
                     _mw2 = 0
                 if _mw2 and _mw2 != _hw2:
-                    _u2.ShowWindow(_mw2, 9)
+                    try:
+                        if _u2.IsIconic(_mw2):
+                            _u2.ShowWindow(_mw2, 9)
+                    except Exception:
+                        pass
                 _log("send hotkey bring front hwnd=%s" % (_hw2,))
             except Exception as _e6:
                 _log("send hotkey front err %r" % (_e6,))
@@ -17684,8 +17731,8 @@ def _mh_hk_fire(_gp, what="show"):
         except Exception:
             _on_gold = False
         _log("hotkey fired vis_was=%s gold=%s" % ("y" if _was else "n", "y" if _on_gold else "n"))
-        if _was and _on_gold:
-            # 再按一次 = 收回助手
+        if _was:
+            # 再按一次 = 收回助手（不管当前停在哪个板块，只要助手是展开的就收起）
             try:
                 target.toggle_recv(False)
                 _log("hotkey fold recv")
@@ -17734,7 +17781,12 @@ def _mh_hk_fire(_gp, what="show"):
             SWP_SHOWWINDOW = 0x0040
             SWP_NOACTIVATE = 0x0010
             u = ctypes.windll.user32
-            u.ShowWindow(_hw, 9)
+            # 只有最小化才恢复；撑满/最大化的窗口一律不碰尺寸（SW_RESTORE 会把它缩回小窗）
+            try:
+                if u.IsIconic(_hw):
+                    u.ShowWindow(_hw, 9)
+            except Exception:
+                pass
             u.SetWindowPos(_hw, HWND_TOPMOST, 0, 0, 0, 0,
                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
             u.SetWindowPos(_hw, HWND_NOTOPMOST, 0, 0, 0, 0,
