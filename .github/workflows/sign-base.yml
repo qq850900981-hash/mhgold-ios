@@ -22,7 +22,7 @@ jobs:
             fi
             codesign --verify --strict --verbose=2 "$APP/$BIN"
           done
-          codesign -d --entitlements :- --xml "$APP" > "$META/PhoneBaseDirect.plist"
+          codesign -d --entitlements :- --xml "$APP/PhoneBaseDirect" > "$META/PhoneBaseDirect.plist"
           codesign --force --sign - --timestamp=none --entitlements "$META/PhoneBaseDirect.plist" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d --entitlements :- --xml "$APP/LanCaptureHelper" > "$META/LanCaptureHelper.after.plist"
