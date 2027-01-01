@@ -6,14 +6,27 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Ad-hoc sign patched PhoneBase
+      - name: Ad-hoc sign patched PhoneBase with original entitlements
         run: |
           set -euo pipefail
-          rm -rf signwork signed
-          mkdir signwork signed
+          rm -rf signwork signed signmeta
+          mkdir signwork signed signmeta
           unzip -q base_permissions_unsigned.ipa -d signwork
-          codesign --force --sign - --timestamp=none --deep --preserve-metadata=entitlements signwork/Payload/DirectPhoneBase.app
-          codesign --verify --deep --strict --verbose=2 signwork/Payload/DirectPhoneBase.app
+          APP="$PWD/signwork/Payload/DirectPhoneBase.app"
+          META="$PWD/signmeta"
+          for BIN in LanCaptureHelper TimeSyncHelper TimeSyncModule.dylib; do
+            if codesign -d --entitlements :- --xml "$APP/$BIN" > "$META/$BIN.plist" 2>/dev/null && [ -s "$META/$BIN.plist" ]; then
+              codesign --force --sign - --timestamp=none --entitlements "$META/$BIN.plist" "$APP/$BIN"
+            else
+              codesign --force --sign - --timestamp=none "$APP/$BIN"
+            fi
+            codesign --verify --strict --verbose=2 "$APP/$BIN"
+          done
+          codesign -d --entitlements :- --xml "$APP" > "$META/PhoneBaseDirect.plist"
+          codesign --force --sign - --timestamp=none --entitlements "$META/PhoneBaseDirect.plist" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements :- --xml "$APP/LanCaptureHelper" > "$META/LanCaptureHelper.after.plist"
+          cmp "$META/LanCaptureHelper.plist" "$META/LanCaptureHelper.after.plist"
           cd signwork
           zip -qry ../signed/PhoneBase-Volume-Upload.ipa Payload
       - uses: actions/upload-artifact@v4
