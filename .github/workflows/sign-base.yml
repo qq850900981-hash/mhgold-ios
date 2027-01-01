@@ -1,0 +1,23 @@
+name: sign-base
+on:
+  workflow_dispatch:
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ad-hoc sign patched PhoneBase
+        run: |
+          set -euo pipefail
+          rm -rf signwork signed
+          mkdir signwork signed
+          unzip -q base_permissions_unsigned.ipa -d signwork
+          codesign --force --sign - --timestamp=none --deep --preserve-metadata=entitlements signwork/Payload/DirectPhoneBase.app
+          codesign --verify --deep --strict --verbose=2 signwork/Payload/DirectPhoneBase.app
+          cd signwork
+          zip -qry ../signed/PhoneBase-Volume-Upload.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonebase-volume-upload-signed
+          path: signed/PhoneBase-Volume-Upload.ipa
+          if-no-files-found: error
