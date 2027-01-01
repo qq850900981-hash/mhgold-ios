@@ -17620,18 +17620,27 @@ def _mh_hk_fire(_gp, what="show"):
         if app is None:
             return
         if str(what) == "send":
-            # 去发送热键：和呼出热键同一套逻辑——不管在哪个程序、哪个板块按，都要抢前台再点「去发送」
+            # 去发送热键：先取金币面板自己挂着的弹窗（遍历全部控件太慢，会把热键响应拖到几百毫秒）
             pop = None
             _anypop = None
-            for w in app.allWidgets():
-                p = getattr(w, "_alert_popup", None)
-                try:
-                    if p is not None:
-                        _anypop = p
-                        if p.isVisible():
-                            pop = p
-                except Exception:
-                    pass
+            try:
+                p0 = getattr(_gp, "_alert_popup", None)
+                if p0 is not None:
+                    _anypop = p0
+                    if p0.isVisible():
+                        pop = p0
+            except Exception:
+                pass
+            if pop is None:
+                for w in app.allWidgets():
+                    p = getattr(w, "_alert_popup", None)
+                    try:
+                        if p is not None:
+                            _anypop = p
+                            if p.isVisible():
+                                pop = p
+                    except Exception:
+                        pass
             if pop is None:
                 pop = _anypop
             if pop is None:
@@ -17687,11 +17696,18 @@ def _mh_hk_fire(_gp, what="show"):
             except Exception as _e2:
                 _log("send hotkey err %r" % (_e2,))
             return
+        # 助手就挂在金币面板自己身上：先直接用它，避免每次按键都遍历全部控件（上万控件要几百毫秒）
         target = None
-        for w in app.allWidgets():
-            if hasattr(w, "toggle_recv") and hasattr(w, "recv_panel"):
-                target = w
-                break
+        try:
+            if hasattr(_gp, "toggle_recv") and hasattr(_gp, "recv_panel"):
+                target = _gp
+        except Exception:
+            target = None
+        if target is None:
+            for w in app.allWidgets():
+                if hasattr(w, "toggle_recv") and hasattr(w, "recv_panel"):
+                    target = w
+                    break
         if target is None:
             return
         try:
