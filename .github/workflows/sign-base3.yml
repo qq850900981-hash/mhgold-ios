@@ -1,0 +1,34 @@
+name: sign-base3
+on:
+  workflow_dispatch:
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ad-hoc sign patched PhoneBase merge3
+        run: |
+          set -euo pipefail
+          rm -rf work out
+          mkdir -p work out
+          unzip -q base_v3_unsigned.ipa -d work
+          APP="$PWD/work/Payload/DirectPhoneBase.app"
+          ENT="$PWD/work/LanCaptureHelper.entitlements.plist"
+          for BIN in TimeSyncModule.dylib TimeSyncHelper LanCaptureHelper PhoneBaseDirect; do
+            if codesign -d --entitlements :- --xml "$APP/$BIN" > "$ENT" 2>/dev/null && [ -s "$ENT" ] && grep -q "<plist" "$ENT"; then
+              codesign --force --sign - --timestamp=none --entitlements "$ENT" "$APP/$BIN"
+            else
+              codesign --force --sign - --timestamp=none "$APP/$BIN"
+            fi
+            codesign --verify --strict --verbose=2 "$APP/$BIN"
+          done
+          codesign --force --sign - --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          cd work
+          zip -qry ../out/PhoneBase-Merge3-Volume-Upload.ipa Payload
+          ls -l ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonebase-v3-signed
+          path: out/PhoneBase-Merge3-Volume-Upload.ipa
+          if-no-files-found: error
