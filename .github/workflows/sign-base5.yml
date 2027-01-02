@@ -1,0 +1,33 @@
+name: sign-base5
+on:
+  workflow_dispatch:
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ad-hoc sign with original entitlements
+        run: |
+          set -euo pipefail
+          rm -rf work out
+          mkdir -p work out
+          unzip -q base_v5_unsigned.ipa -d work
+          APP="$PWD/work/Payload/DirectPhoneBase.app"
+          E="ents"
+          codesign --force --sign - --timestamp=none --entitlements "$E/TimeSyncHelper.entitlements.plist" "$APP/TimeSyncHelper"
+          codesign --force --sign - --timestamp=none "$APP/TimeSyncModule.dylib"
+          codesign --force --sign - --timestamp=none --entitlements "$E/LanCaptureHelper.entitlements.plist" "$APP/LanCaptureHelper"
+          codesign --force --sign - --timestamp=none --entitlements "$E/PhoneBaseDirect.entitlements.plist" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          echo "--- main entitlements"
+          codesign -d --entitlements :- --xml "$APP/PhoneBaseDirect" | head -40
+          echo "--- helper entitlements"
+          codesign -d --entitlements :- --xml "$APP/LanCaptureHelper" | head -40
+          cd work
+          zip -qry ../out/PhoneBase-Merge3-Volume-Upload.ipa Payload
+          ls -l ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonebase-v5-signed
+          path: out/PhoneBase-Merge3-Volume-Upload.ipa
+          if-no-files-found: error
