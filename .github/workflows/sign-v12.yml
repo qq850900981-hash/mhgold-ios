@@ -1,0 +1,33 @@
+name: sign-v12
+on:
+  workflow_dispatch:
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: sign
+        run: |
+          set -euo pipefail
+          rm -rf work out
+          mkdir -p work out
+          unzip -q phonebase_input_v12.ipa -d work
+          APP="$PWD/work/Payload/DirectPhoneBase.app"
+          echo "--- input helper getter bytes"
+          xxd -s $((0x1ba54)) -l 8 "$APP/LanCaptureHelper"
+          codesign --force --sign - --timestamp=none --entitlements "ents/TimeSyncHelper.entitlements.plist" "$APP/TimeSyncHelper"
+          codesign --force --sign - --timestamp=none "$APP/TimeSyncModule.dylib"
+          codesign --force --sign - --timestamp=none --entitlements "ents/LanCaptureHelper.entitlements.plist" "$APP/LanCaptureHelper"
+          codesign --force --sign - --timestamp=none --entitlements "ents/PhoneBaseDirect.entitlements.plist" "$APP"
+          codesign --verify --deep --strict "$APP"
+          echo "--- output helper getter bytes"
+          xxd -s $((0x1ba54)) -l 8 "$APP/LanCaptureHelper"
+          shasum -a 256 "$APP/LanCaptureHelper"
+          cd work
+          zip -qry ../out/PHB-Merge3-v12.ipa Payload
+          ls -l ../out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonebase-v12-out
+          path: out/PHB-Merge3-v12.ipa
+          if-no-files-found: error
