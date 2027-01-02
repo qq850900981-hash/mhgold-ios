@@ -1,0 +1,66 @@
+name: sign-linux
+on: workflow_dispatch
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl unzip zip build-essential libssl-dev libplist-dev pkg-config git >/dev/null
+      - name: get ldid
+        run: |
+          set -euo pipefail
+          URL=$(curl -sL https://api.github.com/repos/ProcursusTeam/ldid/releases/latest \
+                | grep -o '"browser_download_url": *"[^"]*linux[^"]*"' | head -1 | cut -d'"' -f4 || true)
+          if [ -n "${URL:-}" ]; then
+            curl -sL "$URL" -o ldid_bin.zip || true
+            (unzip -o ldid_bin.zip && ls) || true
+          fi
+          if [ ! -x ./ldid ]; then
+            echo "fallback: build from source"
+            git clone --depth 1 --recurse-submodules https://github.com/ProcursusTeam/ldid.git src
+            cd src && make -j$(nproc) || make
+            cd .. && cp src/ldid ./ldid
+          fi
+          chmod +x ./ldid && ./ldid -h 2>&1 | head -5 || true
+      - name: unpack
+        run: |
+          set -euo pipefail
+          rm -rf work out && mkdir -p work out
+          unzip -q phonebase_input_v12l.ipa -d work
+          APP="$PWD/work/Payload/DirectPhoneBase.app"
+          ls -l "$APP" | head -20
+          echo "--- 签名前 helper gate 字节"
+          xxd -s $((0x1da38)) -l 4 "$APP/LanCaptureHelper"
+          xxd -s $((0x23560)) -l 4 "$APP/LanCaptureHelper"
+          echo "$APP" > app_path.txt
+      - name: sign
+        run: |
+          set -euo pipefail
+          APP=$(cat app_path.txt)
+          for f in TimeSyncHelper TimeSyncModule.dylib LanCaptureHelper PhoneBaseDirect; do
+            [ -f "$APP/$f" ] || continue
+            ENT="ents/$f.entitlements.plist"
+            if [ -f "$ENT" ]; then
+              ./ldid -S"$ENT" "$APP/$f"
+            else
+              ./ldid -S "$APP/$f"
+            fi
+            echo "signed $f"
+          done
+          echo "--- 签名后 gate 字节"
+          xxd -s $((0x1da38)) -l 4 "$APP/LanCaptureHelper"
+          xxd -s $((0x23560)) -l 4 "$APP/LanCaptureHelper"
+          shasum -a 256 "$APP/LanCaptureHelper"
+      - name: pack
+        run: |
+          set -euo pipefail
+          cd work && zip -qry ../out/PHB-Merge3-v12l.ipa Payload && cd ..
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phonebase-v12l-out
+          path: out/PHB-Merge3-v12l.ipa
+          if-no-files-found: error
