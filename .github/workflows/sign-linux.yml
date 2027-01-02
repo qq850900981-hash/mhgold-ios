@@ -20,7 +20,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf work out && mkdir -p work out
-          unzip -q phonebase_input_v13l.ipa -d work
+          unzip -q phonebase_input_v15l.ipa -d work
           APP="$PWD/work/Payload/DirectPhoneBase.app"
           ls -l "$APP" | head -20
           echo "$APP" > app_path.txt
@@ -44,10 +44,11 @@ jobs:
       - name: pack
         run: |
           set -euo pipefail
-          cd work && zip -qry ../out/PHB-Merge3-v13l.ipa Payload && cd ..
+          cd work && zip -qry ../out/PHB-Merge3-v15l.ipa Payload && cd ..
           ls -l out
       - uses: actions/upload-artifact@v4
         with:
-          name: phonebase-v13l-out
-          path: out/PHB-Merge3-v13l.ipa
+          name: phonebase-v15l-out
+          path: out/PHB-Merge3-v15l.ipa
           if-no-files-found: error
+
